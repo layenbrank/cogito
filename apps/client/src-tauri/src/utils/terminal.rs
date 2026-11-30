@@ -385,6 +385,30 @@ fn find_in_path(executable: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// 合并两份 PATH（宿主进程的 + portable-pty 由注册表拼出的），去重；
+/// Windows 路径大小写不敏感，按小写做键。
+fn merge_search_path(
+    primary: Option<std::ffi::OsString>,
+    fallback: Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    let mut seen = std::collections::HashSet::new();
+    let mut parts: Vec<std::path::PathBuf> = Vec::new();
+    for source in [primary, fallback].into_iter().flatten() {
+        for part in std::env::split_paths(&source) {
+            let key = part.to_string_lossy().to_lowercase();
+            if key.trim().is_empty() || !seen.insert(key) {
+                continue;
+            }
+            parts.push(part);
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        std::env::join_paths(parts).ok()
+    }
+}
+
 /// 打开一个 PTY 会话：返回会话本体 + 读端（读端交给读线程独占）。
 /// `cache_dir` 非空时把 `COGITO_AGENT_CACHE` / `TMP` / `TEMP` 都指向它 —— 于是
 /// `mktemp`、`$env:TEMP\x.log`、Node 的 `os.tmpdir()` 全部落到会话缓存目录，
@@ -405,6 +429,18 @@ fn spawn_session(
 
     let mut cmd = CommandBuilder::new(default_shell());
     cmd.cwd(cwd_path);
+    // PATH：宿主在前、注册表拼出的那份在后（去重）。
+    //
+    // portable-pty 先快照宿主环境，再用注册表 `HKLM/HKCU\Environment` 覆盖，于是
+    // `Path` 变成「系统 PATH + 用户 PATH」——启动本进程的终端往里注入的目录
+    // （fnm 的 version 目录、scoop、临时工具链）全丢；而注册表那份在部分机器上是
+    // REG_SZ、带未展开的 `%LOCALAPPDATA%`，那些条目本身就是死路径。
+    // 合并两边：保留继承，也不丢失注册表里的项。
+    let host_path = std::env::var_os("PATH");
+    let registry_path = cmd.get_env("PATH").map(std::ffi::OsString::from);
+    if let Some(path) = merge_search_path(host_path, registry_path) {
+        cmd.env("PATH", &path);
+    }
     if let Some(dir) = cache_dir {
         let text = dir.display().to_string();
         // 三个变量一起指过去：PowerShell 用 $env:TEMP，mktemp 用 TMP，Node 用 os.tmpdir()
