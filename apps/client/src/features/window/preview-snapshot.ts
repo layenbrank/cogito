@@ -124,7 +124,7 @@ async function fetchFromRelay(): Promise<MirrorWallSnapshot | null> {
  * 主窗常驻：把墙面状态同步出去（只在数据真变了的时候写 / 发）。
  * 返回取消订阅函数。
  */
-function startPublishingMirrorWall(): () => void {
+function publishSnapshot(): () => void {
   // 正式包不需要预览：嵌套壳都不存在，快照没有消费者 —— 一次都不写
   if (!import.meta.env.DEV) return function noop() {}
   // 只有真主窗发布。同一份包也会在 overlay 窗里跑（`url: "/overlay"`），而 overlay
@@ -161,7 +161,7 @@ function startPublishingMirrorWall(): () => void {
 }
 
 /** 嵌套壳：把快照灌进 store（active 一起灌，墙才能定住是哪个镜像） */
-function adoptMirrorWall(snapshot: MirrorWallSnapshot | null): boolean {
+function hydrateSnapshot(snapshot: MirrorWallSnapshot | null): boolean {
   if (!snapshot) return false
   const signature = signatureOf(snapshot)
   // 中继是 2s 轮询：没变就别改 store，否则整墙每 2s 重渲染一次
@@ -185,19 +185,19 @@ function adoptMirrorWall(snapshot: MirrorWallSnapshot | null): boolean {
  * - `storage` 事件只在**同源的其它 document** 里触发 —— 主窗写、嵌套壳读，正好是它；
  * - 中继走轮询：开发时拿别的实例的面板打开 dev server 地址，这条通道才通。
  */
-function adoptMirrorWallSnapshot(): () => void {
+function adoptSnapshot(): () => void {
   // 正式包不认嵌套壳（见 shell-mode 的 EMBEDDED_SUPPORTED），这里本来就不会被调用；
   // 真被调到也什么都不做，别去碰 localStorage / 中继
   if (!import.meta.env.DEV) return function noop() {}
 
-  adoptMirrorWall(readMirrorWall())
+  hydrateSnapshot(readMirrorWall())
 
   let stopped = false
 
   function pullFromRelay(): void {
     void fetchFromRelay().then(function (snapshot) {
       if (stopped) return
-      if (snapshot) adoptMirrorWall(snapshot)
+      if (snapshot) hydrateSnapshot(snapshot)
     })
   }
 
@@ -209,7 +209,7 @@ function adoptMirrorWallSnapshot(): () => void {
 
   function onStorage(event: StorageEvent): void {
     if (event.key !== null && event.key !== SNAPSHOT_KEY) return
-    adoptMirrorWall(readMirrorWall())
+    hydrateSnapshot(readMirrorWall())
   }
 
   window.addEventListener('storage', onStorage)
@@ -227,11 +227,11 @@ function hasMirrorWallSnapshot(): boolean {
 }
 
 export {
-  adoptMirrorWallSnapshot,
+  adoptSnapshot,
   hasMirrorWallSnapshot,
+  publishSnapshot,
   readMirrorWall,
   RELAY_PATH,
-  SNAPSHOT_KEY,
-  startPublishingMirrorWall
+  SNAPSHOT_KEY
 }
 export type { MirrorWallSnapshot }

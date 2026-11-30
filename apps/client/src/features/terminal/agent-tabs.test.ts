@@ -196,7 +196,7 @@ function tab(id: string, origin: 'user' | 'agent', restored?: boolean): FakeTab 
 
 /**
  * 每个用例拿一份全新的模块实例：`bootstrapInFlight` / `bootstrapGeneration` 是模块级状态，
- * 复用同一实例会让上一个用例里 `void bootstrapTerminalSessions()` 的悬空 Promise 干扰下一个。
+ * 复用同一实例会让上一个用例里 `void syncTerminals()` 的悬空 Promise 干扰下一个。
  */
 async function load(): Promise<typeof AgentTabsModule> {
   return import('./agent-tabs')
@@ -233,13 +233,13 @@ afterEach(function () {
   vi.restoreAllMocks()
 })
 
-describe('bootstrapTerminalSessions：单飞与代际', function () {
+describe('syncTerminals：单飞与代际', function () {
   it('并发调用复用同一个 Promise，只 list 一次', async function () {
-    const { bootstrapTerminalSessions } = await load()
+    const { syncTerminals } = await load()
 
-    const first = bootstrapTerminalSessions()
-    const second = bootstrapTerminalSessions()
-    const third = bootstrapTerminalSessions({ force: false })
+    const first = syncTerminals()
+    const second = syncTerminals()
+    const third = syncTerminals({ force: false })
 
     expect(second).toBe(first)
     expect(third).toBe(first)
@@ -248,18 +248,18 @@ describe('bootstrapTerminalSessions：单飞与代际', function () {
   })
 
   it('一轮跑完后再调，会重新 list（不是永久缓存）', async function () {
-    const { bootstrapTerminalSessions } = await load()
+    const { syncTerminals } = await load()
 
-    await bootstrapTerminalSessions()
-    await bootstrapTerminalSessions()
+    await syncTerminals()
+    await syncTerminals()
     expect(listMock).toHaveBeenCalledTimes(2)
 
-    await bootstrapTerminalSessions({ force: true })
+    await syncTerminals({ force: true })
     expect(listMock).toHaveBeenCalledTimes(3)
   })
 
   it('force 打断：晚到的旧结果直接丢弃，不覆盖新一轮', async function () {
-    const { bootstrapTerminalSessions } = await load()
+    const { syncTerminals } = await load()
 
     // 旧一轮卡在 IPC 上
     let releaseStale: (value: TerminalInfo[]) => void = function () {}
@@ -268,13 +268,13 @@ describe('bootstrapTerminalSessions：单飞与代际', function () {
         releaseStale = resolve
       })
     })
-    const stale = bootstrapTerminalSessions()
+    const stale = syncTerminals()
 
     // 新一轮（同步按钮）先把结果写进 store
     listMock.mockImplementationOnce(function () {
       return Promise.resolve([session('agent:a', 11)])
     })
-    const fresh = bootstrapTerminalSessions({ force: true })
+    const fresh = syncTerminals({ force: true })
     await fresh
     expect(fakeStore.tabs.map(function (item) { return item.id })).toEqual(['agent:a'])
 
@@ -293,9 +293,9 @@ describe('bootstrapTerminalSessions：单飞与代际', function () {
     listMock.mockImplementation(function () {
       return Promise.reject(new Error('ipc 未就绪'))
     })
-    const { bootstrapTerminalSessions } = await load()
+    const { syncTerminals } = await load()
 
-    const task = bootstrapTerminalSessions()
+    const task = syncTerminals()
     await vi.advanceTimersByTimeAsync(1600)
     const result = await task
 
@@ -311,11 +311,11 @@ describe('bootstrapTerminalSessions：单飞与代际', function () {
     listMock.mockImplementation(function () {
       return Promise.resolve([session('agent:a', 7)])
     })
-    await expect(bootstrapTerminalSessions()).resolves.toMatchObject({ recovered: true })
+    await expect(syncTerminals()).resolves.toMatchObject({ recovered: true })
   })
 })
 
-describe('bootstrapTerminalSessions：list ↔ tabs 对齐', function () {
+describe('syncTerminals：list ↔ tabs 对齐', function () {
   it('摘掉 Rust 已不存在的 agent / restored tab，用户自建 tab 保留', async function () {
     fakeStore.tabs.push(
       tab('agent:gone', 'agent'),
@@ -326,9 +326,9 @@ describe('bootstrapTerminalSessions：list ↔ tabs 对齐', function () {
     listMock.mockImplementation(function () {
       return Promise.resolve([session('user:mine', 42)])
     })
-    const { bootstrapTerminalSessions } = await load()
+    const { syncTerminals } = await load()
 
-    const result = await bootstrapTerminalSessions()
+    const result = await syncTerminals()
 
     expect(fakeStore.tabs.map(function (item) { return item.id })).toEqual(['user:mine'])
     expect(fakeStore.tabs[0]?.pid).toBe(42)
@@ -340,9 +340,9 @@ describe('bootstrapTerminalSessions：list ↔ tabs 对齐', function () {
     listMock.mockImplementation(function () {
       return Promise.resolve([session('agent:a', 7), session('user:u1', 8)])
     })
-    const { bootstrapTerminalSessions } = await load()
+    const { syncTerminals } = await load()
 
-    await bootstrapTerminalSessions()
+    await syncTerminals()
 
     expect(
       fakeStore.hydrateSession.mock.calls.map(function (call) {
@@ -359,9 +359,9 @@ describe('bootstrapTerminalSessions：list ↔ tabs 对齐', function () {
     listMock.mockImplementation(function () {
       return Promise.resolve([session('agent:a', 7), session('user:mine', 42)])
     })
-    const { bootstrapTerminalSessions } = await load()
+    const { syncTerminals } = await load()
 
-    const result = await bootstrapTerminalSessions()
+    const result = await syncTerminals()
 
     expect(result.recovered).toBe(true)
     expect(fakeStore.restoreAgentPanel).toHaveBeenCalledWith({ onlyIfHidden: true })
@@ -378,9 +378,9 @@ describe('bootstrapTerminalSessions：list ↔ tabs 对齐', function () {
     listMock.mockImplementation(function () {
       return Promise.resolve([session('agent:a', 7)])
     })
-    const { bootstrapTerminalSessions } = await load()
+    const { syncTerminals } = await load()
 
-    await bootstrapTerminalSessions()
+    await syncTerminals()
 
     expect(fakeStore.open).toBe(true)
     expect(fakeStore.activeId).toBe('agent:a')
@@ -390,9 +390,9 @@ describe('bootstrapTerminalSessions：list ↔ tabs 对齐', function () {
     listMock.mockImplementation(function () {
       return Promise.resolve([session('user:u1', 8)])
     })
-    const { bootstrapTerminalSessions } = await load()
+    const { syncTerminals } = await load()
 
-    const result = await bootstrapTerminalSessions()
+    const result = await syncTerminals()
 
     expect(result.recovered).toBe(false)
     expect(fakeStore.restoreAgentPanel).not.toHaveBeenCalled()
@@ -455,16 +455,16 @@ describe('ensureTerminalTab：不重复开空壳', function () {
   })
 })
 
-describe('watchAgentTerminal', function () {
+describe('watchAgentTerm', function () {
   it('收到 terminal://agent-run 时把面板切到该会话', async function () {
     const captured: { handler: AgentRunHandler | null } = { handler: null }
     listenMock.mockImplementation(function (_event: string, handler: AgentRunHandler) {
       captured.handler = handler
       return Promise.resolve(function () {})
     })
-    const { watchAgentTerminal } = await load()
+    const { watchAgentTerm } = await load()
 
-    watchAgentTerminal()
+    watchAgentTerm()
     await vi.waitFor(function () {
       expect(captured.handler).not.toBeNull()
     })
@@ -487,9 +487,9 @@ describe('watchAgentTerminal', function () {
       captured.handler = handler
       return Promise.resolve(function () {})
     })
-    const { watchAgentTerminal } = await load()
+    const { watchAgentTerm } = await load()
 
-    watchAgentTerminal()
+    watchAgentTerm()
     await vi.waitFor(function () {
       expect(captured.handler).not.toBeNull()
     })
@@ -514,9 +514,9 @@ describe('watchAgentTerminal', function () {
       captured.handler = handler
       return Promise.resolve(function () {})
     })
-    const { watchAgentTerminal } = await load()
+    const { watchAgentTerm } = await load()
 
-    watchAgentTerminal()
+    watchAgentTerm()
     await vi.waitFor(function () {
       expect(captured.handler).not.toBeNull()
     })
@@ -532,9 +532,9 @@ describe('watchAgentTerminal', function () {
     listenMock.mockImplementation(function () {
       return Promise.reject(new Error('no event bridge'))
     })
-    const { watchAgentTerminal } = await load()
+    const { watchAgentTerm } = await load()
 
-    expect(function () { watchAgentTerminal() }).not.toThrow()
+    expect(function () { watchAgentTerm() }).not.toThrow()
     await vi.waitFor(function () {
       expect(reportCaughtMock).toHaveBeenCalledWith(
         'terminal.agentRun.watch',
@@ -547,7 +547,7 @@ describe('watchAgentTerminal', function () {
 
 type IdlePayload = { id: string; cwd: string; text: string }
 
-describe('watchIdleClosed：闲置回收', function () {
+describe('watchIdleExit：闲置回收', function () {
   it('收到 terminal://idle-closed 时把该 tab 标成已退出', async function () {
     fakeStore.tabs.push(tab('agent:C:/w#t1', 'agent'))
     const captured: { handler: ((event: { payload: IdlePayload }) => void) | null } = {
@@ -557,9 +557,9 @@ describe('watchIdleClosed：闲置回收', function () {
       captured.handler = handler as (event: { payload: IdlePayload }) => void
       return Promise.resolve(function () {})
     })
-    const { watchIdleClosed } = await load()
+    const { watchIdleExit } = await load()
 
-    watchIdleClosed()
+    watchIdleExit()
     await vi.waitFor(function () {
       expect(captured.handler).not.toBeNull()
     })
@@ -582,9 +582,9 @@ describe('watchIdleClosed：闲置回收', function () {
       captured.handler = handler as (event: { payload: IdlePayload }) => void
       return Promise.resolve(function () {})
     })
-    const { watchIdleClosed } = await load()
+    const { watchIdleExit } = await load()
 
-    watchIdleClosed()
+    watchIdleExit()
     await vi.waitFor(function () {
       expect(captured.handler).not.toBeNull()
     })

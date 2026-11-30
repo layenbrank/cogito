@@ -385,7 +385,7 @@ function reportCaught(
   reportUnknown(error, { kind: scope, ...context }, level)
 }
 
-function installExceptionReporting(): void {
+function watchExceptions(): void {
   if (isInstalled || typeof window === 'undefined') return
   isInstalled = true
 
@@ -405,7 +405,7 @@ export {
   BREAKER_THRESHOLD,
   MAX_ATTEMPTS,
   MAX_QUEUE,
-  installExceptionReporting,
+  watchExceptions,
   isCoolingDown,
   pendingReportCount,
   reportCaught,

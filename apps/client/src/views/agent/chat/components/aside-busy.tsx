@@ -46,7 +46,7 @@ import {
   subscribeGooseUsage
 } from '@/features/agent/acp/goose-usage'
 import { Terminal } from '@/apis/terminal'
-import { bootstrapTerminalSessions } from '@/features/terminal/agent-tabs'
+import { syncTerminals } from '@/features/terminal/agent-tabs'
 import { useTerminalStore } from '@/stores/terminal'
 import { WorkspaceGit } from '@/apis/workspace-git'
 import { useProviderStore } from '@/stores/provider'
@@ -613,16 +613,23 @@ function CommandRow(props: {
   const status = findCommandStatus(props.command.status)
   const isRunning = props.command.status === 'running'
   const isExternal = props.command.source === 'external'
+  /**
+   * 只有还在跑（或等确认）才有可跳的会话：
+   * 已结束 / 中断的命令对应的终端已经退出，再跳过去只会看到一个死标签。
+   */
+  const canJump = isRunning || props.command.status === 'waiting'
   return (
     <li className="shrink-0">
       <button
         type="button"
+        disabled={!canJump}
         title={
           isExternal
             ? `非面板终端 · ${status.label} · ${props.command.command}`
             : `${status.label} · ${props.command.command}`
         }
         onClick={function () {
+          if (!canJump) return
           props.onOpenTerminal(
             props.command.command,
             props.command.workdir,
@@ -633,7 +640,8 @@ function CommandRow(props: {
           'flex w-full min-w-0 flex-col gap-1 rounded-lg border px-2.5 py-2 text-start transition-colors',
           isRunning
             ? 'border-emerald-500/25 bg-emerald-500/8 hover:bg-emerald-500/12'
-            : 'hover:bg-muted/60 border-transparent bg-muted/30'
+            : 'hover:bg-muted/60 border-transparent bg-muted/30',
+          !canJump && 'hover:bg-muted/30 cursor-default'
         )}>
         <div className="flex w-full min-w-0 items-center gap-2">
           <Icon
@@ -654,10 +662,12 @@ function CommandRow(props: {
           <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
             {formatToolElapsed(props.command.elapsedMs)}
           </span>
-          <Icon
-            icon="lucide:chevron-right"
-            className="text-muted-foreground/60 size-3.5 shrink-0"
-          />
+          {canJump ? (
+            <Icon
+              icon="lucide:chevron-right"
+              className="text-muted-foreground/60 size-3.5 shrink-0"
+            />
+          ) : null}
         </div>
         {props.command.workdir || props.command.background || isExternal ? (
           <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 ps-5.5 text-xs">
@@ -732,12 +742,12 @@ function CommandsSection(props: {
       }
       action={
         props.commands.length > 0 ? (
-          <span className="text-muted-foreground/70 shrink-0 text-xs">点一行看终端</span>
+          <span className="text-muted-foreground/70 shrink-0 text-xs">点执行中的一行看终端</span>
         ) : undefined
       }>
       {props.commands.length === 0 ? (
         <p className="text-muted-foreground text-xs leading-relaxed">
-          agent 执行 shell 时显示在这里；命令行可点，直接跳到对应终端
+          agent 执行 shell 时显示在这里；执行中的命令行可点，直接跳到对应终端
         </p>
       ) : (
         <div className="flex flex-col gap-2">
@@ -812,7 +822,12 @@ function TerminalsSection(props: { onOpenTerminal: () => void }) {
   })
   const [isSyncing, updateSyncing] = useState(false)
 
-  if (tabs.length === 0) return null
+  // 已退出的会话不列：这一段的语义是「后台仍然活着的会话」，
+  // 已退出的标签点进去只是一屏历史输出，且容易和「重新跑一次」混淆。
+  const liveTabs = tabs.filter(function (tab) {
+    return !tab.exited
+  })
+  if (liveTabs.length === 0) return null
 
   function open(id: string) {
     useTerminalStore.getState().writeActive(id)
@@ -822,7 +837,7 @@ function TerminalsSection(props: { onOpenTerminal: () => void }) {
 
   function sync() {
     updateSyncing(true)
-    void bootstrapTerminalSessions().finally(function () {
+    void syncTerminals().finally(function () {
       updateSyncing(false)
     })
   }
@@ -832,7 +847,7 @@ function TerminalsSection(props: { onOpenTerminal: () => void }) {
       icon="lucide:terminal"
       iconClass="text-terminal-accent"
       title="终端会话"
-      meta={`${tabs.length} 个`}
+      meta={`${liveTabs.length} 个`}
       action={
         <>
           <Button
@@ -860,7 +875,7 @@ function TerminalsSection(props: { onOpenTerminal: () => void }) {
         </>
       }>
       <ul className="flex flex-col gap-0.5">
-        {tabs.map(function (tab) {
+        {liveTabs.map(function (tab) {
           const isAgent = tab.origin === 'agent'
           return (
             <li

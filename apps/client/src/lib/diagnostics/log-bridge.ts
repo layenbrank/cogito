@@ -153,10 +153,10 @@ function push(level: BridgeLevel, message: unknown, target = 'console'): void {
 let nativeWarn: (...args: unknown[]) => void = function () {}
 
 /**
- * 装日志桥。必须在 `installExceptionReporting()` **之前**调用：
+ * 装日志桥。必须在 `watchExceptions()` **之前**调用：
  * 这样 `unhandledrejection` 的上报日志也能落到文件里。
  */
-function installLogBridge(): void {
+function bridgeLogs(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
 
@@ -194,5 +194,5 @@ function installLogBridge(): void {
   push('info', '日志桥已安装', 'log-bridge')
 }
 
-export { installLogBridge, push }
+export { bridgeLogs, push }
 export type { BridgeLevel, LogEntry }

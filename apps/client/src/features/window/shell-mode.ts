@@ -100,10 +100,7 @@ function softenEmbeddedTauriNoise() {
   const warn = console.warn.bind(console)
   console.warn = function (...args: unknown[]) {
     const head = args[0]
-    if (
-      typeof head === 'string' &&
-      head.includes("[TAURI] Couldn't find callback id")
-    ) {
+    if (typeof head === 'string' && head.includes("[TAURI] Couldn't find callback id")) {
       return
     }
     warn(...args)
@@ -136,10 +133,4 @@ function findSelfDebugUrl(path = '/agent/chat'): string {
   return url.href
 }
 
-export {
-  adoptShellMode,
-  canUseTauriIpc,
-  findSelfDebugUrl,
-  isEmbeddedShell,
-  isMainShell
-}
+export { adoptShellMode, canUseTauriIpc, findSelfDebugUrl, isEmbeddedShell, isMainShell }

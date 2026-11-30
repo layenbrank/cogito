@@ -10,7 +10,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 
 import { TerminalTabs } from '@/features/terminal/terminal-tabs'
-import { bootstrapTerminalSessions } from '@/features/terminal/agent-tabs'
+import { syncTerminals } from '@/features/terminal/agent-tabs'
 import { useTerminalStore } from '@/stores/terminal'
 
 interface TerminalSurfaceProps {
@@ -49,7 +49,7 @@ function TerminalSurface(props: TerminalSurfaceProps) {
 
   function handleSync() {
     updateSyncing(true)
-    void bootstrapTerminalSessions()
+    void syncTerminals()
       .then(function () {
         const count = useTerminalStore.getState().tabs.length
         toast.success(count > 0 ? `已同步 ${count} 个终端会话` : '没有存活的后台会话')

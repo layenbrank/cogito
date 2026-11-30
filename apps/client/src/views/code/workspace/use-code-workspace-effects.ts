@@ -6,7 +6,7 @@ import { subscribeWorkspaceRevision } from '@/features/agent/workspace/revision.
 import { WorkspaceFiles, type WatchDir } from '@/apis/workspace-files'
 import { useCodeGitStore } from '@/stores/code-git'
 import { useCodeStore } from '@/stores/code'
-import { bootstrapTerminalSessions } from '@/features/terminal/agent-tabs'
+import { syncTerminals } from '@/features/terminal/agent-tabs'
 import { useTerminalStore } from '@/stores/terminal'
 import { readCodeFile } from '@/views/code/lib/fs.ts'
 import { requestCloseTabs } from '@/views/code/lib/close-tabs.ts'
@@ -363,7 +363,7 @@ function useCodeWorkspaceEffects(input: {
       const root = store.workspaceRoot
       if (!root) return
       void (async function () {
-        await bootstrapTerminalSessions()
+        await syncTerminals()
         const terminal = useTerminalStore.getState()
         if (terminal.tabs.length > 0) {
           if (!terminal.activeId) terminal.writeActive(terminal.tabs[0].id)

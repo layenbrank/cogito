@@ -38,7 +38,7 @@ cwd 派生导致跨 agent 共享、缓存清理依赖「系统会清」这个不
 | features/terminal/terminal-write-queue.ts | 写入队列：rAF 合并 + 串行 write(bytes, cb) + MAX_FLUSH_BYTES 上限，只搬字节不解码（xterm 的 UTF-8 解码器有状态） |
 | features/terminal/terminal-focus.ts | 焦点策略 isEditableElement / canTakeFocus：容器未挂载、窗口在后台、用户在输入框或别的 xterm 里 → 不抢 |
 | features/terminal/terminal-view.tsx | 唯一程序化聚焦入口 focusIfAllowed()；写入全走队列；鼠标 onMouseDown 才直接 focus |
-| features/terminal/agent-tabs.ts | watchAgentTerminal 只 reveal 不 focus；bootstrap 单飞 + generation；watchIdleClosed 只标退出 |
+| features/terminal/agent-tabs.ts | watchAgentTerm 只 reveal 不 focus；syncTerminals 单飞 + generation；watchIdleExit 只标退出 |
 | features/terminal/terminal-layout.ts | 尺寸为 0 / 1px 不排布局；双 rAF settle 后断开 observer |
 | stores/terminal.ts | hydrateSession 保留退出态（不把死会话翻回运行态）、closePanel 不杀会话、revealAgentTab 按 scope 隔离 |
 | features/agent/context-estimate.ts / context-breakdown.ts | 上下文估算（按 part 身份缓存字符数）+ 分段 / 阈值 / 「最占 Top 5」纯函数 |
@@ -92,7 +92,7 @@ pnpm check:agent-junk                          # 「仓库根干净」
 | 9 | 新 shell 里连跑 20 次 npm --version | 0 次缺首字符、命令全成功 | swallowed_first_byte_eats_only_the_clear_line（20 轮） |
 | 10 | composer 输入到一半，agent 触发 terminal:run | 输入框内容与光标不变；面板掀开且 tab 高亮 | terminal-focus.test.ts 12 条 + agent-run 不改 activeElement |
 | 11 | 中文文件名 + 回车进度条 + 清屏的构建输出；6 tab 来回切 10 次 | 无乱码 / 半行 / 重复段；切回无空白 | 写入队列 9 条（含 UTF-8 跨帧、10 万行）+ layout 16 条 |
-| 12 | 让 agent 会话闲置超过 TTL | PTY 消失、tab 显示「会话已结束（闲置）」、重开面板不复现死会话 | should_reap 四组合 + watchIdleClosed 2 条 + hydrate 不复活 |
+| 12 | 让 agent 会话闲置超过 TTL | PTY 消失、tab 显示「会话已结束（闲置）」、重开面板不复现死会话 | should_reap 四组合 + watchIdleExit 2 条 + hydrate 不复活 |
 | 13 | 构造 70% / 90% 两档用量 | 色条与图标进 warn / danger；四项求和 = 总量；点 Top5 跳到对应消息 | context-breakdown.test.ts 7 条 |
 | 14 | 10 万行输出 + 流式对话 | 主线程无 >50ms 长任务；RSS 不线性增长；footer 重渲染与 token 解耦 | 10 万行压测 + Rust 环形缓冲字节上限 |
 

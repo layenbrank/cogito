@@ -12,7 +12,7 @@ import { toast } from 'sonner'
 import { SHORTCUT_COMMAND } from '@/keyboard/definitions'
 import type { Command } from '@/keyboard/types'
 import { useCodeStore } from '@/stores/code'
-import { bootstrapTerminalSessions } from '@/features/terminal/agent-tabs'
+import { syncTerminals } from '@/features/terminal/agent-tabs'
 import { useTerminalStore } from '@/stores/terminal'
 import { pickOpenFile, pickRootDirectory, writeCodeFile } from '@/views/code/lib/fs.ts'
 import { addWorkspaceRoot, switchWorkspace } from '@/views/code/lib/workspace-switch.ts'
@@ -85,7 +85,7 @@ function toggleTerminal(): void {
   const root = store.workspaceRoot
   if (!root) return
   void (async function () {
-    await bootstrapTerminalSessions()
+    await syncTerminals()
     const terminal = useTerminalStore.getState()
     if (terminal.tabs.length > 0) {
       if (!terminal.activeId) terminal.writeActive(terminal.tabs[0].id)

@@ -21,7 +21,7 @@
   没有 `result`、或 `isPreliminary`（流式中间态）＝正在跑；等审批（`approval.approved === undefined`）、等人工回答（`interrupt`）都不算执行中。
 - 耗时以「第一次观察到它在跑」起算 —— part 不带开始时间戳，用消息创建时间会被同一条消息里的多个工具调用互相污染。
 - 每条命令带 `source`：`panel`（`cogito_terminal_*`）或 `external`（历史 goose shell 等）。external 行标「非面板终端」，点击只打开工作区 shell，不指望对上 agent tab。
-- 点击 panel 命令：先 `bootstrapTerminalSessions`，再按 `tab.command` / `terminal:resolve_agent_id(workdir)` 选中对应 tab。
+- 点击 panel 命令：先 `syncTerminals`，再按 `tab.command` / `terminal:resolve_agent_id(workdir)` 选中对应 tab。
 
 ## agent 用右栏终端执行命令
 
@@ -109,7 +109,7 @@ echo BUILD_EXIT=%ERRORLEVEL% >> "%TEMP%\build.txt"
 对齐 VS Code persistent session 的「进程还在、UI 重连」：
 
 1. Rust `TerminalHub` 在主进程，WebView 刷新不杀 PTY。
-2. `bootstrapTerminalSessions`：`list` → hydrate tabs → 摘掉 Hub 已不存在的 agent/restored tab → 若有 `agent:` 会话则 `restoreAgentPanel`（掀开面板 + settle active）。
+2. `syncTerminals`：`list` → hydrate tabs → 摘掉 Hub 已不存在的 agent/restored tab → 若有 `agent:` 会话则 `restoreAgentPanel`（掀开面板 + settle active）。
 3. `TerminalView` preferAttach：先 attach；失败则再 `list` 确认仍存活才重试 attach，确认已死后才 create。
 4. 加载期间命令可继续在后台跑；用户打开面板后看到 scrollback 回放。
 

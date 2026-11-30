@@ -4,7 +4,7 @@
  * 前端据此开 / 选对应 tab，并把面板掀开 —— 用户总能看见 agent 正在跑什么，
  * 也可以直接在那个 shell 里接管（对齐 VS Code 的终端面板行为）。
  *
- * WebView 刷新后 zustand tabs 会丢，但 Rust PTY 可能仍在：`bootstrapTerminalSessions`
+ * WebView 刷新后 zustand tabs 会丢，但 Rust PTY 可能仍在：`syncTerminals`
  * 用 `Terminal.GET_TERMINALS()` 把存活会话灌回 UI；有 agent 会话时再 restore 面板（reconnect）。
  *
  * **单飞 + generation**：这个函数会被 `main.tsx`、右栏挂载、`selectTab`、`openTerminal`、
@@ -26,18 +26,18 @@ interface AgentRunEvent {
   command: string
 }
 
-interface BootstrapResult {
+interface SyncResult {
   sessions: TerminalInfo[]
   /** 是否恢复了 agent 会话并掀开面板 */
   recovered: boolean
 }
 
-interface BootstrapOptions {
+interface SyncOptions {
   /** 已经有在跑的一轮时，丢掉它、重新 list（「同步会话」按钮用） */
   force?: boolean
 }
 
-function watchAgentTerminal(): void {
+function watchAgentTerm(): void {
   void listen<AgentRunEvent>(EVENTS.TERMINAL_AGENT_RUN, function (event) {
     useTerminalStore.getState().revealAgentTab(event.payload)
   }).catch(function (error) {
@@ -60,7 +60,7 @@ interface IdleClosedEvent {
  * 前端只把 tab 标成「已退出」——会话已经没了，再 kill 是幂等空转；
  * 「会话已结束（闲置）」那行由 Rust 先写进 scrollback，还挂着的 xterm 实时收到。
  */
-function watchIdleClosed(): void {
+function watchIdleExit(): void {
   void listen<IdleClosedEvent>(EVENTS.TERMINAL_IDLE_CLOSED, function (event) {
     const store = useTerminalStore.getState()
     const exists = store.tabs.some(function (tab) {
@@ -96,7 +96,7 @@ async function listTerminalSessions(): Promise<TerminalInfo[] | null> {
   return null
 }
 
-function applyListedSessions(listed: TerminalInfo[]): BootstrapResult {
+function applyListedSessions(listed: TerminalInfo[]): SyncResult {
   const store = useTerminalStore.getState()
   const listedIds = new Set(
     listed.map(function (session) {
@@ -130,7 +130,7 @@ function applyListedSessions(listed: TerminalInfo[]): BootstrapResult {
   return { sessions: listed, recovered: hasAgent }
 }
 
-let bootstrapInFlight: Promise<BootstrapResult> | null = null
+let bootstrapInFlight: Promise<SyncResult> | null = null
 /** 每发起一轮 +1；跑完发现不是最新一轮就丢弃结果 */
 let bootstrapGeneration = 0
 
@@ -138,11 +138,11 @@ let bootstrapGeneration = 0
  * 启动 / 右栏 mount：把 Rust 存活会话灌回 tabs。
  * 有 `agent:` 会话时掀开面板（页面重载后仍可管理正在跑的命令）。
  */
-function bootstrapTerminalSessions(options: BootstrapOptions = {}): Promise<BootstrapResult> {
+function syncTerminals(options: SyncOptions = {}): Promise<SyncResult> {
   if (bootstrapInFlight && options.force !== true) return bootstrapInFlight
 
   const generation = ++bootstrapGeneration
-  const task = (async function (): Promise<BootstrapResult> {
+  const task = (async function (): Promise<SyncResult> {
     const listed = await listTerminalSessions()
     if (listed === null) return { sessions: [], recovered: false }
     if (generation !== bootstrapGeneration) {
@@ -160,41 +160,41 @@ function bootstrapTerminalSessions(options: BootstrapOptions = {}): Promise<Boot
 }
 
 /**
- * 「进终端页时一定要看到东西」：
- * 先把后台存活会话灌回来，**真的**一个都没有才新开一个空 shell。
+ * 「进终端页时一定要看到一个**活的** shell」。
  *
- * 早期是「先 newTab 再等同步」，结果是每次进终端都多出一个空 tab，
- * 而真正在跑的 agent 会话被挤到后面 —— 看起来就像「终端没启动」。
+ * 先把后台存活会话灌回来；当前 active 不是活会话时先切到别的活会话，
+ * 一个活的都没有才新开一个空 shell —— 已退出的 tab 留着让用户自己关，
+ * 不能抢占激活位（否则点「终端」只会看到一屏旧输出，像没反应）。
  */
 async function ensureTerminalTab(cwd: string | null): Promise<void> {
-  const store = useTerminalStore.getState()
-  store.openPanel()
+  useTerminalStore.getState().openPanel()
 
-  function settleActive(next: ReturnType<typeof useTerminalStore.getState>) {
-    // 已有 tabs 但没有 active（刷新 / 中断后常见），或者 active 指向已经关掉的 tab
-    // → 右栏挂了壳却一个视图都不 active，面板空白
-    const activeAlive = next.tabs.some(function (tab) {
-      return tab.id === next.activeId
+  /** 把 active 落到某个活着的 tab；返回当前是否存在活 tab */
+  function activateLiveTab(): boolean {
+    const store = useTerminalStore.getState()
+    const active = store.tabs.find(function (tab) {
+      return tab.id === store.activeId
     })
-    const first = next.tabs[0]
-    if (!activeAlive && first) next.writeActive(first.id)
+    if (active && !active.exited) return true
+    const live = store.tabs.find(function (tab) {
+      return !tab.exited
+    })
+    if (!live) return false
+    store.writeActive(live.id)
+    return true
   }
 
-  if (store.tabs.length > 0) {
-    settleActive(store)
-    // 已有 tab：仍然同步一次，避免后台新会话缺席
-    void bootstrapTerminalSessions()
+  if (activateLiveTab()) {
+    // 已有活会话：仍然同步一次，避免后台新会话缺席
+    void syncTerminals()
     return
   }
-  await bootstrapTerminalSessions()
-  const after = useTerminalStore.getState()
-  if (after.tabs.length > 0) {
-    settleActive(after)
-    return
-  }
+  // 本地没有活会话：刷新后 tabs 可能是空的（PTY 还在 Rust 侧），先灌回来再判断
+  await syncTerminals()
+  if (activateLiveTab()) return
   if (!cwd) return
-  after.newTab(cwd)
+  useTerminalStore.getState().newTab(cwd)
 }
 
-export { bootstrapTerminalSessions, ensureTerminalTab, watchAgentTerminal, watchIdleClosed }
-export type { AgentRunEvent, BootstrapOptions, BootstrapResult }
+export { ensureTerminalTab, syncTerminals, watchAgentTerm, watchIdleExit }
+export type { AgentRunEvent, SyncOptions, SyncResult }

@@ -268,7 +268,7 @@ export async function handleSpawn(
 }
 
 /** 启动时挂上事件监听（幂等：重复调用返回同一个 unlisten 语义）。 */
-export async function installSubagentRunner(
+export async function watchSubagents(
   ports: SubagentPorts = defaultPorts
 ): Promise<UnlistenFn> {
   return listen(EVENTS.AGENT_SUBAGENT_SPAWN, function (event) {

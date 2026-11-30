@@ -108,7 +108,7 @@ function publish(next: LongTaskSnapshot): void {
  *
  * 不支持 longtask 的 webview 直接空转 —— 宁可没有数字，也不要抛错拖垮启动。
  */
-function installLongTaskMonitor(options?: { thresholdMs?: number; isDev?: boolean }): () => void {
+function watchLongTasks(options?: { thresholdMs?: number; isDev?: boolean }): () => void {
   const thresholdMs = options?.thresholdMs ?? SLOW_TASK_MS
   const isDev = options?.isDev ?? import.meta.env.DEV
   resetLongTaskSnapshot()
@@ -148,7 +148,7 @@ export {
   MAX_LONG_TASK_RECORDS,
   SLOW_TASK_MS,
   createSnapshot,
-  installLongTaskMonitor,
+  watchLongTasks,
   readLongTaskSnapshot,
   resetLongTaskSnapshot,
   summarizeLongTasks

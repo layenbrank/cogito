@@ -21,7 +21,7 @@ const rememberedTitles = new Map<string, string>()
 /** 标签页实在找不到了：给一个人能读的降级文案，而不是 uuid */
 const FALLBACK_BROWSER_LABEL = '浏览器标签页'
 
-function installBrowserChipLabels() {
+function labelChips() {
   setComposerChipLabelResolver(function (type, id) {
     if (type !== 'browser') return undefined
     const tab = useBrowserStore.getState().tabs.find(function (item) {
@@ -36,4 +36,4 @@ function installBrowserChipLabels() {
   })
 }
 
-export { installBrowserChipLabels }
+export { labelChips }

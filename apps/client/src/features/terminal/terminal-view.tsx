@@ -111,7 +111,7 @@ function TerminalView(props: TerminalViewProps) {
   const isOwnerRef = useRef(false)
   /**
    * `restored` 只决定「首次挂载要不要先 attach」，**不能进 effect 依赖**：
-   * 后台同步（`bootstrapTerminalSessions`）会把已经在跑的 tab 标成 `restored`，
+   * 后台同步（`syncTerminals`）会把已经在跑的 tab 标成 `restored`，
    * 依赖一变整个 effect 重跑 —— 旧视图卸载、引用计数归零、`Terminal.DELETE_TERMINAL` 把
    * 用户正在用的 shell 杀掉，新视图再 `create` 一个新 shell。
    * 表现出来就是「终端时不时空白/重启」。用 ref 读，不触发重挂。
