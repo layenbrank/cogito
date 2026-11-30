@@ -144,6 +144,40 @@ describe('只读档与计划模式', function () {
   })
 })
 
+describe('工具声明的效果（readOnly）', function () {
+  it('声明为只读的工具在计划模式自动放行，即使名字认不出来', function () {
+    expect(
+      decideApproval(
+        input({ toolName: 'local__cogito_workspace_tree', planning: true, readOnly: true })
+      )
+    ).toEqual({ kind: 'allow', optionId: 'allow_once' })
+  })
+
+  it('声明为写的工具在计划模式直接拒（名字像只读也照拒）', function () {
+    expect(
+      decideApproval(
+        input({ toolName: 'local__cogito_workspace_read', planning: true, readOnly: false })
+      )
+    ).toEqual({ kind: 'deny', optionId: 'reject_once' })
+  })
+
+  it('未知（目录里没有）在计划模式推卡，让用户决定', function () {
+    expect(
+      decideApproval(
+        input({ toolName: 'thirdparty__do_something', planning: true, readOnly: null })
+      )
+    ).toEqual({ kind: 'ask' })
+  })
+
+  it('未知在只读档仍按名字兜底：认不出的按写直接拒', function () {
+    expect(
+      decideApproval(
+        input({ toolName: 'thirdparty__do_something', approvalMode: 'readonly', readOnly: null })
+      )
+    ).toEqual({ kind: 'deny', optionId: 'reject_once' })
+  })
+})
+
 describe('目标推进', function () {
   it('仅当用户本身就是自动审批时才替用户放行', function () {
     expect(decideApproval(input({ goalActive: true, approvalMode: 'auto' }))).toEqual({

@@ -58,6 +58,15 @@ interface ApprovalDecisionInput {
    * 缺省视为 false，旧调用方不用改。
    */
   readOnlySession?: boolean
+  /**
+   * 工具**自己声明的**效果（Rust 工具目录 / MCP `readOnlyHint`）。
+   *
+   * `true` = 只读，`false` = 会改状态，`null`/缺省 = 未知（回退到按名字分词）。
+   * 为什么需要它：按名字分词只能做启发式（`tree` / `structure` / `summary`
+   * 这类名字根本不在读动词表里），未知又 fail-closed 按写，于是**真只读**的工具
+   * 在计划模式被直接拒绝，模型只收到一句「用户拒绝」，于是放弃取证。
+   */
+  readOnly?: boolean | null
   /** 目标推进中：无人值守的长任务 */
   goalActive: boolean
   options: readonly ApprovalOption[]
@@ -93,15 +102,23 @@ function decideApproval(input: ApprovalDecisionInput): ApprovalOutcome {
   //
   //    **计划模式对命令例外**：它要调研就得能跑 `git diff` / `ls` / 跑一次验证命令。
   //    一律硬拒的结果是「看不到现状 → 只能给空泛方案 → 计划没法用」。命令类工具改成
-  //    问用户：批准才跑，拒了也只是这一次；文件写仍然直接拒（计划轮不该落盘）。
+  //    问用户：批准才跑，拒了也只是这次；文件写仍然直接拒（计划轮不该落盘）。
+  //
+  //    **工具声明的效果优先于名字分词**：`readOnly === true` 的工具即使名字认不出来
+  //    也放行；`readOnly === null`（目录里没有这个工具）在计划模式改推卡 —— 计划模式的
+  //    承诺是「不落盘」，不是「不能取证」。
   if (lockWrites || input.approvalMode === 'readonly') {
-    if (isWriteTool(input.toolName)) {
-      if (
-        input.planning &&
-        isCommandTool(input.toolName) &&
+    const declared = input.readOnly
+    // `undefined` = 调用方没给声明（旧调用方）：沿用名字分词，语义与以前一致；
+    // `null` = 明确「工具目录里没有这个工具」：写/读仍按名字兜底，但计划模式改推卡。
+    const isUnknown = declared === null
+    const isWrite =
+      declared === true ? false : declared === false ? true : isWriteTool(input.toolName)
+    if (isWrite) {
+      const canAsk =
         pickOnce(input.options, 'allow_once') !== null &&
         pickOnce(input.options, 'reject_once') !== null
-      ) {
+      if (input.planning && canAsk && (isCommandTool(input.toolName) || isUnknown)) {
         return { kind: 'ask' }
       }
       const optionId = pickOnce(input.options, 'reject_once')

@@ -358,7 +358,9 @@ export const CHANNELS = {
   },
   AGENT_TOOL: {
     LINE_DIFF: 'agentTool:lineDiff',
-    NORMALIZE_OUTPUT: 'agentTool:normalizeOutput'
+    NORMALIZE_OUTPUT: 'agentTool:normalizeOutput',
+    /** 工具效果目录（name → read/write + risk）：审批判定的权威来源 */
+    CATALOG: 'agent:toolCatalog'
   },
   AGENT_WORKSPACE: {
     TO_READ: 'agentWorkspace:toRead',

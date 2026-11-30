@@ -512,7 +512,9 @@ function buildModelPort(overrides: ModelPortOverrides = {}): ChatModelPort {
                     yield {
                       kind: 'text',
                       blockID: 'plan-mode-hint',
-                      text: '\n\n（计划模式不会改文件。把计划写完即可；要动手请回复「开始执行」。）\n'
+                      // 只读工具现在由工具目录声明自动放行；会走到卡片的是命令/未知工具，
+                      // 别再让模型以为「计划模式什么都做不了」而放弃取证。
+                      text: '\n\n（计划模式不落盘：这条命令/工具需要你确认才会执行；写计划本身不需要它的话可以直接跳过。）\n'
                     }
                   }
                   yield item.event

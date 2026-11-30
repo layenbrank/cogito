@@ -59,6 +59,17 @@ function POST_AGENT_TOOL_NORMALIZE_OUTPUT(params: unknown): Promise<{ text: stri
   return invoke<{ text: string }>(CHANNELS.AGENT_TOOL.NORMALIZE_OUTPUT, { params })
 }
 
+/** 工具效果目录行（Rust `ToolSpec` 的只读投影） */
+interface AgentToolEffectRow {
+  name: string
+  effect: 'read' | 'write'
+  risk: 'read' | 'write' | 'guarded'
+}
+
+function GET_AGENT_TOOL_CATALOG(): Promise<AgentToolEffectRow[]> {
+  return invoke<AgentToolEffectRow[]>(CHANNELS.AGENT_TOOL.CATALOG)
+}
+
 // ------------------------------------------------------------ composer 队列
 
 function GET_AGENT_COMPOSER_QUEUE<T>(sessionID: string): Promise<T> {
@@ -98,6 +109,7 @@ export {
   GET_AGENTD_ENDPOINT,
   GET_AGENTD_READY,
   GET_AGENT_COMPOSER_QUEUE,
+  GET_AGENT_TOOL_CATALOG,
   GET_CURSOR_AGENT_STATUS,
   GET_IPC_READY,
   PATCH_COGITO_PROVIDER_TENANT,
@@ -109,4 +121,4 @@ export {
   POST_SIDECAR_SHUTDOWN,
   PUT_AGENT_COMPOSER_QUEUE
 }
-export type { CursorAgentStatus }
+export type { AgentToolEffectRow, CursorAgentStatus }

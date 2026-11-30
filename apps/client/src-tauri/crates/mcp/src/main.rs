@@ -19,7 +19,7 @@ use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
         JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
-        Tool,
+        Tool, ToolAnnotations,
     },
     service::{RequestContext, RoleServer},
     transport::stdio,
@@ -201,7 +201,11 @@ async fn read_json(response: reqwest::Response) -> Result<Value, String> {
         .map_err(|error| format!("桥响应不是合法 JSON：{error}"))
 }
 
-/// 桥给的 `{name, description, inputSchema}` → MCP `Tool`。
+/// 桥给的 `{name, description, inputSchema, effect}` → MCP `Tool`。
+///
+/// `effect` 同时映射成 `annotations.readOnlyHint`：goose 的 `smart_approve` 与其它 MCP
+/// 客户端有了这个提示就不会把只读工具当成「未知副作用」去问。前端审批另有权威目录
+/// （`agent:toolCatalog`），两者同源于 Rust `tools::catalog()`。
 fn to_tool(entry: Value) -> Option<Tool> {
     let name = entry.get("name")?.as_str()?.to_string();
     let description = entry
@@ -214,7 +218,13 @@ fn to_tool(entry: Value) -> Option<Tool> {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    Some(Tool::new(name, description, Arc::new(schema)))
+    let mut tool = Tool::new(name, description, Arc::new(schema));
+    if let Some(effect) = entry.get("effect").and_then(Value::as_str) {
+        let mut annotations = ToolAnnotations::new();
+        annotations.read_only_hint = Some(effect == "read");
+        tool.annotations = Some(annotations);
+    }
+    Some(tool)
 }
 
 fn ping_tool() -> Tool {

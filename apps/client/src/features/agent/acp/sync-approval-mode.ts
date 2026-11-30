@@ -19,8 +19,6 @@
 import type { ClientConnection } from '@agentclientprotocol/sdk'
 import { methods } from '@agentclientprotocol/sdk'
 
-import { findGooseMode, readApprovalMode, type ApprovalMode } from '@/features/agent/approval'
-
 async function writeSessionGooseMode(
   connection: ClientConnection,
   sessionId: string,
@@ -43,12 +41,18 @@ async function writeSessionGooseMode(
   })
 }
 
+/**
+ * 把**已经算好的** goose 档推到会话（`findRunGooseMode` 的结果）。
+ *
+ * 这里不再自己从审批档推：口径必须与每轮 `applyMode` 一致，否则「切模式」与
+ * 「下一轮发送」会推两个不同的档（计划模式曾被推成 `smart_approve` / `auto`）。
+ */
 async function syncSessionApprovalMode(
   connection: ClientConnection,
   sessionId: string,
-  mode: ApprovalMode = readApprovalMode()
+  gooseMode: string
 ): Promise<void> {
-  await writeSessionGooseMode(connection, sessionId, findGooseMode(mode))
+  await writeSessionGooseMode(connection, sessionId, gooseMode)
 }
 
 export { syncSessionApprovalMode, writeSessionGooseMode }

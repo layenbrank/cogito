@@ -44,3 +44,31 @@ pub fn agent_subagent_result(
 ) -> Result<cogito_core::tools::agents::Job, String> {
     cogito_core::tools::agents::shared().settle(report)
 }
+
+/// 工具效果目录：审批判定的**权威来源**。
+///
+/// 以前前端按工具名分词猜「读 / 写」，未知一律按写 —— 计划模式下 `tree` / `structure`
+/// 这类名字不在读动词表里的只读工具会被直接拒绝，模型只收到一句「用户拒绝」，
+/// 于是放弃取证。现在前端直接用 Rust 目录里的 `effect`（与 `/internal/tools/list` 同源）。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentToolEffectView {
+    pub name: String,
+    /// `read` | `write`
+    pub effect: cogito_core::tools::Effect,
+    /// `read` | `write` | `guarded`
+    pub risk: cogito_core::tools::Risk,
+}
+
+#[tauri::command(rename = "agent:toolCatalog")]
+#[must_use]
+pub fn agent_tool_catalog() -> Vec<AgentToolEffectView> {
+    cogito_core::tools::catalog()
+        .into_iter()
+        .map(|spec| AgentToolEffectView {
+            name: spec.name,
+            effect: spec.effect,
+            risk: spec.risk,
+        })
+        .collect()
+}

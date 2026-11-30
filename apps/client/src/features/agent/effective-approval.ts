@@ -32,9 +32,13 @@ function isReadOnlySession(threadID: string, agentMode?: AgentMode): boolean {
 }
 
 /** 这一轮实际发给 goose 的会话档。 */
-function findRunGooseMode(threadID: string, agentMode?: AgentMode): string {
+function findRunGooseMode(
+  threadID: string,
+  agentMode?: AgentMode,
+  approvalOverride?: ApprovalMode
+): string {
   if (isReadOnlySession(threadID, agentMode)) return 'approve'
-  return findGooseMode(findEffectiveApprovalMode(threadID))
+  return findGooseMode(approvalOverride ?? findEffectiveApprovalMode(threadID))
 }
 
 export { findEffectiveApprovalMode, findRunGooseMode, isReadOnlySession }

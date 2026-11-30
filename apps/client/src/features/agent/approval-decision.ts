@@ -15,6 +15,7 @@ import type {
 } from '@cogito/agent-runtime/policy'
 
 import { findEffectiveApprovalMode, isReadOnlySession } from '@/features/agent/effective-approval'
+import { readToolReadOnly } from '@/features/agent/agent-tool-effects'
 import { readGoalRun } from '@/features/agent/goal-run'
 import { readAgentModeFor } from '@/features/agent/mode'
 import type { AgentMode } from '@/features/persist'
@@ -39,6 +40,8 @@ function decideApprovalForThread(
     approvalMode: findEffectiveApprovalMode(threadID),
     planning: mode === 'plan' && !goalActive,
     readOnlySession: isReadOnlySession(threadID, agentMode),
+    // Rust 工具目录里的权威 effect（MCP 工具面同源）；查不到 = 未知，回退名字分词
+    readOnly: readToolReadOnly(toolName),
     goalActive,
     options
   })
