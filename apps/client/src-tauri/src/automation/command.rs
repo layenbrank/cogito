@@ -6,6 +6,10 @@
 //! 同步语义：先落库，再同步给 goose；goose 失败**不回滚**本地任务（用户能看到原因并重试），
 //! 失败原因写进 `lastError`。
 
+// 命令参数按前端 IPC 键名书写（`runId` / `automationId`）：Tauri 正是按 camelCase
+// 取值的，改名只会多出一层翻译；与 `crates/command`、`crates/core` 的既有做法一致。
+#![allow(non_snake_case)]
+
 use cogito_core::CommandResult;
 use cogito_core::automation::service::{
     AutomationInput, DueRun, FinishInput, PatchRunInput, Service,
@@ -134,9 +138,12 @@ pub async fn automation_runs(
     Service::toListRuns(state.connection(), automationId, limit).await
 }
 
-/// 只有 goose 管的任务需要有远端 id：schedule-id 直接用本地任务 id，便于两边对照
+/// 只有 goose 管、且当前启用的任务才有远端 id：schedule-id 直接用本地任务 id，便于两边对照。
+///
+/// 停用会把排期从 goose 侧删掉（见 [`sync`]），所以此时 `remoteId` 必须回空 —— 否则
+/// 「换成非 goose 执行方」那条清理分支会以为还有残留排期，库里也留着一条并不存在的远端记录。
 fn remote_id_of(model: &Model) -> Option<String> {
-    if model.owner == "goose" {
+    if model.owner == "goose" && model.enabled {
         Some(model.id.clone())
     } else {
         None

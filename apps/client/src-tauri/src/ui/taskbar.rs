@@ -65,14 +65,15 @@ pub fn autohide_reserve() -> Option<(Edge, i32)> {
     None
 }
 
-#[cfg(test)]
+// 这条用例只在非 Windows 上有意义（Windows 分支是真实探测，不返回 None）：
+// 整个 mod 一起 cfg 掉，否则 Windows 上 `use super::*` 与断言都会被裁成空壳，只剩未使用导入告警。
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 
     #[test]
     fn non_windows_never_reserves() {
         // 非 Windows 走 no-op 分支，保证调用点不用 cfg
-        #[cfg(not(windows))]
         assert_eq!(autohide_reserve(), None);
     }
 }

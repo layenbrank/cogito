@@ -3,6 +3,10 @@
 //! 与 `reminder::worker` 同款节奏（12 秒一轮），差别只在产出：
 //! reminder 自己弹通知，这里只发 `automation:due` —— 真正的执行需要模型会话。
 
+// `DuePayload` 的字段名就是序列化出去的 JSON 键（`rename_all = "camelCase"` 把
+// `plan_then_goal` 这类名字翻回去，看着比直接照抄 IPC 键更容易出错），故按 IPC 拼写书写。
+#![allow(non_snake_case)]
+
 use std::time::Duration;
 
 use chrono::Utc;

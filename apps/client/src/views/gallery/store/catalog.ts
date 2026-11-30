@@ -111,8 +111,12 @@ const useCatalogStore = create<CatalogState>()(function (set, get) {
       const outcome = await POST_GALLERY_IMPORT(paths)
       await get().toRead()
       const reasons: string[] = []
+      // 去重只要前 3 条：用 Set 判断，避免逐个 `includes` 扫已收下的
+      const seen = new Set<string>()
       for (const failure of outcome.failed) {
-        if (!reasons.includes(failure.reason)) reasons.push(failure.reason)
+        if (seen.has(failure.reason)) continue
+        seen.add(failure.reason)
+        reasons.push(failure.reason)
         if (reasons.length >= 3) break
       }
       return {
