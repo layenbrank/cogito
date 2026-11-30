@@ -43,9 +43,12 @@ function BatchRenameDialog(props: BatchRenameDialogProps) {
     [start]
   )
 
-  useEffect(
-    function () {
-      if (!props.open) return
+  // 每次打开都回到干净状态（上次的模板 / 预览 / 错误不该带进来）。
+  // 渲染期比对（不是 effect）——effect 会先用上一次的状态画一帧。
+  const [wasOpen, updateWasOpen] = useState(props.open)
+  if (wasOpen !== props.open) {
+    updateWasOpen(props.open)
+    if (props.open) {
       setTemplate(DEFAULT_TEMPLATE)
       setPlace('')
       setStart('1')
@@ -53,9 +56,8 @@ function BatchRenameDialog(props: BatchRenameDialogProps) {
       setError(null)
       setBusy(false)
       setApplying(false)
-    },
-    [props.open]
-  )
+    }
+  }
 
   const preview = useCallback(
     async function (nextTemplate: string, nextPlace: string, nextStart: number) {

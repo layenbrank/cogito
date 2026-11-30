@@ -9,7 +9,7 @@ import {
 } from '@cogito/design/components/dialog'
 import { Input } from '@cogito/design/components/input'
 import { Icon } from '@iconify/react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 /**
  * 确认 / 命名对话框：替代 `window.confirm` 与 `window.prompt`。
@@ -79,13 +79,14 @@ interface PromptDialogProps {
 function PromptDialog(props: PromptDialogProps) {
   const [value, setValue] = useState(props.defaultValue ?? '')
 
-  // 每次打开都回到默认值：上一次取消掉的内容不该泄漏到下一次
-  useEffect(
-    function () {
-      if (props.open) setValue(props.defaultValue ?? '')
-    },
-    [props.open, props.defaultValue]
-  )
+  // 每次打开（或换默认值）都回到默认值：上一次取消掉的内容不该泄漏到下一次。
+  // 渲染期比对（不是 effect）——effect 会先画一帧旧内容再纠正。
+  const resetKey = `${props.open ? 'open' : 'closed'}\u0000${props.defaultValue ?? ''}`
+  const [paintedReset, updatePaintedReset] = useState(resetKey)
+  if (paintedReset !== resetKey) {
+    updatePaintedReset(resetKey)
+    if (props.open) setValue(props.defaultValue ?? '')
+  }
 
   const trimmed = value.trim()
 

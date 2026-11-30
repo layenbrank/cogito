@@ -13,7 +13,7 @@ import { Icon } from '@iconify/react/offline'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { openPath } from '@tauri-apps/plugin-opener'
 import { clsx } from 'clsx'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
 import { bumpWorkspaceRevision } from '@/features/agent/workspace/revision.ts'
@@ -147,6 +147,16 @@ function AsideTextPreview(props: {
     isReadonlyRef.current = props.isReadonly
   })
   const [saveStatus, updateSaveStatus] = useState<SaveStatus>('idle')
+  /**
+   * 换文件（或换根）就回到初始态。
+   * 用渲染期比对而不是 effect：effect 会先拿上一个文件的「已保存 / 保存中」画一帧。
+   */
+  const fileKey = `${props.absolutePath ?? ''}\u0000${props.previewRelative}`
+  const [paintedFile, updatePaintedFile] = useState(fileKey)
+  if (paintedFile !== fileKey) {
+    updatePaintedFile(fileKey)
+    if (saveStatus !== 'idle') updateSaveStatus('idle')
+  }
 
   const editorApiRef = useRef<{
     findValue: () => string
@@ -154,13 +164,6 @@ function AsideTextPreview(props: {
     markSaved: (value: string) => void
     formatDocument: () => void
   } | null>(null)
-
-  useEffect(
-    function () {
-      updateSaveStatus('idle')
-    },
-    [props.previewRelative, props.absolutePath]
-  )
 
   async function save() {
     const absolute = savePathRef.current
@@ -216,13 +219,6 @@ function AsideTextPreview(props: {
     }
   })
 
-  useEffect(
-    function () {
-      if (editor.isDirty && saveStatus === 'saved') updateSaveStatus('idle')
-    },
-    [editor.isDirty, saveStatus]
-  )
-
   function handleClose() {
     if (editor.isDirty) {
       toast.message('未保存的更改已丢弃')
@@ -231,9 +227,15 @@ function AsideTextPreview(props: {
   }
 
   const canEdit = !props.isReadonly && !props.isPending && props.content !== null && !props.error
+  /**
+   * 保存成功后用户又改了：显示上自动回落到「未保存」。
+   * 派生而不是 effect —— 否则要先渲染一帧「已保存」再纠正。
+   */
+  const shownSaveStatus: SaveStatus =
+    saveStatus === 'saved' && editor.isDirty ? 'idle' : saveStatus
   const status = props.isReadonly
     ? { label: '只读', className: 'bg-muted text-muted-foreground' }
-    : saveStatus === 'saving'
+    : shownSaveStatus === 'saving'
       ? { label: '保存中…', className: 'bg-muted text-muted-foreground' }
       : editor.isDirty
         ? { label: '未保存', className: 'bg-amber-500/15 text-amber-700 dark:text-amber-400' }

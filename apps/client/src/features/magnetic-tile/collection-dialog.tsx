@@ -14,7 +14,7 @@ import {
 } from '@cogito/design/components/dialog'
 import { Input } from '@cogito/design/components/input'
 import { Label } from '@cogito/design/components/label'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 interface CollectionDialogProps {
   open: boolean
@@ -26,13 +26,13 @@ function CollectionDialog(props: CollectionDialogProps) {
   const [title, updateTitle] = useState('')
   const [submitting, updateSubmitting] = useState(false)
 
-  // 每次重新打开都从空开始：上一次没提交的残留名字会误导
-  useEffect(
-    function () {
-      if (props.open) updateTitle('')
-    },
-    [props.open]
-  )
+  // 每次重新打开都从空开始：上一次没提交的残留名字会误导。
+  // 渲染期比对（不是 effect）——effect 会先拿上次的名字画一帧。
+  const [wasOpen, updateWasOpen] = useState(props.open)
+  if (wasOpen !== props.open) {
+    updateWasOpen(props.open)
+    if (props.open && title !== '') updateTitle('')
+  }
 
   async function submit() {
     const next = title.trim()
