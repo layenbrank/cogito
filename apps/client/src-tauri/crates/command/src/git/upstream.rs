@@ -96,20 +96,22 @@ async fn read_oid(cwd: &Path, spec: &str) -> Option<String> {
     }
 }
 
-/// `git diff --name-status -z <from> <to>`；失败（浅克隆缺对象等）降级成空清单，
+/// `git diff --name-status -z <range>`；失败（浅克隆缺对象等）降级成空清单，
 /// 不让整个状态条因为一侧读不到就报错。
-async fn read_files(cwd: &Path, from: &str, to: &str) -> CommandResult<(Vec<ShowFile>, bool)> {
+///
+/// 必须传**三点**范围（`A...B` = `merge-base..B`）：两点 `A B` 会把两侧改动都算进来，
+/// 于是「待拉取」与「待推送」列出同一批文件（只是 A/D 互换）。
+async fn read_files(cwd: &Path, range: &str) -> CommandResult<(Vec<ShowFile>, bool)> {
     let args: Vec<String> = [
         "diff".to_string(),
         "--name-status".to_string(),
         "-z".to_string(),
-        from.to_string(),
-        to.to_string(),
+        range.to_string(),
     ]
     .to_vec();
     let (ok, out, err) = run_git_args(cwd, &args).await?;
     if !ok {
-        eprintln!("[git] upstream diff {from}..{to} 失败：{err}");
+        eprintln!("[git] upstream diff {range} 失败：{err}");
         return Ok((Vec::new(), false));
     }
     let mut files = parse_name_status_z(&out);
@@ -148,8 +150,19 @@ pub async fn read_upstream(cwd: &Path) -> CommandResult<UpstreamR> {
             (false, _, _) => (0, 0),
         };
 
-    let (behind_files, behind_truncated) = read_files(cwd, "HEAD", "@{u}").await?;
-    let (ahead_files, ahead_truncated) = read_files(cwd, "@{u}", "HEAD").await?;
+    // 三点范围：只算各自相对 merge-base 的改动，两侧文件集合不再重合。
+    // 拉取会把上游那侧的文件带下来；推送会送上去本地这侧的。
+    // 没有分歧的一侧直接给空清单，省掉一次 `git diff` 子进程（大仓库上不难百毫秒）。
+    let (behind_files, behind_truncated) = if behind > 0 {
+        read_files(cwd, "HEAD...@{u}").await?
+    } else {
+        (Vec::new(), false)
+    };
+    let (ahead_files, ahead_truncated) = if ahead > 0 {
+        read_files(cwd, "@{u}...HEAD").await?
+    } else {
+        (Vec::new(), false)
+    };
 
     Ok(UpstreamR {
         has_upstream: true,
