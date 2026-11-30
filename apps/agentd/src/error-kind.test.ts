@@ -13,11 +13,15 @@ describe('classifyRunFailure', function () {
       'Active session disposed',
       'Connection closed',
       'connect ECONNREFUSED 127.0.0.1:51562',
-      'goose 未就绪（/health 的 goose 字段可查状态）',
-      'ACP session/prompt 超时'
+      'goose 未就绪（/health 的 goose 字段可查状态）'
     ]) {
       expect(classifyRunFailure(message)).toBe('connection')
     }
+  })
+
+  it('ACP 空闲超时单独一类（不是连接中断）', function () {
+    expect(classifyRunFailure('ACP session/prompt 超时')).toBe('timeout')
+    expect(classifyRunFailure('ACP session/prompt timed out')).toBe('timeout')
   })
 
   it('授权拒绝', function () {

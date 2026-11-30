@@ -156,3 +156,16 @@ stateDiagram-v2
 
 - 出现第三种客户端（例如 Web）且能力差异超出 capability 建模 → 考虑把策略也参数化；
 - assistant-ui 提供官方的「远端 thread + 服务端事件」原语 → 重新评估自研泵的必要性。
+
+## 9. 2026-11 追加：终态必须带轮次归属
+
+「停止后立刻重发，新一轮一句没出就结束」暴露了第 4 条不变量的一个漏洞：**终态唯一**
+只保证了「一轮只发一个终态」，没保证「这个终态属于这一轮」。
+
+- agentd 的每条事件都带 `runID`（`events.emit` 第 4 参；`run_events.run_id` 列早已存在）；
+- `/threads/:id/runs` 的 202 回包带 `{ run_id }`，`turn.ts` 记进 `runIDRef`；
+- `pumpTurn` 的 `runScope: 'own'`（新发起的一轮）只接受自己 runID 的帧，`'latest'`
+  （刷新恢复）接受任何 runID —— 补发里上一轮的 `settled` 不再能把新一轮判死；
+- `POST /threads/:id/cancel` 接受 `{ runID }`：停止是 fire-and-forget，不带 runID 的
+  取消会落到紧接着发出的一轮上。
+- `sync` 额外带 `activeRunID`：订阅时还不知道自己的 runID，靠它判断「刚收到的是不是别人的」。

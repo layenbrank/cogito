@@ -407,6 +407,74 @@ describe('pumpTurn · 不丢帧与超时', function () {
   })
 })
 
+describe('pumpTurn · 终态归属（runID）', function () {
+  /**
+   * 「停止后立刻重发，新一轮一句没出就结束」的根因：
+   * 停止时游标停在上一轮 `settled` 之前，下一次订阅的补发里就带着它。
+   */
+  it('上一轮的 settled 不得结束本轮', async function () {
+    const sse = fakeSse()
+    const pump = pumpTurn({
+      threadID: 't1',
+      after: 0,
+      runIDRef: { current: 'run-B' },
+      runScope: 'own',
+      gates: makeGates(fakeCaller(sse.response)),
+      signal: new AbortController().signal
+    })
+
+    const items: TurnItem[] = []
+    const done = (async function () {
+      for await (const item of pump) items.push(item)
+    })()
+
+    sse.send('run', {
+      seq: 1,
+      runID: 'run-A',
+      kind: 'status',
+      payload: { phase: 'settled', status: 'ok', runID: 'run-A' }
+    })
+    sse.send('run', {
+      seq: 2,
+      runID: 'run-B',
+      kind: 'update',
+      payload: { sessionUpdate: 'agent_message_chunk' }
+    })
+    sse.send('run', {
+      seq: 3,
+      runID: 'run-B',
+      kind: 'status',
+      payload: { phase: 'settled', status: 'ok', runID: 'run-B' }
+    })
+
+    await done
+    expect(items).toEqual([
+      { kind: 'update', update: { sessionUpdate: 'agent_message_chunk' } },
+      { kind: 'stop', stopReason: 'end_turn' }
+    ])
+  })
+
+  it('恢复订阅（latest）仍然接受最后一个 settled', async function () {
+    const sse = fakeSse()
+    const pump = pumpTurn({
+      threadID: 't1',
+      after: 0,
+      gates: makeGates(fakeCaller(sse.response)),
+      signal: new AbortController().signal
+    })
+
+    const items = collect(pump)
+    sse.send('run', {
+      seq: 1,
+      runID: 'run-A',
+      kind: 'status',
+      payload: { phase: 'settled', status: 'ok', runID: 'run-A' }
+    })
+
+    expect(await items).toEqual([{ kind: 'stop', stopReason: 'end_turn' }])
+  })
+})
+
 describe('runTurn', function () {
   it('先订阅再提交，并按显式参数拼请求体', async function () {
     const sse = fakeSse()

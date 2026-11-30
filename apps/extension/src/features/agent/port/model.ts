@@ -68,6 +68,8 @@ interface AgentRunHost {
 /** 正在跑的那一轮（本地侧只需要「能取消」与「能往流里塞事件」） */
 interface LiveRun {
   controller: AbortController
+  /** agentd 202 回包里的 runID；取消必须点对点，否则会误杀紧接着的新一轮 */
+  runIDRef: { current: string | null }
   inject: (item: TurnItem) => void
 }
 
@@ -100,9 +102,13 @@ function findRunPrompt(messages: readonly ChatRunMessage[]): string {
 }
 
 /** 让 agentd 停掉这个线程上正在跑的那一轮（幂等：没有活跃轮时 agentd 回 200） */
-function requestThreadCancel(threadID: string): void {
+function requestThreadCancel(threadID: string, runID?: string | null): void {
   void agentdTransport
-    .call(AGENTD_ROUTES.cancel(threadID), { method: 'POST' })
+    .call(AGENTD_ROUTES.cancel(threadID), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(runID ? { runID } : {})
+    })
     .catch(function (error: unknown) {
       console.warn('[agent/port] 取消请求失败:', error)
     })
@@ -192,6 +198,8 @@ function buildBridgeModelPort(): ChatModelPort {
     const approvalMode = findPref('agent').approvalMode
 
     const controller = new AbortController()
+    /** 本轮 runID：`runTurn` 拿到 202 回包后写入 */
+    const runIDRef: { current: string | null } = { current: null }
     /**
      * 状态机的注入出口：审批回执要能立刻插进这一轮的事件流（否则卡片要等到
      * `tool-result` 才离开 requires-action，而工具可能跑几分钟）。
@@ -202,18 +210,20 @@ function buildBridgeModelPort(): ChatModelPort {
      * 只断本地 SSE 的话，UI 显示「已停止」而工具还在跑 —— 它可能在写文件。
      */
     const onAbort = function (): void {
-      requestThreadCancel(host.threadID)
+      requestThreadCancel(host.threadID, runIDRef.current)
       controller.abort()
     }
     if (signal.aborted) onAbort()
     else signal.addEventListener('abort', onAbort, { once: true })
 
-    liveRuns.set(host.threadID, {
+    const liveRun: LiveRun = {
       controller,
+      runIDRef,
       inject: function (item: TurnItem) {
         injectRef.current?.(item)
       }
-    })
+    }
+    liveRuns.set(host.threadID, liveRun)
 
     /**
      * 最新拿到的 agentd 会话 id。
@@ -267,6 +277,7 @@ function buildBridgeModelPort(): ChatModelPort {
             }
           },
           signal: controller.signal,
+          runIDRef,
           injectRef,
           canRenderElicitation: function (request) {
             // 我们只有 form 模式的渲染面：其余模式状态机会代发 decline
@@ -342,7 +353,8 @@ function buildBridgeModelPort(): ChatModelPort {
     } finally {
       // 正常结束的回合不摘监听的话，之后 signal 被 abort 会再发一次 cancel，可能误杀别人那一轮
       signal.removeEventListener('abort', onAbort)
-      liveRuns.delete(host.threadID)
+      // 只清**自己这一轮**：被抢占的旧轮回调不能把新一轮的登记抹掉
+      if (liveRuns.get(host.threadID) === liveRun) liveRuns.delete(host.threadID)
       controller.abort()
     }
   }

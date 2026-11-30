@@ -106,6 +106,13 @@ interface AgentdStatusPayload {
   phase?: string
   status?: string
   message?: string
+  /**
+   * 这一帧属于哪一轮。
+   *
+   * 终态必须能对账：停止后立刻重发时，补发里会带着上一轮的 `settled`，
+   * 没有 runID 就只能把它当成本轮的结束信号（「一句没出就结束」）。
+   */
+  runID?: string
   /** agentd 的失败归因（模型/网关、工具、授权、连接），用来决定提示去哪看 */
   errorKind?: unknown
 }
@@ -124,21 +131,39 @@ type AgentdRunFrame =
       minSeq: number | null
       truncated: boolean
       reset: boolean
+      /**
+       * `sync` 时刻这个线程上正在跑的那一轮（没有就是 null）。
+       *
+       * 客户端「先订阅、后 POST /runs」：订阅时还不知道自己的 runID，
+       * 只能靠它判断「我现在收到的终态是不是别人的」。
+       */
+      activeRunID: string | null
       /** 连上来之前就待处理的票据（服务端快照），客户端必须按 approval 事件同一路径处理 */
       approvals: AgentdApprovalTicket[]
       elicitations: AgentdElicitationPayload['elicitation'][]
     }
-  | { kind: 'update'; seq: number | null; update: SessionUpdate }
+  /** `runID`：这条帧属于哪一轮；老服务端不写时为 null（按「未知归属」处理） */
+  | { kind: 'update'; seq: number | null; runID: string | null; update: SessionUpdate }
   /**
    * 补历史重放（`session/load`）：形状与 `update` 相同，但语义是「覆盖」——
    * agentd 推的是每消息的**完整**文本，客户端必须按 `messageId` 替换而不是追加。
    */
-  | { kind: 'replay'; seq: number | null; update: SessionUpdate }
-  | { kind: 'approval'; seq: number | null; payload: AgentdApprovalPayload }
-  | { kind: 'approval_settled'; seq: number | null; payload: AgentdApprovalSettledPayload }
-  | { kind: 'elicitation'; seq: number | null; payload: AgentdElicitationPayload }
-  | { kind: 'elicitation_settled'; seq: number | null; payload: AgentdElicitationSettledPayload }
-  | { kind: 'status'; seq: number | null; payload: AgentdStatusPayload }
+  | { kind: 'replay'; seq: number | null; runID: string | null; update: SessionUpdate }
+  | { kind: 'approval'; seq: number | null; runID: string | null; payload: AgentdApprovalPayload }
+  | {
+      kind: 'approval_settled'
+      seq: number | null
+      runID: string | null
+      payload: AgentdApprovalSettledPayload
+    }
+  | { kind: 'elicitation'; seq: number | null; runID: string | null; payload: AgentdElicitationPayload }
+  | {
+      kind: 'elicitation_settled'
+      seq: number | null
+      runID: string | null
+      payload: AgentdElicitationSettledPayload
+    }
+  | { kind: 'status'; seq: number | null; runID: string | null; payload: AgentdStatusPayload }
   | { kind: 'ignored' }
 
 /** 未来新增的 `kind` 一律按 `ignored` 处理，而不是抛错：旧客户端不该被新服务端打挂 */
@@ -163,6 +188,10 @@ function parseRunFrame(frame: SSEFrame): AgentdRunFrame {
       minSeq: typeof minSeq === 'number' ? minSeq : null,
       truncated: frame.data.truncated === true,
       reset: frame.data.reset === true,
+      activeRunID:
+        typeof frame.data.activeRunID === 'string' && frame.data.activeRunID
+          ? frame.data.activeRunID
+          : null,
       approvals,
       elicitations
     }
@@ -170,31 +199,45 @@ function parseRunFrame(frame: SSEFrame): AgentdRunFrame {
   if (frame.event !== 'run') return { kind: 'ignored' }
 
   const seq = typeof frame.data.seq === 'number' ? frame.data.seq : null
+  const runID =
+    typeof frame.data.runID === 'string' && frame.data.runID ? frame.data.runID : null
   const payload = (frame.data.payload ?? {}) as Record<string, unknown>
 
   switch (frame.data.kind) {
     case 'update':
-      return { kind: 'update', seq, update: payload as unknown as SessionUpdate }
+      return { kind: 'update', seq, runID, update: payload as unknown as SessionUpdate }
     case 'replay':
-      return { kind: 'replay', seq, update: payload as unknown as SessionUpdate }
+      return { kind: 'replay', seq, runID, update: payload as unknown as SessionUpdate }
     case 'approval':
-      return { kind: 'approval', seq, payload: payload as unknown as AgentdApprovalPayload }
+      return {
+        kind: 'approval',
+        seq,
+        runID,
+        payload: payload as unknown as AgentdApprovalPayload
+      }
     case 'approval_settled':
       return {
         kind: 'approval_settled',
         seq,
+        runID,
         payload: payload as unknown as AgentdApprovalSettledPayload
       }
     case 'elicitation':
-      return { kind: 'elicitation', seq, payload: payload as unknown as AgentdElicitationPayload }
+      return {
+        kind: 'elicitation',
+        seq,
+        runID,
+        payload: payload as unknown as AgentdElicitationPayload
+      }
     case 'elicitation_settled':
       return {
         kind: 'elicitation_settled',
         seq,
+        runID,
         payload: payload as unknown as AgentdElicitationSettledPayload
       }
     case 'status':
-      return { kind: 'status', seq, payload: payload as unknown as AgentdStatusPayload }
+      return { kind: 'status', seq, runID, payload: payload as unknown as AgentdStatusPayload }
     default:
       return { kind: 'ignored' }
   }

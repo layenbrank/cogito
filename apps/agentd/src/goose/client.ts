@@ -17,6 +17,39 @@ import type { JsonRpcId, JsonRpcRequest } from './protocol'
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
 
+/**
+ * 一轮 prompt 的**空闲**上限（不是墙钟）。
+ *
+ * 以前这里是一个 30 分钟的整轮墙钟：一个健康但跑得久（或者工具一直在输出）的回合
+ * 也会被判超时。而且超时只丢本地 pending —— goose 侧那一轮还在跑，成为没人管的孤儿，
+ * 下一次 prompt 撞上「同一 session 已有活跃轮」就是 `-32602 Invalid params`。
+ *
+ * 现在只有「这么久一条 `session/update` 都没有」才算超时。
+ */
+const PROMPT_IDLE_TIMEOUT_MS = 30 * 60_000
+
+/** 发完 `session/cancel` 后等 goose 收尾的宽限期（等到了就确认没留下孤儿轮） */
+const CANCEL_GRACE_MS = 60_000
+
+/** 空闲看门狗只对这些方法生效（其它请求保持原来的总超时） */
+const IDLE_TRACKED_METHODS: ReadonlySet<string> = new Set(['session/prompt'])
+
+/** ACP 请求超时。带 `sessionDead`：连 cancel 都等不到响应，会话不应再被复用 */
+class AcpTimeoutError extends Error {
+  readonly method: string
+  readonly sessionId: string | null
+  /** `true` = 发过 cancel 但宽限期内 goose 没回包（会话很可能还卡着） */
+  readonly sessionDead: boolean
+
+  constructor(method: string, sessionId: string | null, sessionDead: boolean) {
+    super(`ACP ${method} 超时`)
+    this.name = 'AcpTimeoutError'
+    this.method = method
+    this.sessionId = sessionId
+    this.sessionDead = sessionDead
+  }
+}
+
 interface GooseAcpOptions {
   binary: string
   args?: readonly string[]
@@ -25,6 +58,10 @@ interface GooseAcpOptions {
   onStderr?: (text: string) => void
   onExit?: (code: number | null, reason?: string) => void
   requestTimeoutMs?: number
+  /** 一轮 prompt 的空闲上限（默认 30 分钟；单测可调小） */
+  promptIdleTimeoutMs?: number
+  /** cancel 后等收尾的宽限期（默认 60s） */
+  cancelGraceMs?: number
 }
 
 interface AgentCapabilities {
@@ -108,6 +145,14 @@ interface PendingRequest {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: NodeJS.Timeout
+  /** 请求方法（超时错误要能说清是哪一步超时） */
+  method: string
+  /** 该请求的空闲计时器由哪个 session 的活动续期（目前只有 `session/prompt`） */
+  idleSessionId?: string
+  /** 已经发过 `session/cancel`，正在等收尾 */
+  cancelling?: boolean
+  /** 重新开始计时（session/update 到达时调） */
+  touch?: () => void
 }
 
 function sessionIdOf(params: unknown): string | null {
@@ -118,6 +163,8 @@ function sessionIdOf(params: unknown): string | null {
 
 function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
   const timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+  const promptIdleTimeoutMs = options.promptIdleTimeoutMs ?? PROMPT_IDLE_TIMEOUT_MS
+  const cancelGraceMs = options.cancelGraceMs ?? CANCEL_GRACE_MS
   const child: ChildProcessWithoutNullStreams = spawn(
     options.binary,
     [...(options.args ?? ['acp', '--with-builtin', 'developer'])],
@@ -337,6 +384,8 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
             typeof message.params === 'object' && message.params !== null
               ? (message.params as Record<string, unknown>).update
               : undefined
+          // 有任何事件就说明这一轮还活着：空闲看门狗续期
+          if (sessionId) touchIdleWaiters(sessionId)
           if (sessionId) {
             for (const listener of updateListeners) listener(sessionId, update)
           }
@@ -350,6 +399,12 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
       if (!waiter) continue
       pending.delete(message.id)
       clearTimeout(waiter.timer)
+      if (waiter.cancelling) {
+        // 空闲超时后我们发过 cancel：goose 现在回包了，说明回合确实已收尾（没有孤儿轮），
+        // 但这一轮本身仍应报超时，而不是“成功结束”。
+        waiter.reject(new AcpTimeoutError(waiter.method, waiter.idleSessionId ?? null, false))
+        continue
+      }
       if (message.error) {
         waiter.reject(
           new Error(`ACP ${message.error.code}: ${message.error.message}`)
@@ -376,23 +431,77 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
     reportExit(code)
   })
 
-  function request(method: string, params: unknown, timeoutOverride?: number): Promise<unknown> {
+  /**
+   * 调一个 ACP 方法。
+   *
+   * `idleSessionId` 只有 `session/prompt` 传：它的计时器是**空闲**计时器，
+   * 任何该 session 的 `session/update` 都会续期；真正到点时先发 `session/cancel`，
+   * 再给一段宽限期等 goose 收尾（等到就说明没留下孤儿轮）。
+   */
+  function request(
+    method: string,
+    params: unknown,
+    timeoutOverride?: number,
+    idleSessionId?: string
+  ): Promise<unknown> {
     if (closed) return Promise.reject(new Error('goose acp 未运行'))
     const id = nextId++
     const payload: JsonRpcRequest = { jsonrpc: '2.0', id, method, params }
     return new Promise(function (resolve, reject) {
-      const timer = setTimeout(function () {
+      const baseTimeout =
+        idleSessionId && IDLE_TRACKED_METHODS.has(method)
+          ? promptIdleTimeoutMs
+          : (timeoutOverride ?? timeoutMs)
+      const waiter: PendingRequest = {
+        resolve,
+        reject,
+        timer: undefined as unknown as NodeJS.Timeout,
+        method,
+        ...(idleSessionId ? { idleSessionId } : {})
+      }
+      function arm(ms: number): void {
+        waiter.timer = setTimeout(fire, ms)
+        waiter.timer.unref()
+      }
+      waiter.touch = function () {
+        // 已经在取消流程里：不再续期（否则永远等不到宽限期）
+        if (waiter.cancelling) return
+        clearTimeout(waiter.timer)
+        arm(baseTimeout)
+      }
+      function fire(): void {
+        if (waiter.idleSessionId && !waiter.cancelling) {
+          // 空闲超时：先真停 goose 回合，再给宽限期等回包
+          waiter.cancelling = true
+          notify('session/cancel', { sessionId: waiter.idleSessionId })
+          clearTimeout(waiter.timer)
+          waiter.timer = setTimeout(function () {
+            pending.delete(id)
+            reject(
+              new AcpTimeoutError(method, waiter.idleSessionId ?? null, true)
+            )
+          }, cancelGraceMs)
+          waiter.timer.unref()
+          return
+        }
         pending.delete(id)
-        reject(new Error(`ACP ${method} 超时`))
-      }, timeoutOverride ?? timeoutMs)
-      timer.unref()
-      pending.set(id, { resolve, reject, timer })
+        reject(new AcpTimeoutError(method, waiter.idleSessionId ?? null, false))
+      }
+      pending.set(id, waiter)
+      arm(baseTimeout)
       if (!safeWrite(payload)) {
         pending.delete(id)
-        clearTimeout(timer)
+        clearTimeout(waiter.timer)
         reject(new Error('goose acp 未运行'))
       }
     })
+  }
+
+  /** 该 session 有任何事件 → 续期它的空闲请求 */
+  function touchIdleWaiters(sessionId: string): void {
+    for (const waiter of pending.values()) {
+      if (waiter.idleSessionId === sessionId) waiter.touch?.()
+    }
   }
 
   function notify(method: string, params: unknown): void {
@@ -426,11 +535,12 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
       })
     },
     prompt: function (sessionId: string, text: string): Promise<unknown> {
-      // 一轮可能很久（模型 + 工具），单独放宽超时
+      // 一轮可能很久（模型 + 工具）：用**空闲**看门狗而不是整轮墙钟
       return request(
         'session/prompt',
         { sessionId, prompt: [{ type: 'text', text }] },
-        30 * 60_000
+        undefined,
+        sessionId
       )
     },
     cancel: async function (sessionId: string): Promise<void> {
@@ -472,7 +582,7 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
   }
 }
 
-export { spawnGooseAcp }
+export { AcpTimeoutError, spawnGooseAcp }
 export type {
   AgentCapabilities,
   ElicitationDecision,

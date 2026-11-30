@@ -60,6 +60,8 @@ interface TurnSyncInfo {
   minSeq: number | null
   truncated: boolean
   reset: boolean
+  /** `sync` 时刻该线程上正在跑的那一轮（没有就是 null） */
+  activeRunID?: string | null
 }
 
 /** 游标快照：`lastSeq` 是已应用到的位置，`epoch` 是它所属的 agentd 进程 */
@@ -129,6 +131,21 @@ interface TurnPumpInput {
   gates: TurnGates
   signal: AbortSignal
   idleTimeoutMs?: number
+  /**
+   * 本轮自己的 runID。
+   *
+   * `runTurn` 在 202 回包里拿到它并写进这个 ref；`pumpTurn`（恢复订阅）不传 ——
+   * 恢复时没有「自己那一轮」，只能接受最后一个终态。
+   *
+   * 为什么必须是 ref 而不是值：帧是**先订阅、后 POST** 的，订阅时还不知道自己的
+   * runID；用一个可变的位子让「拿到之后立刻生效」成为可能。
+   */
+  runIDRef?: { current: string | null }
+  /**
+   * `own`：只接受自己 runID 的帧（或老服务端的无 runID 帧）—— 新发起的轮次；
+   * `latest`：接受任何 runID 的帧 —— 刷新后恢复订阅。
+   */
+  runScope?: 'own' | 'latest'
   /**
    * 本地注入出口：宿主把「已拍板」立刻塞回这条流，否则卡片要等到 `tool-result`
    * 才离开 requires-action（工具可能跑几分钟）。
@@ -221,6 +238,25 @@ async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
   const cursor = createRunCursor(input.after)
   let epoch = input.epoch ?? null
   let stopReason: TurnStopReason = 'end_turn'
+  const runScope = input.runScope ?? 'latest'
+  const runIDRef = input.runIDRef ?? { current: null }
+
+  /**
+   * 这条帧属于本轮吗？
+   *
+   * - 老服务端没有 runID（null）→ 无法判定，接受；
+   * - `latest`（恢复订阅）→ 接受；
+   * - `own`（新发起的一轮）→ 只接受与自己 runID 相等的。
+   *
+   * 这一道间不是「优化」：停止后立刻重发时，补发里带着上一轮的 `settled`，
+   * 不拦就会把新一轮一句未出地判死（并留下一个没人看的孤儿轮）。
+   */
+  function acceptsRun(frameRunID: string | null): boolean {
+    if (runScope === 'latest') return true
+    if (frameRunID === null) return true
+    const own = runIDRef.current
+    return own !== null && frameRunID === own
+  }
 
   // 注入出口要在**订阅之前**就挂好：宿主随时可能收到用户的审批回执，
   // 排在 `await call(...)` 之后会让那段窗口里的注入无处可去。
@@ -359,7 +395,8 @@ async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
         lastSeq: decoded.lastSeq,
         minSeq: decoded.minSeq,
         truncated: decoded.truncated,
-        reset: decoded.reset
+        reset: decoded.reset,
+        activeRunID: decoded.activeRunID
       })
       for (const ticket of decoded.approvals) {
         const item = resolveApproval(ticket)
@@ -373,6 +410,15 @@ async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
     }
 
     if (decoded.kind === 'ignored') return items
+
+    // 旧轮的尾巴不得冒充本轮：过滤放在 `cursor.accept` 之前，连同「接受 seq」也不做
+    // （`sync` 的 `lastSeq` 会把游标推到补发末尾，不会因为丢帧而重复补发）。
+    const frameRunID =
+      decoded.runID ??
+      (decoded.kind === 'status' && typeof decoded.payload.runID === 'string'
+        ? decoded.payload.runID
+        : null)
+    if (!acceptsRun(frameRunID)) return items
 
     if (decoded.seq !== null) {
       // 补发与实时尾部会重叠：同一条事件只应用一次，否则正文会出现「用用」这类叠字
@@ -505,6 +551,9 @@ function optionIds(options: readonly AgentdApprovalOption[]): string[] {
 async function* runTurn(request: TurnRunInput, deps: TurnRunDeps): AsyncGenerator<TurnItem> {
   if (deps.ensureThread) await deps.ensureThread()
 
+  /** 本轮 runID：只在拿到 202 回包后才有值（见 `onSubscribed`） */
+  const runIDRef = deps.runIDRef ?? { current: null }
+
   const body = {
     ...(request.takeover === true ? { takeover: true } : {}),
     input: {
@@ -518,13 +567,26 @@ async function* runTurn(request: TurnRunInput, deps: TurnRunDeps): AsyncGenerato
 
   yield* pumpTurn({
     ...deps,
+    runIDRef,
+    // 新发起的一轮只能认自己：补发里上一轮的 settled 正是「秒结束」的根因
+    runScope: 'own',
     onSubscribed: async function () {
       const response = await deps.gates.transport.call(AGENTD_ROUTES.runs(request.threadID), {
         method: 'POST',
         body: JSON.stringify(body),
         signal: deps.signal
       })
-      if (response.ok) return
+      if (response.ok) {
+        // 202 的 `{ run_id }` 是后续所有帧的归属基准；拿不到（老服务端/空 body）
+        // 就让它保持 null —— `acceptsRun` 对无 runID 帧照旧放行。
+        const accepted = (await response.json().catch(function () {
+          return null
+        })) as { run_id?: unknown } | null
+        if (accepted && typeof accepted.run_id === 'string' && accepted.run_id) {
+          runIDRef.current = accepted.run_id
+        }
+        return
+      }
       const detail = await response.text().catch(function () {
         return ''
       })

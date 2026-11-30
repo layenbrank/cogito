@@ -87,6 +87,7 @@ describe('annotateRunFailure', function () {
 
   it('只有归因、没有消息时给一句能操作的说明', function () {
     expect(annotateRunFailure('', 'connection')).toContain('连接中断：与 goose 的连接断了')
+    expect(annotateRunFailure('', 'timeout')).toContain('空闲超时')
     expect(annotateRunFailure('   ', undefined)).toBe('这一轮失败了')
   })
 })

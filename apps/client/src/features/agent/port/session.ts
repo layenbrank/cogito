@@ -123,6 +123,13 @@ type ThreadRunItem =
 /** 正在跑的那一轮（本地侧只需要「能取消」与「能塞事件」）。 */
 interface LiveRun {
   controller: AbortController
+  /**
+   * agentd 202 回包里的 runID（拿到之前是 null）。
+   *
+   * 取消必须点对点：不带 runID 的取消是 fire-and-forget，可能在下一轮开始后才到，
+   * 把刚发出去的那一轮当场掐死（「停止后重发，一句没出就结束」）。
+   */
+  runIDRef: { current: string | null }
   /** 把「已拍板」立刻塞回这一轮的事件流（票据属于哪一轮，就塞哪一轮） */
   inject: (item: TurnItem) => void
 }
@@ -321,14 +328,18 @@ function hasThreadSession(threadID: string): boolean {
  *
  * 幂等：没有活跃轮时 agentd 回 200（`{cancelled:false}`），重复调用无害。
  */
-function requestThreadCancel(threadID: string): void {
+function requestThreadCancel(threadID: string, runID?: string | null): void {
   const key = threadID.trim()
   if (!key) return
-  void callAgentd(AGENTD_ROUTES.cancel(key), { method: 'POST' }).catch(
-    function (error: unknown) {
-      reportCaught('agent.session.cancel', error, 'warning')
-    }
-  )
+  void callAgentd(AGENTD_ROUTES.cancel(key), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    // 带上 runID：agentd 只在「当前活跃轮就是它」时才真的取消。
+    // 不带的话，停止后立刻重发那一轮会被这条迟到的取消误杀。
+    body: JSON.stringify(runID ? { runID } : {})
+  }).catch(function (error: unknown) {
+    reportCaught('agent.session.cancel', error, 'warning')
+  })
 }
 
 function clearThreadSessions(): void {
@@ -919,6 +930,8 @@ async function* runThreadPrompt(
   const mode = resolveSessionMode(key, runAgentMode)
 
   const controller = new AbortController()
+  /** 本轮 runID：`runTurn` 拿到 202 回包后写进来；取消与帧归属都用它 */
+  const runIDRef: { current: string | null } = { current: null }
   /**
    * 状态机的**注入出口**：审批回执要能立刻插进这一轮的事件流。
    *
@@ -928,6 +941,7 @@ async function* runThreadPrompt(
   const injectRef: { current: ((item: TurnItem) => void) | null } = { current: null }
   const run: LiveRun = {
     controller,
+    runIDRef,
     inject: function (item: TurnItem) {
       injectRef.current?.(item)
     }
@@ -948,7 +962,7 @@ async function* runThreadPrompt(
    */
   const externalSignal = input.signal
   const onAbort = function () {
-    requestThreadCancel(key)
+    requestThreadCancel(key, runIDRef.current)
     controller.abort()
   }
   if (externalSignal) {
@@ -963,6 +977,8 @@ async function* runThreadPrompt(
    * 会把下一轮当场判成结束（F-012）。
    */
   async function persistCursor(cursor: TurnCursor): Promise<void> {
+    // 这一轮已经被新一轮取代：不要再把旧游标写回去（会把新一轮的进度倒拨）
+    if (record.run !== null && record.run !== run) return
     // 会话 id 每轮都刷新：首轮刚建、agentd 重启后失效都会变
     const sessionId = (await refreshSessionID(key)) ?? record.sessionID
     if (!sessionId) return
@@ -1008,9 +1024,12 @@ async function* runThreadPrompt(
           }
         },
         signal: controller.signal,
+        runIDRef,
         injectRef,
         canRenderElicitation,
         onSync: function (info: TurnSyncInfo) {
+          // 被新一轮取代的旧泵不得改写入共用的游标 / epoch
+          if (record.run !== run) return
           record.epoch = info.epoch
           if (info.truncated) {
             // 缺段只能靠 goose 侧历史补。这一轮紧接着要 POST /runs，agentd 会因「有活跃轮」
@@ -1025,7 +1044,9 @@ async function* runThreadPrompt(
           if (info.lastSeq !== null) record.lastSeq = info.lastSeq
         },
         onProgress: function (cursor) {
-          // 断线/崩溃时下一轮要靠它接上，所以逐帧更新内存游标
+          // 断线/崩溃时下一轮要靠它接上，所以逐帧更新内存游标。
+          // 只认自己这一轮：被抢占的旧泵晚到的帧不能把新轮的游标往回拽。
+          if (record.run !== run) return
           record.lastSeq = cursor.lastSeq
           seqByThread.set(key, cursor.lastSeq)
         },
@@ -1085,9 +1106,13 @@ async function* runThreadPrompt(
     // `reset=false`：agentd 已经替我们把「连接断了」翻译成带原因的错误，这里只做人话化
     throw humanizeRunError(error instanceof Error ? error : new Error(String(error)), false)
   } finally {
-    record.run = null
-    // 这一轮已经结束：模式只对「在跑的那一轮」有意义，留着会让下一轮的恢复订阅读错档
-    record.agentMode = null
+    // 只清**自己这一轮**的登记：停止后立刻重发时，旧泵的 finally 可能晚于新一轮
+    // 的登记执行，无条件清会把新一轮的 run / agentMode 抹掉。
+    if (record.run === run) {
+      record.run = null
+      // 这一轮已经结束：模式只对「在跑的那一轮」有意义，留着会让下一轮的恢复订阅读错档
+      record.agentMode = null
+    }
     // 本轮开始时发现缺段 → 现在没有活跃轮了，补历史才可能成功（409 已在里面降级）
     if (truncatedSeen) void requestThreadReplay(key)
     // 摘掉外部监听：`{ once: true }` 只在真的触发时移除；正常结束的回合如果一直不摘，

@@ -399,6 +399,18 @@ function createAgentServer(options: AgentServerOptions): AgentServer {
   }
 
   /**
+   * 请求体里的 `runID`：取消只允许点对点命中自己那一轮。
+   *
+   * 兼容 `run_id`（线格式）。空串 = 老客户端 / 没带：按「当前这一轮」处理。
+   */
+  function toReadRunID(body: unknown): string {
+    if (!body || typeof body !== 'object') return ''
+    const record = body as { runID?: unknown; run_id?: unknown }
+    const value = record.runID ?? record.run_id
+    return typeof value === 'string' ? value.trim() : ''
+  }
+
+  /**
    * 写者租约：这一轮能不能由 `clientID` 开始启？
    *
    * - 自己旧的一轮（同 clientID）→ 可以：那就是「重发 / 改完再发」的 supersede；
@@ -471,13 +483,15 @@ function createAgentServer(options: AgentServerOptions): AgentServer {
     })
     metrics?.inc('runs.started')
     logEvent?.('run.started', { threadID, runID, node: graphName })
-    events?.emit(threadID, 'status', { phase: 'running', runID })
+    events?.emit(threadID, 'status', { phase: 'running', runID }, runID)
 
     let status: 'success' | 'error' = 'success'
     let message: string | undefined
     try {
       const streamable = await options.graph.stream(payload, {
-        configurable: { thread_id: threadID },
+        // `run_id` 只用于事件归属：`session/update` 按 sessionId 广播，不打标时
+        // 上一轮的尾巴会在新一轮的订阅里冒充新内容。
+        configurable: { thread_id: threadID, run_id: runID },
         streamMode: ['values', 'updates']
       })
       // 只用 `AsyncIterable` 形态（不假设它是 generator），这样图换成别的实现也能跑
@@ -556,7 +570,7 @@ function createAgentServer(options: AgentServerOptions): AgentServer {
       } = { phase: 'settled', runID, status }
       if (message) statusEvent.message = message
       if (errorKind) statusEvent.errorKind = errorKind
-      events?.emit(threadID, 'status', statusEvent)
+      events?.emit(threadID, 'status', statusEvent, runID)
     }
     return message === undefined ? { runID, status } : { runID, status, message }
   }
@@ -1029,10 +1043,14 @@ function createAgentServer(options: AgentServerOptions): AgentServer {
     })
 
     /**
-     * 取消当前轮。
+     * 取消指定一轮（不传 `runID` 就是「当前这轮」）。
      *
      * 两件事都要做：让 goose 停（ACP `session/cancel`，长工具只有它能真正收住）、
      * 中止图（否则 `graph.stream` 会继续把后续 update 写进事件流）。
+     *
+     * **必须能按 runID 点对点取消**：客户端点「停止」是 fire-and-forget，紧接着就可能
+     * 发出新一轮；不带 runID 的话，这一条迟到的取消会落在**新一轮**上，把它当场掐死
+     * （表现就是「停止后重发，一句没出就结束」）。
      */
     app.post('/threads/:threadId/cancel', function (req: Request, res: Response) {
       const threadID = toReadThreadID(req)
@@ -1043,6 +1061,12 @@ function createAgentServer(options: AgentServerOptions): AgentServer {
       const active = activeRuns.get(threadID)
       if (!active) {
         res.status(200).json({ cancelled: false, reason: 'no_active_run' })
+        return
+      }
+      const requested = toReadRunID(req.body)
+      if (requested && requested !== active.runID) {
+        // 上一轮的取消迟到了：不能拿它杀掉新一轮
+        res.status(200).json({ cancelled: false, reason: 'run_mismatch', run_id: active.runID })
         return
       }
       res.status(202).json({ cancelled: true, run_id: active.runID })
@@ -1211,6 +1235,9 @@ function createAgentServer(options: AgentServerOptions): AgentServer {
         minSeq: replay.minSeq,
         truncated: replay.truncated,
         reset: replay.reset,
+        // 订阅建立时正跑着的那一轮：客户端「先订阅后 POST」拿不到自己的 runID，
+        // 靠这个字段就能判断「刚收到的终态是不是别人的」。
+        activeRunID: activeRuns.get(threadID)?.runID ?? null,
         approvals: approvals ? approvals.pending(threadID) : [],
         elicitations: elicitations ? elicitations.pending(threadID) : []
       })

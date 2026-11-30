@@ -46,11 +46,22 @@ const RESET_ERROR_PATTERNS: readonly RegExp[] = [
  * `src/error-kind.ts` 是同一套。改一边就得改另一边，否则 UI 上的说法会跟日志里的
  * `run.failed` 对不上，排查时反而更乱。
  */
-type RunFailureKind = 'cancelled' | 'connection' | 'permission' | 'provider' | 'tool' | 'unknown'
+type RunFailureKind =
+  | 'cancelled'
+  | 'timeout'
+  | 'connection'
+  | 'permission'
+  | 'provider'
+  | 'tool'
+  | 'unknown'
 
 /** 失败归因的人话：先说「哪一层坏了」，再说下一步做什么 */
 const RUN_FAILURE_KIND_COPY: Record<RunFailureKind, { label: string; hint: string }> = {
   cancelled: { label: '已取消', hint: '这一轮是主动停下的，不算失败。' },
+  timeout: {
+    label: '空闲超时',
+    hint: '这一轮很久没有任何事件，已停掉；会长跑的任务可以把步骤拆小后重发。'
+  },
   connection: { label: '连接中断', hint: '与 goose 的连接断了，工具可能没跑完；重新发送即可继续。' },
   permission: { label: '授权拒绝', hint: '被权限闸门拦下，工具没有真正执行。' },
   provider: {

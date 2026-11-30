@@ -21,6 +21,7 @@ describe('parseRunFrame', function () {
           minSeq: 3,
           truncated: true,
           reset: false,
+          activeRunID: 'run-7',
           approvals: [{ requestId: 'r1' }],
           elicitations: [{ requestId: 'e1' }]
         }
@@ -32,6 +33,7 @@ describe('parseRunFrame', function () {
       minSeq: 3,
       truncated: true,
       reset: false,
+      activeRunID: 'run-7',
       approvals: [{ requestId: 'r1' }],
       elicitations: [{ requestId: 'e1' }]
     })
@@ -45,6 +47,7 @@ describe('parseRunFrame', function () {
       minSeq: null,
       truncated: false,
       reset: false,
+      activeRunID: null,
       approvals: [],
       elicitations: []
     })

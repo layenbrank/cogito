@@ -10,6 +10,7 @@
 
 const RUN_FAILURE_KINDS = [
   'cancelled',
+  'timeout',
   'connection',
   'permission',
   'provider',
@@ -22,13 +23,21 @@ type RunFailureKind = (typeof RUN_FAILURE_KINDS)[number]
 /** 用户自己停的：不算失败，不该进失败率 */
 const CANCELLED_PATTERNS: readonly RegExp[] = [/abort/i, /cancelled by user/i, /用户.*取消/, /已停止/]
 
+/**
+ * 空闲超时：一轮自己的本地上限（不是连接断了）。
+ *
+ * 必须排在连接之前：`ACP session/prompt 超时` 里同时有 `acp` 与「超时」，
+ * 归成「连接中断」会把人引到代理 / sidecar 上去查（完全错的那一层）。
+ */
+const TIMEOUT_PATTERNS: readonly RegExp[] = [/acp\s+\S+\s*(?:超时|timeout|timed out)/i]
+
 /** 连接 / 侧车层：goose 重启、ACP 断开、本机 HTTP 打不通 */
 const CONNECTION_PATTERNS: readonly RegExp[] = [
   /active session disposed/i,
   /connection (?:closed|lost|reset)/i,
   /socket hang ?up/i,
   /econn(refused|reset)|epipe/i,
-  /acp .*(?:closed|disconnected|超时)/i,
+  /acp .*(?:closed|disconnected)/i,
   /goose acp 已退出/i,
   /goose 未就绪/
 ]
@@ -83,6 +92,7 @@ function classifyRunFailure(message: string | undefined | null): RunFailureKind 
   const text = (message ?? '').trim()
   if (!text) return 'unknown'
   if (matchesAny(CANCELLED_PATTERNS, text)) return 'cancelled'
+  if (matchesAny(TIMEOUT_PATTERNS, text)) return 'timeout'
   if (matchesAny(CONNECTION_PATTERNS, text)) return 'connection'
   if (matchesAny(PERMISSION_PATTERNS, text)) return 'permission'
   if (matchesAny(PROVIDER_PATTERNS, text)) return 'provider'

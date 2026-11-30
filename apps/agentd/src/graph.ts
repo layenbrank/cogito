@@ -14,6 +14,7 @@ import { Annotation, END, START, StateGraph } from '@langchain/langgraph'
 import type { BaseCheckpointSaver } from '@langchain/langgraph'
 import { listHardDenyToolNames } from '@cogito/agent-protocol/policy'
 
+import { AcpTimeoutError } from './goose/client'
 import type { GooseAcpClient } from './goose/client'
 import type { GooseSupervisor } from './goose/supervisor'
 import type { ApprovalHub } from './approvals'
@@ -181,10 +182,23 @@ function fingerprintSession(cwd: string, servers: readonly unknown[]): string {
   return `cwd:${cwd}\n${fingerprintMcpServers(servers)}`
 }
 
-/** 判断错误是不是「会话没了」（goose 重启 / session/load 失败）。 */
+/**
+ * 判断错误是不是「会话不再可用」（goose 重启 / session 失效）。
+ *
+ * - `-32602`：goose 对「同一 session 已有活跃轮」与「cwd 不存在」都回同一句，
+ *   但这段判定只在**复用已有会话**的路径上跑：`session/new` 的 -32602 不会到这里，
+ *   所以把它归为「重开会话」是安全的（这是唯一一次重试，新会话路径不再判定）。
+ * - `AcpTimeoutError.sessionDead`：空闲超时后发了 cancel、宽限期内仍没回包 —— 会话还卡着。
+ */
 function isStaleSession(error: unknown): boolean {
+  if (error instanceof AcpTimeoutError && error.sessionDead) return true
   const message = error instanceof Error ? error.message : String(error)
-  return /session/i.test(message) && /(not found|unknown|closed|不存在|失效|-32002)/i.test(message)
+  // -32602 的原文里没有 "session" 字样（`ACP -32602: Invalid params`），单独判定
+  if (/-32602/.test(message)) return true
+  return (
+    /session/i.test(message) &&
+    /(not found|unknown|closed|不存在|失效|-32002)/i.test(message)
+  )
 }
 
 function collectText(chunks: TextChunk[]): string {
@@ -308,7 +322,8 @@ function createGooseGraph(options: GooseGraphOptions) {
     client: GooseAcpClient,
     sessionId: string,
     prompt: string,
-    threadID: string
+    threadID: string,
+    runID?: string
   ): Promise<string> {
     const chunks: TextChunk[] = []
     /**
@@ -322,7 +337,9 @@ function createGooseGraph(options: GooseGraphOptions) {
       if (updatedSessionId !== sessionId) return
       if (typeof update !== 'object' || update === null) return
       // 事件流是**原始形状**：前端的 ACP 解析器按 session/update 的字段读，不再抄一遍
-      events?.emit(threadID, 'update', update)
+      // runID 必须带：`session/update` 是按 sessionId 广播的，不标记归属时，
+      // 上一轮的尾巴会在新一轮的订阅里冒充新内容（刷新后还会被重放一遍）。
+      events?.emit(threadID, 'update', update, runID)
       const record = update as Record<string, unknown>
 
       // 工具卡在 goose 内部跑：成败只有这条流看得见，不记下来事后无从对账
@@ -369,6 +386,16 @@ function createGooseGraph(options: GooseGraphOptions) {
 
     try {
       await client.prompt(sessionId, prompt)
+    } catch (error) {
+      // 本地放弃（超时 / 抛错）不等于 goose 停了：不发 `session/cancel` 就会留下
+      // 孤儿回合 —— 它继续产出事件，下一次 prompt 还会因为「同一 session 已有活跃轮」
+      // 撞上 `-32602 Invalid params`。
+      try {
+        await client.cancel(sessionId)
+      } catch {
+        // goose 已经没了：不用再取消
+      }
+      throw error
     } finally {
       unsubscribe()
     }
@@ -462,6 +489,15 @@ function createGooseGraph(options: GooseGraphOptions) {
     return typeof value === 'string' ? value : ''
   }
 
+  /** 图 config 里的 `run_id`：事件归属用它打标（`/runs` 先发 202 再跑图） */
+  function runIDFromConfig(config: unknown): string | undefined {
+    if (typeof config !== 'object' || config === null) return undefined
+    const configurable = (config as { configurable?: unknown }).configurable
+    if (typeof configurable !== 'object' || configurable === null) return undefined
+    const value = (configurable as { run_id?: unknown }).run_id
+    return typeof value === 'string' && value ? value : undefined
+  }
+
   async function gooseNode(
     state: typeof OrchestrationState.State,
     config?: unknown
@@ -472,6 +508,7 @@ function createGooseGraph(options: GooseGraphOptions) {
     }
     bindIncoming(client)
     const threadID = state.threadID || threadIDFromConfig(config)
+    const runID = runIDFromConfig(config)
 
     const fingerprint = fingerprintSession(state.cwd, state.mcpServers)
     // 会话能复用，前提是**工具面配置没变**。桥地址是内核随机端口，app 重启就换一个；
@@ -487,7 +524,7 @@ function createGooseGraph(options: GooseGraphOptions) {
         await applySystemText(client, state.sessionId, state.systemText)
         onSession?.(threadID, state.sessionId)
         return {
-          reply: await runTurn(client, state.sessionId, state.prompt, threadID),
+          reply: await runTurn(client, state.sessionId, state.prompt, threadID, runID),
           sessionId: state.sessionId,
           mcpFingerprint: state.mcpFingerprint
         }
@@ -503,7 +540,7 @@ function createGooseGraph(options: GooseGraphOptions) {
     await applyMode(client, session.sessionId, state.mode)
     await ensureHardDeny(client, session.sessionId)
     await applySystemText(client, session.sessionId, state.systemText)
-    const reply = await runTurn(client, session.sessionId, state.prompt, threadID)
+    const reply = await runTurn(client, session.sessionId, state.prompt, threadID, runID)
     return { reply, sessionId: session.sessionId, mcpFingerprint: fingerprint }
   }
 
