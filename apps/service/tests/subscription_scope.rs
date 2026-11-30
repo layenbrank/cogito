@@ -20,15 +20,15 @@ use std::time::Duration;
 use identity::{TenantId, UserId};
 use migration::MigratorTrait;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection};
-use cogito::clients::redis::RedisPool;
-use cogito::configures::configure::Configure;
-use cogito::databases::database::Storage;
-use cogito::guards::session::Session;
-use cogito::guards::tenant::{TenantCtx, TenantScope};
-use cogito::services::subscription::schema::SubscribeP;
-use cogito::services::subscription::service::SubscriptionService;
-use cogito::utils::code::{auth, resource};
-use cogito::utils::jwt::Claims;
+use cogito_service::clients::redis::RedisPool;
+use cogito_service::configures::configure::Configure;
+use cogito_service::databases::database::Storage;
+use cogito_service::guards::session::Session;
+use cogito_service::guards::tenant::{TenantCtx, TenantScope};
+use cogito_service::services::subscription::schema::SubscribeP;
+use cogito_service::services::subscription::service::SubscriptionService;
+use cogito_service::utils::code::{auth, resource};
+use cogito_service::utils::jwt::Claims;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -619,7 +619,7 @@ async fn machine_path_grant_writes_into_the_scope_tenant() {
     .expect_err("团队租户不得开通个人订阅");
     assert!(matches!(
         err,
-        cogito::services::subscription::service::SubscriptionError::NotPersonal
+        cogito_service::services::subscription::service::SubscriptionError::NotPersonal
     ));
     scope.rollback().await.expect("回滚失败");
     assert_eq!(active_subscriptions(&fixture, fixture.tenant_team).await, 1);

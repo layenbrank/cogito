@@ -14,8 +14,8 @@
 mod support;
 
 use serde_json::json;
-use cogito::clients::aliyun::{AliyunClient, AliyunError};
-use cogito::configures::configure::Configure;
+use cogito_service::clients::aliyun::{AliyunClient, AliyunError};
+use cogito_service::configures::configure::Configure;
 use support::{StubHttp, StubResponse};
 
 /// 官方规范里的空字符串 SHA256（V3 的空体必须用这个值而不是省略）。

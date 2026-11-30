@@ -44,17 +44,17 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
 };
 use serde_json::{Value, json};
-use cogito::clients::redis::RedisPool;
-use cogito::configures::configure::{Configure, SERVICE_TOKEN_MAX_TTL_SECS};
-use cogito::databases::database::Storage;
-use cogito::databases::scope::PLATFORM_ROLE;
-use cogito::guards::service::{INTERNAL_TOKEN_HEADER, SERVICE_ACTOR_ID, SERVICE_TOKEN_HEADER};
-use cogito::oas::paths;
-use cogito::services::gateway::module::GatewayModule;
-use cogito::services::gateway::quota;
-use cogito::services::gateway::service_token::{self, Audience, Scope};
-use cogito::services::upload::storage;
-use cogito::utils::code::{auth, business, external, request as request_codes, resource, system};
+use cogito_service::clients::redis::RedisPool;
+use cogito_service::configures::configure::{Configure, SERVICE_TOKEN_MAX_TTL_SECS};
+use cogito_service::databases::database::Storage;
+use cogito_service::databases::scope::PLATFORM_ROLE;
+use cogito_service::guards::service::{INTERNAL_TOKEN_HEADER, SERVICE_ACTOR_ID, SERVICE_TOKEN_HEADER};
+use cogito_service::oas::paths;
+use cogito_service::services::gateway::module::GatewayModule;
+use cogito_service::services::gateway::quota;
+use cogito_service::services::gateway::service_token::{self, Audience, Scope};
+use cogito_service::services::upload::storage;
+use cogito_service::utils::code::{auth, business, external, request as request_codes, resource, system};
 use support::{StubHttp, StubResponse, bypass_proxy_for_local_stubs, test_database_url};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -139,7 +139,7 @@ impl Drop for Fixture {
 /// 只挂网关模块的最小 App：`/api/v1` 前缀与生产一致，中间件与鉴权不参与断言。
 ///
 /// 写成宏而不是函数，是为了让 `App` 的类型（`ServiceFactory` 的一长串泛型参数）留在调用点
-/// 推断——与 `cogito::bootstrap_app!` 同一个理由。
+/// 推断——与 `cogito_service::bootstrap_app!` 同一个理由。
 macro_rules! build_app {
     ($shared:expr) => {
         test::init_service(

@@ -9,7 +9,7 @@
 //! 那个可执行文件会拉进 tauri → windows → `comctl32!TaskDialogIndirect`，
 //! 缺 manifest 时会以 0xc0000139 直接退出，连用例都跑不到。
 
-use cogito::browser::emulate;
+use cogito_lib::browser::emulate;
 
 #[test]
 fn test_target_can_reach_the_library() {

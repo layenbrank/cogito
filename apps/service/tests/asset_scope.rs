@@ -37,15 +37,15 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait,
 };
-use cogito::databases::database::Storage;
-use cogito::guards::account::AccountScope;
-use cogito::guards::asset::{AssetContentScope, AssetReader};
-use cogito::guards::session::Session;
-use cogito::guards::tenant::TenantCtx;
-use cogito::services::upload::error::UploadError;
-use cogito::services::upload::service::UploadService;
-use cogito::utils::db::is_row_security_violation;
-use cogito::utils::jwt::Claims;
+use cogito_service::databases::database::Storage;
+use cogito_service::guards::account::AccountScope;
+use cogito_service::guards::asset::{AssetContentScope, AssetReader};
+use cogito_service::guards::session::Session;
+use cogito_service::guards::tenant::TenantCtx;
+use cogito_service::services::upload::error::UploadError;
+use cogito_service::services::upload::service::UploadService;
+use cogito_service::utils::db::is_row_security_violation;
+use cogito_service::utils::jwt::Claims;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 

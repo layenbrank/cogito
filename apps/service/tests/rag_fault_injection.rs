@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use durable::{InstanceStatus, Store};
 use serde_json::{Value, json};
-use cogito::orchestrations;
+use cogito_service::orchestrations;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex as AsyncMutex;

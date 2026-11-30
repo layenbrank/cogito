@@ -28,15 +28,15 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait,
 };
-use cogito::configures::configure::Configure;
-use cogito::databases::database::Storage;
-use cogito::databases::scope::PLATFORM_ROLE;
-use cogito::guards::account::AccountScope;
-use cogito::guards::platform::PlatformScope;
-use cogito::guards::sso::{SsoConnectionScope, SsoLoginScope};
-use cogito::guards::tenant::TenantScope;
-use cogito::services::sso::service::SsoService;
-use cogito::utils::db::is_row_security_violation;
+use cogito_service::configures::configure::Configure;
+use cogito_service::databases::database::Storage;
+use cogito_service::databases::scope::PLATFORM_ROLE;
+use cogito_service::guards::account::AccountScope;
+use cogito_service::guards::platform::PlatformScope;
+use cogito_service::guards::sso::{SsoConnectionScope, SsoLoginScope};
+use cogito_service::guards::tenant::TenantScope;
+use cogito_service::services::sso::service::SsoService;
+use cogito_service::utils::db::is_row_security_violation;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -418,7 +418,7 @@ async fn platform_scope_spans_tenants_for_connection_admin() {
         &scope,
         &fixture.config,
         fixture.user.as_uuid(),
-        cogito::services::sso::schema::SsoConnectionWriteP {
+        cogito_service::services::sso::schema::SsoConnectionWriteP {
             tenant_id: fixture.tenant_b.to_string(),
             provider: "mock".to_owned(),
             issuer: "https://idp.example.com/".to_owned(),

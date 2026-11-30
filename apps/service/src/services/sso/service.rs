@@ -109,6 +109,10 @@ struct UserInfo {
 struct IdClaims {
     iss: String,
     sub: String,
+    /// `exp` 由 `jsonwebtoken::Validation` 在反序列化前按原始 claim 校验（`validate_exp` 默认开），
+    /// 这里保留字段只是让结构体与 id_token 的形状对齐 —— 别删：一旦库改为按类型校验，
+    /// 少了这个字段就等于悄悄取消过期检查。
+    #[allow(dead_code)]
     exp: i64,
     #[serde(default)]
     nonce: Option<String>,

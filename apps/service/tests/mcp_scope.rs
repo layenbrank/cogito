@@ -19,15 +19,15 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use actix_web::test;
-use cogito::bootstrap::BootstrapOptions;
-use cogito::clients::compute::ComputeClient;
-use cogito::clients::redis::RedisPool;
-use cogito::configures::configure::Configure;
-use cogito::databases::database::Storage;
-use cogito::databases::scope::PLATFORM_ROLE;
-use cogito::middlewares::rate_limit::AuthGovernor;
-use cogito::oas::paths::MCP;
-use cogito::utils::jwt::generate_token;
+use cogito_service::bootstrap::BootstrapOptions;
+use cogito_service::clients::compute::ComputeClient;
+use cogito_service::clients::redis::RedisPool;
+use cogito_service::configures::configure::Configure;
+use cogito_service::databases::database::Storage;
+use cogito_service::databases::scope::PLATFORM_ROLE;
+use cogito_service::middlewares::rate_limit::AuthGovernor;
+use cogito_service::oas::paths::MCP;
+use cogito_service::utils::jwt::generate_token;
 use identity::PlatformRole;
 use migration::MigratorTrait;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement};
@@ -251,7 +251,7 @@ macro_rules! build_app {
             ComputeClient::from_parts(&$fixture.stub.base_url(), INTERNAL_TOKEN, 5_000, false)
                 .ok()
                 .map(Arc::new);
-        test::init_service(cogito::bootstrap_app!(
+        test::init_service(cogito_service::bootstrap_app!(
             storage,
             Arc::clone(&config),
             redis,

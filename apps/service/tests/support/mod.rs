@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use durable::{Client, DurableSettings, InstanceStatus};
 use serde_json::{Value, json};
-use cogito::clients::compute::INTERNAL_SCHEMA_VERSION;
+use cogito_service::clients::compute::INTERNAL_SCHEMA_VERSION;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;

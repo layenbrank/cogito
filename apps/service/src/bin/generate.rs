@@ -1,5 +1,5 @@
 use dialoguer::{Select, theme::ColorfulTheme};
-use cogito::utils::generate;
+use cogito_service::utils::generate;
 
 fn main() {
     println!("=== 生成 Auth 系统所需的密钥 ===\n");

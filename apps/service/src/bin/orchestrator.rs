@@ -1,5 +1,5 @@
 use durable::{DurableSettings, Runtime, RuntimeTuning, Store};
-use cogito::{
+use cogito_service::{
     clients::compute::ComputeClient, configures::configure::Configure, orchestrations, utils,
 };
 use std::sync::Arc;

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use actix_web::HttpServer;
 use durable::Client;
-use cogito::{
+use cogito_service::{
     bootstrap::BootstrapOptions, bootstrap_app, clients::compute::ComputeClient,
     clients::redis::RedisPool, configures::configure::Configure,
     databases::database::Storage, middlewares::rate_limit::build_auth_governor, utils,
@@ -31,7 +31,7 @@ async fn main() -> std::io::Result<()> {
         .await
         .expect("Failed to connect to database");
 
-    cogito::bootstrap::ensure_bootstrap_admin(&storage, &configure)
+    cogito_service::bootstrap::ensure_bootstrap_admin(&storage, &configure)
         .await
         .expect("Failed to ensure bootstrap admin");
 
@@ -64,8 +64,8 @@ async fn main() -> std::io::Result<()> {
 
     #[cfg(feature = "openapi")]
     if enable_swagger {
-        use cogito::bootstrap::swagger;
-        use cogito::oas::OpenDoc;
+        use cogito_service::bootstrap::swagger;
+        use cogito_service::oas::OpenDoc;
         use utoipa::OpenApi;
         use utoipa_swagger_ui::SwaggerUi;
 
@@ -113,7 +113,7 @@ async fn main() -> std::io::Result<()> {
 }
 
 async fn connect_durable(config: &Configure) -> Option<Arc<Client>> {
-    cogito::clients::durable::connect(config).await
+    cogito_service::clients::durable::connect(config).await
 }
 
 /// 连 compute（Python 计算车间）。

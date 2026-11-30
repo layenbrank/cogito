@@ -27,21 +27,21 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
 };
 use serde_json::{Value, json};
-use cogito::bootstrap::BootstrapOptions;
-use cogito::clients::compute::{
+use cogito_service::bootstrap::BootstrapOptions;
+use cogito_service::clients::compute::{
     AgentMessage, AgentStepResponse, AgentToolCall, AgentToolResult, AgentUsage, ComputeClient,
     INTERNAL_SCHEMA_VERSION,
 };
-use cogito::clients::redis::RedisPool;
-use cogito::configures::configure::Configure;
-use cogito::databases::database::Storage;
-use cogito::databases::scope::PLATFORM_ROLE;
-use cogito::middlewares::rate_limit::AuthGovernor;
-use cogito::oas::paths;
-use cogito::orchestrations;
-use cogito::orchestrations::agent::APPROVAL_QUEUE;
-use cogito::utils::code::{self, auth, business, request as request_codes};
-use cogito::utils::jwt::generate_token;
+use cogito_service::clients::redis::RedisPool;
+use cogito_service::configures::configure::Configure;
+use cogito_service::databases::database::Storage;
+use cogito_service::databases::scope::PLATFORM_ROLE;
+use cogito_service::middlewares::rate_limit::AuthGovernor;
+use cogito_service::oas::paths;
+use cogito_service::orchestrations;
+use cogito_service::orchestrations::agent::APPROVAL_QUEUE;
+use cogito_service::utils::code::{self, auth, business, request as request_codes};
+use cogito_service::utils::jwt::generate_token;
 use support::{
     Script, StubCompute, bypass_proxy_for_local_stubs, settings, test_database_url, test_schema,
 };
@@ -85,9 +85,9 @@ macro_rules! build_app {
         let config = Arc::clone(&$fixture.config);
         let redis = Arc::clone(&$fixture.redis);
         let durable: Option<Arc<durable::Client>> = $durable;
-        let compute: Option<Arc<cogito::clients::compute::ComputeClient>> = None;
+        let compute: Option<Arc<cogito_service::clients::compute::ComputeClient>> = None;
 
-        test::init_service(cogito::bootstrap_app!(
+        test::init_service(cogito_service::bootstrap_app!(
             storage,
             Arc::clone(&config),
             redis,

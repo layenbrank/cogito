@@ -18,15 +18,15 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use actix_web::test;
-use cogito::bootstrap::BootstrapOptions;
-use cogito::clients::redis::RedisPool;
-use cogito::configures::configure::Configure;
-use cogito::databases::database::Storage;
-use cogito::databases::scope::PLATFORM_ROLE;
-use cogito::middlewares::rate_limit::AuthGovernor;
-use cogito::oas::paths::CHAT_SYNC;
-use cogito::utils::code::{self, auth, business, request as request_codes};
-use cogito::utils::jwt::generate_token;
+use cogito_service::bootstrap::BootstrapOptions;
+use cogito_service::clients::redis::RedisPool;
+use cogito_service::configures::configure::Configure;
+use cogito_service::databases::database::Storage;
+use cogito_service::databases::scope::PLATFORM_ROLE;
+use cogito_service::middlewares::rate_limit::AuthGovernor;
+use cogito_service::oas::paths::CHAT_SYNC;
+use cogito_service::utils::code::{self, auth, business, request as request_codes};
+use cogito_service::utils::jwt::generate_token;
 use identity::PlatformRole;
 use migration::MigratorTrait;
 use sea_orm::{
@@ -267,8 +267,8 @@ macro_rules! build_app {
         // 类型显式写出来：`bootstrap_app!` 收的是 `Option<Arc<durable::Client>>`，
         // 直接传 `None` 推不出类型。本域不用编排，所以是空的那个。
         let durable: Option<Arc<durable::Client>> = None;
-        let compute: Option<Arc<cogito::clients::compute::ComputeClient>> = None;
-        test::init_service(cogito::bootstrap_app!(
+        let compute: Option<Arc<cogito_service::clients::compute::ComputeClient>> = None;
+        test::init_service(cogito_service::bootstrap_app!(
             Arc::clone(&$fixture.storage),
             Arc::clone(&$fixture.config),
             Arc::clone(&$fixture.redis),

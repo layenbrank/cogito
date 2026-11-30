@@ -28,8 +28,8 @@ use std::time::Duration;
 
 use durable::{Runtime, RuntimeTuning, Store};
 use serde_json::{Value, json};
-use cogito::clients::compute::ComputeClient;
-use cogito::orchestrations;
+use cogito_service::clients::compute::ComputeClient;
+use cogito_service::orchestrations;
 use tokio::sync::Mutex;
 
 use support::{

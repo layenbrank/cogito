@@ -1,4 +1,4 @@
-use cogito::{
+use cogito_service::{
     configures::configure::Configure,
     databases::database::Storage,
     utils,
@@ -98,14 +98,14 @@ fn spawn_scheduler(storage: Storage, configure: Configure) {
 
 async fn scheduler_loop(storage: Storage, configure: Configure) {
     let interval = std::time::Duration::from_millis(configure.events.poll_interval_ms.max(1_000));
-    let durable = cogito::clients::durable::connect(&configure).await;
+    let durable = cogito_service::clients::durable::connect(&configure).await;
     if durable.is_none() {
         tracing::warn!("编排库未接通：定时任务会以失败状态记录（原因写进 lastError）");
     }
     loop {
         let now = chrono::Utc::now().timestamp_millis();
         let count =
-            cogito::worker::scheduler::tick(&storage, &configure, durable.as_ref(), now).await;
+            cogito_service::worker::scheduler::tick(&storage, &configure, durable.as_ref(), now).await;
         let wait = if count > 0 {
             std::time::Duration::from_secs(1)
         } else {

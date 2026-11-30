@@ -2023,7 +2023,7 @@ INSERT INTO dict_type_item ("typeCode", value, label, "isDefault", sort) VALUES
 
 /// 会话级作用域变量名。
 ///
-/// 必须与 `cogito::databases::scope` 的常量一致（迁移 crate 不能依赖 service）；
+/// 必须与 `cogito_service::databases::scope` 的常量一致（迁移 crate 不能依赖 service）；
 /// 两边一旦漂移，隔离用例会立刻失败。
 const TENANT_SETTING: &str = "app.tenant_id";
 const USER_SETTING: &str = "app.user_id";
@@ -2041,7 +2041,7 @@ const ASSET_HASH_SETTING: &str = "app.asset_hash";
 const SSO_CONNECTION_SETTING: &str = "app.sso_connection_id";
 /// 平台运维角色：唯一一条绕过行级策略的通道。
 ///
-/// 必须与 `cogito::databases::scope::PLATFORM_ROLE` 一致（迁移 crate 不能依赖 service）。
+/// 必须与 `cogito_service::databases::scope::PLATFORM_ROLE` 一致（迁移 crate 不能依赖 service）。
 const PLATFORM_ROLE: &str = "cogito_platform";
 
 /// 作用域的读取器：未设置或不是合法 uuid 时一律返回 `NULL`（fail-closed）。

@@ -29,11 +29,11 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, QueryResult,
     Statement,
 };
-use cogito::configures::configure::Configure;
-use cogito::databases::database::Storage;
-use cogito::databases::scope::PLATFORM_ROLE;
-use cogito::worker::dispatcher::WorkerDispatcher;
-use cogito::worker::runner::{LoopOptions, run};
+use cogito_service::configures::configure::Configure;
+use cogito_service::databases::database::Storage;
+use cogito_service::databases::scope::PLATFORM_ROLE;
+use cogito_service::worker::dispatcher::WorkerDispatcher;
+use cogito_service::worker::runner::{LoopOptions, run};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, oneshot, watch};

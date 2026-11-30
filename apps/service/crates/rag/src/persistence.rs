@@ -127,7 +127,7 @@ fn require_terminal(state: IndexState) -> Result<(), Error> {
 
 /// PostgreSQL unique_violation (SQLSTATE 23505)。
 ///
-/// 这份实现是 `cogito::utils::db` 的窄化副本：那个模块在 api 二进制里，而 crate 禁止依赖
+/// 这份实现是 `cogito_service::utils::db` 的窄化副本：那个模块在 api 二进制里，而 crate 禁止依赖
 /// `cogito`（R1）。只保留 23505 一种判据——crate 里没有别的约束冲突要区分。
 fn is_unique_violation(err: &DbErr) -> bool {
     if sqlstate(err).as_deref() == Some("23505") {

@@ -20,11 +20,11 @@ use authz::{Action, Decision, DenyReason, Permission, Resource};
 use identity::{PersistError, PlatformRole, TenantId, TenantRole, UserId, persistence};
 use migration::MigratorTrait;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection};
-use cogito::databases::database::Storage;
-use cogito::guards::session::{Session, SessionError};
-use cogito::guards::tenant::TenantCtx;
-use cogito::utils::code::auth;
-use cogito::utils::jwt::Claims;
+use cogito_service::databases::database::Storage;
+use cogito_service::guards::session::{Session, SessionError};
+use cogito_service::guards::tenant::TenantCtx;
+use cogito_service::utils::code::auth;
+use cogito_service::utils::jwt::Claims;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 

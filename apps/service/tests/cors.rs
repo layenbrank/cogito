@@ -15,7 +15,7 @@ use actix_web::{
     http::{Method, header},
     test, web,
 };
-use cogito::{configures::configure::Configure, middlewares::cors::cors};
+use cogito_service::{configures::configure::Configure, middlewares::cors::cors};
 
 /// 前端实际会打的路径（studio 的 `apis/auth.ts` → `POST /auth/captcha`）。
 const CAPTCHA_PATH: &str = "/api/v1/auth/captcha";

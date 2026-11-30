@@ -1,6 +1,6 @@
 //! OAS 路由一致性测试：确保所有已注册路由均在 spec 中记录。
 
-use cogito::oas::{self, OpenDoc, paths::ALL_ROUTES};
+use cogito_service::oas::{self, OpenDoc, paths::ALL_ROUTES};
 use utoipa::OpenApi;
 use utoipa::openapi::path::{Operation, PathItem};
 

@@ -25,22 +25,22 @@ use identity::{PlatformRole, Principal, TenantId, UserId};
 use migration::MigratorTrait;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection};
 use serde_json::json;
-use cogito::configures::configure::Configure;
-use cogito::databases::database::Storage;
-use cogito::databases::scope::PLATFORM_ROLE;
-use cogito::guards::account::AccountScope;
-use cogito::guards::platform::PlatformScope;
-use cogito::guards::session::Session;
-use cogito::guards::tenant::{TenantCtx, TenantScope};
-use cogito::services::gateway::render;
-use cogito::services::gateway::repository::{UsageInput, record_audit, record_usage};
-use cogito::services::gateway::schema::{
+use cogito_service::configures::configure::Configure;
+use cogito_service::databases::database::Storage;
+use cogito_service::databases::scope::PLATFORM_ROLE;
+use cogito_service::guards::account::AccountScope;
+use cogito_service::guards::platform::PlatformScope;
+use cogito_service::guards::session::Session;
+use cogito_service::guards::tenant::{TenantCtx, TenantScope};
+use cogito_service::services::gateway::render;
+use cogito_service::services::gateway::repository::{UsageInput, record_audit, record_usage};
+use cogito_service::services::gateway::schema::{
     AuditExportFormat, AuditFilter, ModelR, ModelWriteP, ProviderUpdateP, ProviderWriteP,
     UsageQueryP,
 };
-use cogito::services::gateway::service::{GatewayError, GatewayService};
-use cogito::utils::db::is_row_security_violation;
-use cogito::utils::jwt::Claims;
+use cogito_service::services::gateway::service::{GatewayError, GatewayService};
+use cogito_service::utils::db::is_row_security_violation;
+use cogito_service::utils::jwt::Claims;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 

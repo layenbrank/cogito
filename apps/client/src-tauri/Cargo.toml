@@ -50,14 +50,25 @@ edition = "2024"
 name = "cogito"
 path = "src/main.rs"
 
+# lib 不能与 bin 同名：两者都会产出 `cogito.pdb`（cdylib 还产出 `cogito.dll`），
+# cargo 会报 "output filename collision"（rust-lang/cargo#6313，未来可能变成硬错误）。
+# bin 名必须保持 `cogito` —— `tauri.conf.json` 的 `mainBinaryName`、安装包与 updater 都按它来。
 [lib]
-name = "cogito"
+name = "cogito_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [profile.dev]
 # 开发环境：关闭增量编译（有时增量编译反而会导致 target 膨胀和链接变慢）
 # 降低 debug 信息级别，极大减少 target 体积和链接时间
 debug = 0
+split-debuginfo = "unpacked"
+
+# 抓原生崩溃（0xc0000374 STATUS_HEAP_CORRUPTION）用：完整 debug 信息 + 保留默认 opt-level。
+# 用法：`cargo build --profile dev-debug`，再配合 scripts/enable-crash-dumps.ps1。
+# 日常不要开：debug = 1 会让 target 体积和链接时间显著上升。
+[profile.dev-debug]
+inherits = "dev"
+debug = 1
 split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]

@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use cogito::oas::json_pretty;
+use cogito_service::oas::json_pretty;
 
 fn main() -> anyhow::Result<()> {
     let json = json_pretty();

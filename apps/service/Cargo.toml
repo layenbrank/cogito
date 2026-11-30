@@ -102,7 +102,11 @@ publish.workspace = true
 [profile.dev]
 incremental = true
 
+# lib 不能与 bin 同名（`[[bin]] cogito`）：cargo 会报 output filename collision
+# （rust-lang/cargo#6313，未来可能变成硬错误）。bin 名保持 `cogito` —— 镜像入口、
+# compose 服务与 CI 都按它来。
 [lib]
+name       = "cogito_service"
 path       = "src/lib.rs"
 crate-type = ["rlib"]
 doctest    = false

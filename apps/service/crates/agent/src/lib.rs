@@ -2,7 +2,7 @@
 //!
 //! 只回答一个问题：**一次 agent 任务在册上长什么样**——状态词汇、终态写回的内容、台账读写。
 //! 「循环怎么转」不在这里：它跑在 `cogito` 的可靠执行编排里（`orchestrations/agent.rs`），
-//! 对外入口在 `cogito::services::agent`。分界理由是变化原因不同——词汇与写回规则要稳，
+//! 对外入口在 `cogito_service::services::agent`。分界理由是变化原因不同——词汇与写回规则要稳，
 //! 编排要跟着模型与工具演进。
 
 pub mod persistence;

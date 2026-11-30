@@ -15,7 +15,7 @@
 //!    租户面审计（路由也住在网关模块里、前缀归 `/tenants`）。
 
 use actix_web::{App, http::Method, test, web};
-use cogito::{
+use cogito_service::{
     bootstrap::{BootstrapModule, BootstrapOptions},
     middlewares::rate_limit::AuthGovernor,
     oas::paths::{self, ALL_ROUTES},

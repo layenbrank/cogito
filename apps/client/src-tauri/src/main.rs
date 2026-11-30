@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 // helper 在 Tauri 启动前跑，拿不到 `AppHandle`，只能按 identifier 自己推 appData；
-// identifier 由 `cogito::utils::instance` 统一给出（正式包 / 隔离 dev 实例）。
+// identifier 由 `cogito_lib::utils::instance` 统一给出（正式包 / 隔离 dev 实例）。
 
 fn main() {
     // goose 自定义 provider 的 `auth.command` 指向主程序自身（`--token-helper`）：
@@ -15,13 +15,13 @@ fn main() {
     }
     // 必须早于 Tauri 与日志插件：release 下 `windows_subsystem = "windows"` 没有 stderr，
     // 只有先装 hook，panic 现场才会落到 `<appLocalData>/diagnostics/crash/`。
-    cogito::utils::diagnostics::install_panic_hook();
-    cogito::app::bootstrap::Bootstrap::run();
+    cogito_lib::utils::diagnostics::install_panic_hook();
+    cogito_lib::app::bootstrap::Bootstrap::run();
 }
 
 /// 固定 JWT 路径：`%APPDATA%/<identifier>/cogito/jwt`（与 `cogito_token::cogito_jwt_path` 对齐）。
 fn expected_jwt_path() -> Option<PathBuf> {
-    let base = cogito::utils::instance::app_data_dir()?;
+    let base = cogito_lib::utils::instance::app_data_dir()?;
     Some(base.join("cogito").join("jwt"))
 }
 

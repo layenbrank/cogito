@@ -23,10 +23,10 @@ use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, QueryResult, Statement, TransactionTrait,
 };
-use cogito::databases::scope::{
+use cogito_service::databases::scope::{
     TENANT_SETTING, USER_SETTING, apply_tenant_scope, apply_user_scope,
 };
-use cogito::utils::db::{is_row_security_violation, is_unique_violation};
+use cogito_service::utils::db::{is_row_security_violation, is_unique_violation};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
