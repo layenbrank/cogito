@@ -36,6 +36,15 @@ const EXECUTE_RULES = [
   '4. 「待确认」项按计划里的默认选择执行，不要停下来反问。'
 ]
 
+const STEP_RULES = [
+  '本步要求：',
+  '1. **只做这一步**：不要顺手开始下一步，也不要把后面的步骤提前做掉；',
+  '2. 计划里与本步相关的文件 / 契约 / 命令必须真落地，不要留占位；',
+  '3. 做完先跑必要的验证，把结果写进汇报；',
+  '4. 需要并行子任务时用 `cogito_agent_spawn` 派生，不要自己串行硬等；',
+  '5. 受保护文件（.env / 密钥 / 证书）写不进去就跳过并写明「需要用户确认」，不要反复重试。'
+]
+
 /**
  * 用户是在要求离开只读、按计划动手。
  *
@@ -77,5 +86,62 @@ function buildPlanExecutePrompt(input: PlanExecuteInput): string {
   return lines.join('\n')
 }
 
-export { buildPlanExecutePrompt, BODY_END, BODY_START, EXECUTE_RULES, isPlanExecuteIntent }
-export type { PlanExecuteInput }
+/**
+ * 「按计划执行 · 第 N 步」的提示词。
+ *
+ * 为什么按步拆：目标模式的旧模型是「一轮 = 一条 user 消息」，预算只数消息、与做了多少
+ * 工作无关；计划里的实施步骤在执行期完全不参与。按步派发之后，「一轮」= 一个内聚工作
+ * 单元，进度可核对、失败可续。
+ *
+ * 计划全文只在**第一步**带：同一 goose 会话的上下文是连续的，后面每一步再贴一遍既烧
+ * token 又容易让模型把「读过的计划」当成「已经做完的步骤」。有计划文件时后续步骤可直接读它。
+ */
+interface StepExecuteInput {
+  /** 计划正文全文；`includeBody` 为真时原样附上 */
+  body: string
+  /** 这一步要做什么（来自计划的实施步骤清单） */
+  step: string
+  /** 0 基下标 */
+  index: number
+  total: number
+  /** 第一步带全文，后续步骤只给步骤 + 回指 */
+  includeBody: boolean
+  /** 一句话目标（正文缺失时的退化输入） */
+  objective?: string
+  revision?: number
+  filePath?: string | null
+}
+
+function buildStepPrompt(input: StepExecuteInput): string {
+  const lines: string[] = [
+    `按计划执行第 ${input.index + 1}/${input.total} 步：${input.step}`,
+    '',
+    ...STEP_RULES
+  ]
+
+  if (input.revision) lines.push('', `计划版本：revision ${input.revision}`)
+  if (input.filePath) lines.push(`计划文件：${input.filePath}`)
+  if (!input.includeBody && input.filePath) {
+    lines.push('', '完整计划见计划文件；需要细节时读它，不要凭记忆补全。')
+  }
+
+  const body = input.body.trim() || input.objective?.trim() || ''
+  if (input.includeBody && body) {
+    lines.push('', BODY_START, body, BODY_END)
+  } else if (!input.includeBody && input.objective?.trim()) {
+    lines.push('', `总体目标：${input.objective.trim()}`)
+  }
+
+  return lines.join('\n')
+}
+
+export {
+  buildPlanExecutePrompt,
+  buildStepPrompt,
+  BODY_END,
+  BODY_START,
+  EXECUTE_RULES,
+  isPlanExecuteIntent,
+  STEP_RULES
+}
+export type { PlanExecuteInput, StepExecuteInput }

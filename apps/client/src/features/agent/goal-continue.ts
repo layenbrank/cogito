@@ -123,7 +123,9 @@ async function appendUserMessage(threadID: string, text: string): Promise<void> 
       content: JSON.stringify({
         role: 'user',
         content: [{ type: 'text', text }],
-        createdAt: new Date().toISOString()
+        createdAt: new Date().toISOString(),
+        // 隐藏行：模型的真实输入，但界面上不画 user 气泡（续跑指令不该刷屏）
+        metadata: { custom: { hidden: true } }
       })
     })
   } catch (error) {

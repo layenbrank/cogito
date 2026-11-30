@@ -384,7 +384,8 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
          *
          * 按钮原本单独 `absolute -top-12`，和这条建议带占同一段空隙：向上滚动读上面的
          * 内容时，按钮会正压在第一条建议上。改成同一个 flex 列后按钮排到建议**上方**；
-         * `ThreadPrimitive.ScrollToBottom` 在贴底时直接返回 null，所以建议不会被顶出空档。
+         * 贴底时按钮被 primitive 置为 disabled，靠 `disabled:hidden` 整块退出布局，
+         * 所以建议不会被顶出空档。
          */}
         <div
           data-slot="aui_thread-followup-overlay"
@@ -416,7 +417,19 @@ const ThreadMessage: FC = () => {
     useContext(ThreadComponentsContext)
   const role = useAuiState((s) => s.message.role)
   const isEditing = useAuiState((s) => s.message.composer.isEditing)
+  /**
+   * 隐藏的 user 行：计划的隐藏执行轮 / 目标续跑指令写进历史但**不画气泡**。
+   *
+   * 它仍是模型的真实输入、也参与「重新生成」；只是没必要让用户看见自己「发」了几千字
+   * 计划。标记由写入方打在 `metadata.custom.hidden`（见 client 的 `hidden-turn`）。
+   */
+  const hidden = useAuiState(function (state) {
+    if (state.message.role !== 'user') return false
+    const custom = state.message.metadata?.custom as { hidden?: unknown } | undefined
+    return custom?.hidden === true
+  })
 
+  if (hidden) return null
   if (isEditing) return <MessageEditComposer />
   return (
     <>
@@ -459,7 +472,10 @@ const ThreadScrollToBottom: FC = () => {
   const labels = useAssistantLabels()
 
   // 仅按钮点击用 smooth；Viewport 不加 scroll-smooth，避免流式跟底每帧插值乱跳。
-  // 贴底时 primitive 直接返回 null（不是禁用），所以这里只排布「出现时」的样式。
+  //
+  // 注意：`ThreadPrimitive.ScrollToBottom` 在贴底时**不是返回 null**，而是把回调置空
+  // （`createActionButton` 里 `disabled={!callback}`）—— 按钮仍留在 DOM 里占位。
+  // 所以用 `disabled:hidden` 让它在贴底时彻底退出布局，否则会一直挂在输入框上方。
   return (
     <ThreadPrimitive.ScrollToBottom
       asChild
@@ -470,6 +486,9 @@ const ThreadScrollToBottom: FC = () => {
         size="icon"
         className={cn(
           'aui-thread-scroll-to-bottom border-border/50 bg-background/90 z-10 mb-2 size-8 shrink-0 rounded-full shadow-xs',
+          // 贴底时 primitive 会禁用按钮；直接收起，不留占位（见上方注释）。
+          // base-ui 的 Button 同时给 `:disabled` 与 `data-disabled`，两套都兜住。
+          'disabled:hidden data-[disabled]:hidden',
           'backdrop-blur-md supports-backdrop-filter:bg-background/75',
           'transition-[background-color,box-shadow,border-color] duration-200',
           CHAT_EASE_CLASS,

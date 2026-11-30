@@ -10,6 +10,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 
 import { readRunningTurns } from '@/features/agent/acp/background-turn'
+import { clearAllRunTerminals, clearRunTerminal } from '@/features/agent/acp/run-terminal'
 
 const running = new Set<string>()
 /** 最近跑完、尚未被用户「领取」的会话；重新开跑或用户点开时清掉 */
@@ -25,6 +26,8 @@ function publish() {
 }
 
 function markRunStarted(threadID: string) {
+  // 新一轮开始：上一轮的终态作废（否则队列会拿旧终态判定新一轮）
+  clearRunTerminal(threadID)
   let changed = false
   if (!running.has(threadID)) {
     running.add(threadID)
@@ -55,6 +58,7 @@ function clearRunState() {
   if (running.size === 0 && finished.size === 0) return
   running.clear()
   finished.clear()
+  clearAllRunTerminals()
   publish()
 }
 

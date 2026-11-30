@@ -23,6 +23,8 @@ import {
   PUT_AGENT_TURN_RUNNING
 } from '@/apis/agent-turn'
 
+import { markRunTerminal } from '@/features/agent/acp/run-terminal'
+
 type TurnListener = (event: ChatStreamEvent | null) => void
 
 interface BackgroundTurn {
@@ -342,6 +344,10 @@ async function drainPendingAppend(turn: BackgroundTurn): Promise<void> {
 }
 
 function dualWriteEvent(turn: BackgroundTurn, event: ChatStreamEvent) {
+  // 收尾方式只在这里记一次：所有轮次（聊天 / 隐藏执行 / 目标续跑 / 自动化）都经过它
+  if (event.kind === 'finish' || event.kind === 'aborted' || event.kind === 'error') {
+    markRunTerminal(turn.threadID, event.kind)
+  }
   pushLocalEvent(turn, event)
   turn.pendingAppend.push(event)
   if (turn.appendScheduled) return

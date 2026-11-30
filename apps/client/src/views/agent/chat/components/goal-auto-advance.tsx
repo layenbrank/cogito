@@ -29,6 +29,10 @@ import {
   useGoalRun
 } from '@/features/agent/goal-run'
 import { isPlanStale, readPlan } from '@/features/agent/plan-store'
+import { startHiddenTurn } from '@/features/agent/hidden-turn'
+import { isPlanExecutionActive } from '@/features/agent/plan-execute-session'
+import { findActiveScenario } from '@/features/agent/model/active-scenario'
+import { useActiveWorkspace } from '@/features/agent/workspace/active'
 
 import { useSessionThreadID } from './use-session-thread-id'
 
@@ -72,6 +76,7 @@ function GoalAutoAdvance() {
   const aui = useAui()
   // 目标档案按库内 id 存（`startGoalRun` 在 port 层用的就是 remoteId）
   const threadID = useSessionThreadID()
+  const { workspaceID } = useActiveWorkspace()
   const goal = useGoalRun(threadID)
   const tailDigest = useAuiState(function (state) {
     return findGoalTailDigest(state.thread.messages, state.thread.isRunning)
@@ -82,6 +87,8 @@ function GoalAutoAdvance() {
   useEffect(
     function () {
       if (!goal || !threadID) return
+      // 计划执行（按步队列）自己推进轮次：这里不能再插一手（会双发 / 乱写终态）
+      if (isPlanExecutionActive(threadID)) return
       if (!tailDigest || handled.current === tailDigest) return
       handled.current = tailDigest
 
@@ -173,28 +180,28 @@ function GoalAutoAdvance() {
       }
       if (outcome.kind !== 'dispatch') return
       // 续跑 prompt 已由 advanceGoal 记进档案（下一轮据此判断「还是不是目标轮」）
-      aui.composer.setText(outcome.prompt)
-      /**
-       * `send()` 在 `!canSend` 时**静默返回**（不抛错），正文会留在输入框里。
-       * 不判定的话：租约已经消费、记录停在 running，用户看到「推进中」却再也不会动（F-016）。
-       */
-      const sent = aui.composer.send()
-      const accepted = aui.composer.getState().text !== outcome.prompt
-      if (!accepted) {
-        aui.composer.setText('')
-        finishGoalRun(threadID, 'paused')
-        toast.error('目标推进的发送被拦下（会话未就绪或正在提交），已暂停；可点「继续推进」重试')
-        return
-      }
-      // 发送失败不能只写日志：租约已经消费掉了，记录却停在 running —— 目标会看 起来
-      // 「还在推进」但再也没有下一轮。收成 paused，让用户看到真实状态并能手动续跑。
-      void Promise.resolve(sent).catch(function (error: unknown) {
-        console.warn('[agent/goal] 续跑发送失败，目标转为暂停:', error)
-        finishGoalRun(threadID, 'paused')
-        toast.error('目标推进发送失败，已暂停；可点「继续推进」重试')
-      })
+      // 隐藏轮：不再往输入框塞一大段「继续推进目标（第 n 轮）」，界面上只看得到助手在干活
+      void (async function () {
+        const started = await startHiddenTurn({
+          threadID,
+          text: outcome.prompt,
+          agentMode: 'goal',
+          workspaceID,
+          scenario: findActiveScenario()
+        })
+        if (!started) {
+          finishGoalRun(threadID, 'paused')
+          toast.error('目标推进没能开跑（会话未就绪），已暂停；可点「继续推进」重试')
+          return
+        }
+        try {
+          await aui.threads.reloadMainThread()
+        } catch (error) {
+          console.warn('[agent/goal] 接入隐藏续跑轮失败（不影响执行）:', error)
+        }
+      })()
     },
-    [aui, goal, threadID, tailDigest]
+    [aui, goal, threadID, tailDigest, workspaceID]
   )
 
   return null

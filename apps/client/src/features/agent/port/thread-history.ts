@@ -39,6 +39,7 @@ import {
 } from '@/features/agent/acp/background-turn'
 import { markRunFinished, markRunStarted } from '@/features/agent/acp/run-state'
 import { resumeThreadRun } from '@/features/agent/port/session'
+import { bindAgentHistoryPort } from '@/features/agent/acp/agent-history-port'
 import { bindGoalHistoryPort } from '@/features/agent/goal-continue'
 import { readModeSnapshot, stampModeSnapshot } from '@/features/agent/mode'
 import { notifyTurnDone } from '@/features/agent/notify'
@@ -242,6 +243,8 @@ function buildThreadHistoryAdapter(
   })
   // 目标后台续跑要自己写历史（composer 只服务当前线程）
   bindGoalHistoryPort(port)
+  // 隐藏执行轮（计划 / 步骤）也要写历史，且要落一条 `hidden` 的 user 行
+  bindAgentHistoryPort(port)
 
   const base = createThreadHistoryAdapter(port, identity)
 

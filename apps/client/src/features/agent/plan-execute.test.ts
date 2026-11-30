@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildPlanExecutePrompt, BODY_START, isPlanExecuteIntent } from '@/features/agent/plan-execute'
+import {
+  buildPlanExecutePrompt,
+  buildStepPrompt,
+  BODY_START,
+  isPlanExecuteIntent
+} from '@/features/agent/plan-execute'
 
 const BODY = [
   '# 审阅升级',
@@ -64,5 +69,49 @@ describe('按计划执行的提示词', function () {
     const bare = buildPlanExecutePrompt({ body: '', target: 'agent' })
     expect(bare).toContain('执行要求')
     expect(bare).not.toContain(BODY_START)
+  })
+})
+
+describe('按步执行的提示词', function () {
+  it('第一步带计划全文，后续步骤只带本步 + 回指（不重复贴整份计划）', function () {
+    const first = buildStepPrompt({
+      body: BODY,
+      step: '后端读：新增 workspaceGit:upstream',
+      index: 0,
+      total: 3,
+      includeBody: true,
+      filePath: '.cogito/plans/review.md'
+    })
+    expect(first).toContain('第 1/3 步')
+    expect(first).toContain('新增 workspaceGit:upstream')
+    expect(first).toContain(BODY_START)
+    expect(first).toContain('| cargo test | 通过 |')
+
+    const third = buildStepPrompt({
+      body: BODY,
+      step: '前端接上差异列表',
+      index: 2,
+      total: 3,
+      includeBody: false,
+      filePath: '.cogito/plans/review.md'
+    })
+    expect(third).toContain('第 3/3 步')
+    expect(third).not.toContain(BODY_START)
+    // 有计划文件时后续步骤读文件，不凭记忆补全
+    expect(third).toContain('计划文件：.cogito/plans/review.md')
+  })
+
+  it('强调只做这一步，并要求并行子任务用 cogito_agent_spawn', function () {
+    const prompt = buildStepPrompt({
+      body: BODY,
+      step: '补后端契约',
+      index: 1,
+      total: 4,
+      includeBody: false,
+      objective: '把审阅流程补齐'
+    })
+    expect(prompt).toContain('只做这一步')
+    expect(prompt).toContain('cogito_agent_spawn')
+    expect(prompt).toContain('总体目标：把审阅流程补齐')
   })
 })

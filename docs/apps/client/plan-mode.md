@@ -21,7 +21,9 @@
 
 | 规则 | 落点 |
 | --- | --- |
-| **计划正文是唯一执行依据**，执行消息里原样带全文（`===== 计划全文 =====` 包起来） | `features/agent/plan-execute.ts` 的 `buildPlanExecutePrompt`（单测 `plan-execute.test.ts`） |
+| **计划正文是唯一执行依据**，执行指令里原样带全文（`===== 计划全文 =====` 包起来） | `features/agent/plan-execute.ts` 的 `buildPlanExecutePrompt` / `buildStepPrompt`（单测 `plan-execute.test.ts`） |
+| **执行不再产生可见 user 消息**：点「开始执行」走隐藏轮（`features/agent/hidden-turn.ts`），历史里只落一条 `metadata.custom.hidden` 的 user 行，渲染层（`packages/design` 的 `ThreadMessage`）不画气泡 | `hidden-turn.ts` + `aside.tsx::runImplement` |
+| **一步一轮**：实施步骤 ≥2 时按步派发（`plan-execute-session.ts` 的 `advancePlanExecution`），预算=步数；计划全文只在第一步带，后续步骤读计划文件 | `step-queue` 逻辑现收在 `plan-execute-session`；提示词 `buildStepPrompt` |
 | 清单**不再落盘**：`buildPlanMarkdown` 只写 `name` / `overview`，正文全量保留 | `features/agent/plan-file.ts`（单测 `plan-file.test.ts` 断言无 `todos:`） |
 | 清单**只用于 UI 展示进度**（计划页签、`Plan` 元素），不进模型上下文 | `features/agent/plan-draft.ts` 的 `steps` 仅供 `aside-plan.tsx` / `aside-busy.tsx` 渲染 |
 | 右栏「计划」页签以**正文**为主：抬头只给标题 / 概述 / 步数，正文全量 Markdown；「详情」只给标题 + 概述 + 前 3 步 + 「查看完整计划」 | `aside-plan.tsx`、`aside-busy.tsx` 的 `PlanDraftBlock` |
@@ -82,7 +84,7 @@
 ## 回归检查
 
 - `pnpm --filter @cogito/client exec vitest run src/features/agent/plan-execute.test.ts src/features/agent/plan-file.test.ts src/features/agent/goal-run.test.ts src/features/agent/effective-approval.test.ts`
-- 手工：plan 模式产出一份计划 → 点「开始执行」→ 输入框里应是**整份正文**（含表格与代码块），
-  且没有额外拼出来的编号清单。
+- 手工：plan 模式产出一份计划 → 点「开始执行」→ 对话里**不应**出现整份计划的 user 气泡
+  （历史里有那条 hidden 行，界面不画），助手直接开始流式执行；实施步骤 ≥2 时是「第 n/N 步」逐轮推进。
 - 手工：计划模式下模型若申请写文件，应被拒绝；执行跑完后右栏 status 不再卡在「执行中」。
 - 手工：Goal 打出 `GOAL_DONE` 显示「已完成」；用尽显示「已用尽」；暂停后可点「继续」。

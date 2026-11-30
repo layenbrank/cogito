@@ -31,6 +31,16 @@ interface PlanExecutionState {
   settledTailID: string | null
   /** 已占位但还没发出去：这段窗口里再点一次要被拒 */
   pending: boolean
+  /** 实施步骤（空 = 单轮执行整份计划，由观察器结案） */
+  steps: readonly string[]
+  /** 已派发到的步骤（0 基） */
+  index: number
+  /** `send` 还没返回时这一轮就结束了：先记下，置 running 后再补推进 */
+  earlyTerminal: 'finish' | 'aborted' | 'error' | null
+  /** 发下一轮（步骤模式）；返回是否真的发出去了 */
+  sendStep: ((index: number) => Promise<boolean>) | null
+  /** 收口时回调（目标模式要在结束时恢复审批档 / 写 Goal 终态） */
+  onSettled?: (outcome: PlanFinishOutcome) => void
 }
 
 interface BeginPlanExecutionInput {
@@ -50,6 +60,12 @@ interface BeginPlanExecutionInput {
   rollback?: () => void
   /** 真正把 prompt 发出去。返回**是否真的发出**（`send()` 静默无效时是 false） */
   send: () => boolean | Promise<boolean>
+  /** 实施步骤（非空 = 步骤模式：`send` 发第 1 步，之后由 `advancePlanExecution` 逐轮派发） */
+  steps?: readonly string[]
+  /** 发第 2 步起（下标 1 基）；步骤模式下必需 */
+  sendStep?: (index: number) => Promise<boolean>
+  /** 收口回调（写 Goal 终态 / 恢复审批档） */
+  onSettled?: (outcome: PlanFinishOutcome) => void
 }
 
 type BeginPlanExecutionOutcome =
@@ -88,7 +104,12 @@ async function beginPlanExecution(input: BeginPlanExecutionInput): Promise<Begin
     target: input.target,
     baselineTailID: input.baselineTailID,
     settledTailID: null,
-    pending: true
+    pending: true,
+    steps: input.steps ?? [],
+    index: 0,
+    earlyTerminal: null,
+    sendStep: input.sendStep ?? null,
+    ...(input.onSettled ? { onSettled: input.onSettled } : {})
   }
   executing.set(threadID, state)
 
@@ -120,6 +141,13 @@ async function beginPlanExecution(input: BeginPlanExecutionInput): Promise<Begin
 
   state.pending = false
   writeStatus(threadID, 'running')
+  // 极快的失败：终态在 `send` 返回前就到了（那时 pending 还占着位）。
+  // 直接把推进补上，否则状态会停在 running，而队列再也不会动。
+  if (state.earlyTerminal) {
+    const early = state.earlyTerminal
+    state.earlyTerminal = null
+    void advancePlanExecution(threadID, 0, early)
+  }
   return { ok: true }
 }
 
@@ -128,6 +156,9 @@ async function beginPlanExecution(input: BeginPlanExecutionInput): Promise<Begin
  *
  * 返回 `true` 表示这次调用真的写了终态；`false` 表示被忽略（没在执行 / 还是上一轮的尾部 /
  * 同一个尾部已经结过案）。**幂等**：订阅重放、digest 反复触发都不会二次写。
+ *
+ * 步骤模式下**不由观察器结案**：一轮结束只代表「这一步做完」，要由
+ * `advancePlanExecution` 派下一步；这条路径直接返回 false。
  */
 function finishPlanExecution(
   threadID: string,
@@ -138,6 +169,7 @@ function finishPlanExecution(
   const key = threadID.trim()
   const state = executing.get(key)
   if (!state) return false
+  if (state.steps.length > 0) return false
 
   if (!options?.force) {
     // 尾部没变 = 看到的还是开始之前那条消息（「立即 done」的根因），不能据此结案
@@ -148,7 +180,58 @@ function finishPlanExecution(
 
   executing.delete(key)
   writeStatus(key, outcome)
+  state.onSettled?.(outcome)
   return true
+}
+
+/**
+ * 步骤模式：这一轮结束 → 派发下一步（或收口）。
+ *
+ * `stepIndex` 是**派发时**记下的下标（回调闭包带入）：被抢占的旧轮晚到的终态不能推进
+ * 新一轮（与 runID 归属同一个规矩）。
+ */
+async function advancePlanExecution(
+  threadID: string,
+  stepIndex: number,
+  kind: 'finish' | 'aborted' | 'error'
+): Promise<'dispatched' | 'done' | 'interrupted' | 'ignored'> {
+  const key = threadID.trim()
+  const state = executing.get(key)
+  if (!state) return 'ignored'
+  if (state.steps.length === 0 || !state.sendStep) return 'ignored'
+  if (state.index !== stepIndex) return 'ignored'
+  // `beginPlanExecution` 还在等 `send` 返回：先记下终态，由它置 running 后补推进
+  if (state.pending) {
+    state.earlyTerminal = kind
+    return 'ignored'
+  }
+
+  if (kind !== 'finish') {
+    executing.delete(key)
+    writeStatus(key, 'interrupted')
+    state.onSettled?.('interrupted')
+    return 'interrupted'
+  }
+
+  const next = stepIndex + 1
+  if (next >= state.steps.length) {
+    executing.delete(key)
+    writeStatus(key, 'done')
+    state.onSettled?.('done')
+    return 'done'
+  }
+
+  state.index = next
+  const sent = await state.sendStep(next).catch(function () {
+    return false
+  })
+  if (!sent) {
+    executing.delete(key)
+    writeStatus(key, 'interrupted')
+    state.onSettled?.('interrupted')
+    return 'interrupted'
+  }
+  return 'dispatched'
 }
 
 /** 测试 / 清理：丢掉全部登记（不写档位） */
@@ -156,5 +239,12 @@ function clearPlanExecutions(): void {
   executing.clear()
 }
 
-export { beginPlanExecution, clearPlanExecutions, finishPlanExecution, isPlanExecutionActive, setPlanStatusWriter }
+export {
+  advancePlanExecution,
+  beginPlanExecution,
+  clearPlanExecutions,
+  finishPlanExecution,
+  isPlanExecutionActive,
+  setPlanStatusWriter
+}
 export type { BeginPlanExecutionInput, BeginPlanExecutionOutcome, PlanFinishOutcome, PlanTarget }

@@ -25,6 +25,8 @@ import { useEffect, useRef } from 'react'
 
 import { GET_AGENT_COMPOSER_QUEUE, PUT_AGENT_COMPOSER_QUEUE } from '@/apis/agent-runtime'
 
+import { readRunTerminal } from '@/features/agent/acp/run-terminal'
+
 const QUEUE_DEBOUNCE_MS = 300
 
 /** 库里的行（Rust `Model` 的 camelCase 形态） */
@@ -389,6 +391,10 @@ async function pumpPendingQueue(aui: AssistantClient, sessionID: string): Promis
   if (aui.thread.getState().isRunning) return false
   if (pumpArmed.get(sessionID) === false) return false
   if (pumpingSessions.has(sessionID)) return false
+  // 上一轮是**失败**收尾（超时 / 断连 / -32602 之类）就不自动发下一条：
+  // 那会把一次故障放大成两次，而且 goose 侧那一轮可能还在跑，下一条必然再撞同一错误。
+  // 待发送条目继续留着，用户点发送或修好入口后再发。
+  if (readRunTerminal(sessionID) === 'error') return false
   const head = pendingBySession.get(sessionID)?.[0]
   if (!head) return false
   pumpingSessions.add(sessionID)
