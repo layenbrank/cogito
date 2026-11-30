@@ -184,6 +184,13 @@
         padding: 10px;
         .label { font-size: 11px; }
         .value { font-size: 16px; text-overflow: clip; }
+        .footer {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 2px;
+        }
+        .status,
+        .range { font-size: 11px; }
         .row .iconWell {
           display: inline-flex;
           font-size: 12px;
@@ -191,6 +198,8 @@
         .metricHead { gap: 5px; }
         .track { height: 5px; }
         .row { flex-direction: column; }
+        /* 150×330 竖矩：三块之间平分留白，避免中间挖一个大洞 */
+        .expandedBody { justify-content: space-evenly; }
         .col {
           flex-direction: row;
           align-items: baseline;

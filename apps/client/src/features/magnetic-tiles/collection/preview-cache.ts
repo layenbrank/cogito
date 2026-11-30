@@ -22,6 +22,8 @@ const cache = new Map<string, CollectionPreview[]>()
 const inflight = new Map<string, Promise<CollectionPreview[]>>()
 /** 每个集合当前生效的 revision；写入前校验，淘汰同 id 旧 key */
 const revisions = new Map<string, number>()
+/** DEV 预览专用：/preview/tiles 跑在无 IPC 的浏览器里，注入样例成员才有内容可看 */
+const previewOverrides = new Map<string, CollectionPreview[]>()
 
 function findCacheKey(collectionId: string, revision: number) {
   return `${collectionId}:${revision}`
@@ -42,6 +44,8 @@ function evictStaleCollectionKeys(collectionId: string, revision: number) {
 }
 
 function readCollectionMarkerPreviews(collectionId: string, revision: number) {
+  const override = previewOverrides.get(collectionId)
+  if (override) return override
   return cache.get(findCacheKey(collectionId, revision))
 }
 
@@ -86,6 +90,9 @@ function fetchCollectionMarkerPreviews(
   collectionId: string,
   revision: number
 ): Promise<CollectionPreview[]> {
+  const override = previewOverrides.get(collectionId)
+  if (override) return Promise.resolve(override)
+
   revisions.set(collectionId, revision)
   evictStaleCollectionKeys(collectionId, revision)
 
@@ -112,6 +119,15 @@ function fetchCollectionMarkerPreviews(
   return request
 }
 
+/** DEV 预览：给某个集合 id 注入样例成员（生产不调用） */
+function setCollectionMarkerPreviewsForPreview(
+  collectionId: string,
+  previews: CollectionPreview[] | null
+) {
+  if (previews === null) previewOverrides.delete(collectionId)
+  else previewOverrides.set(collectionId, previews)
+}
+
 function invalidateCollectionMarkerPreviews(collectionId?: string) {
   if (!collectionId) {
     cache.clear()
@@ -132,6 +148,7 @@ function invalidateCollectionMarkerPreviews(collectionId?: string) {
 export {
   fetchCollectionMarkerPreviews,
   invalidateCollectionMarkerPreviews,
-  readCollectionMarkerPreviews
+  readCollectionMarkerPreviews,
+  setCollectionMarkerPreviewsForPreview
 }
 export type { CollectionPreview }

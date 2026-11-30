@@ -62,10 +62,21 @@
   height: var(--cell);
   border-radius: 22%;
   background: color-mix(in oklab, currentColor 8%, transparent);
-  font-size: 46cqmin;
   font-weight: 600;
   line-height: 1;
   color: inherit;
+}
+
+/* 字形兜底：cqmin 必须挂在 cell 的子元素上才按 cell 计量（挂在 cell 自身会退化成对 previewFrame 求值） */
+.previewLabel {
+  max-width: 100%;
+  font-size: 46cqmin;
+  font-weight: 600;
+  /* 1 会切掉字体行盒的下缘（验收里算硬裁切），1.3 让 line box 包住字形 */
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .previewIcon {

@@ -121,6 +121,11 @@ const Wallpaper = lazy(function () {
   return import('@/views/wallpaper/wallpaper.tsx')
 })
 
+/** 开发期磁贴样式矩阵（/preview/tiles）；DEV 为 false 时路由与 chunk 都不进场 */
+const TilesPreview = lazy(function () {
+  return import('@/views/preview/tiles-preview.tsx')
+})
+
 /**
  * AppHost → WorkspaceShell（磁贴墙 Activity 常驻）→ RouteTransition（应用页转场）。
  * `/overview` 由 WorkspaceShell 渲染，outlet 只挂应用页，避免双挂 / 整墙 remount。
@@ -130,6 +135,15 @@ const routes: RouteObject[] = [
     element: <AppHost />,
     errorElement: <RouteErrorElement />,
     children: [
+      // 磁贴样式目检页：不进 WorkspaceShell（不铺墙、不挂应用路由），独立铺满窗口
+      ...(import.meta.env.DEV
+        ? [
+            {
+              path: '/preview/tiles',
+              element: <TilesPreview />
+            } satisfies RouteObject
+          ]
+        : []),
       {
         element: <WorkspaceShell />,
         errorElement: <RouteErrorElement />,

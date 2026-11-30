@@ -120,7 +120,8 @@ function useCountdownMarker(
   const showFooter = !isCompact && capacity >= 2
   const showPayday = !isCompact && capacity >= 4
   const showSalaryDetail = !isCompact && capacity >= 5 && hasSalary
-  const showDate = !isCompact && capacity >= 6
+  // capacity 上限 5（Size 只到 4，横矩 +1），>=6 永不可达；改挂 wide 大档
+  const showDate = !isCompact && wide && capacity >= 4
   const showDecor = !isCompact && (wide ? size >= 2 : size >= 3)
   const progressPct = Math.round(Math.max(computed.progress, computed.status === 'after' ? 100 : 0))
 

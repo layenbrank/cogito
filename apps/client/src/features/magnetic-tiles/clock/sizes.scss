@@ -177,7 +177,7 @@
     }
     &.vertical {
       padding: 14px 12px;
-      --clock-font-size: 32px;
+      --clock-font-size: 40px;
       .date, .week { font-size: 12px; }
       --clock-analog-width: min(82%, 230px);
       &.analog:not(.hasAside) { --clock-analog-width: min(76%, 196px); }
@@ -236,7 +236,7 @@
     }
     &.vertical {
       padding: 14px;
-      --clock-font-size: 36px;
+      --clock-font-size: 48px;
       .date, .week { font-size: 12px; }
       --clock-analog-width: min(78%, 260px);
       &.analog:not(.hasAside) { --clock-analog-width: min(72%, 224px); }
@@ -473,13 +473,14 @@
 }
 
 /* 竖矩形 */
+/* 高度富余：把「时间 + 侧栏」成组居中，避免 stage 撑开后中间空一大块 */
 .rectangle.vertical .body {
-  gap: 6px;
-  justify-content: space-between;
+  gap: 12px;
+  justify-content: center;
 }
 
 .rectangle.vertical .stage {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
 }
 

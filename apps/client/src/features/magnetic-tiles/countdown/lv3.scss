@@ -51,6 +51,8 @@
         .value { font-size: 22px; }
         .track { height: 4px; }
         .row { flex-direction: column; }
+        /* 240×510 竖矩：纵向富余，改成等距分布，避免 space-between 的单个大缝 */
+        .expandedBody { justify-content: space-evenly; gap: 10px; }
       }
     }
   }

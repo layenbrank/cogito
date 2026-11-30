@@ -51,7 +51,7 @@ function PreviewCell(props: { item: CollectionPreview }) {
           }}
         />
       ) : (
-        props.item.label
+        <span className={styles.previewLabel}>{props.item.label}</span>
       )}
     </span>
   )

@@ -8,7 +8,8 @@ import {
   type GalleryAsset
 } from '@/views/gallery/model/media'
 
-const PREVIEW_COUNT = 4
+/** 大档拼贴最多 12 格（竖矩 lv4 = 3×4），缓存多取几张才不会在 lv4 上空一半 */
+const PREVIEW_COUNT = 12
 
 let cachedThumbs: string[] | null = null
 let inflight: Promise<string[]> | null = null
@@ -59,6 +60,16 @@ function fetchGalleryMarkerThumbs(): Promise<string[]> {
   return inflight
 }
 
+/**
+ * 仅 /preview/tiles 使用：无 IPC 的浏览器预览里塞样例图，
+ * 才能在 lv1–lv4 各档看到真实拼贴密度。生产路径不调用。
+ */
+function setGalleryMarkerThumbsForPreview(next: string[] | null) {
+  generation += 1
+  cachedThumbs = next
+  inflight = null
+}
+
 /** 图库内容变更后清缓存，下次 marker mount 再读 */
 function invalidateGalleryMarkerThumbs() {
   generation += 1
@@ -69,5 +80,6 @@ function invalidateGalleryMarkerThumbs() {
 export {
   fetchGalleryMarkerThumbs,
   invalidateGalleryMarkerThumbs,
-  readGalleryMarkerThumbs
+  readGalleryMarkerThumbs,
+  setGalleryMarkerThumbsForPreview
 }

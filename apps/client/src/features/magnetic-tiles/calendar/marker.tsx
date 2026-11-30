@@ -140,7 +140,8 @@ function findVisibleFields(capacity: Capacity, mode: 'wide' | 'tall' | 'stack'):
     showChips: dense >= 4,
     showPhenology: dense >= 5,
     showGods: dense >= 6,
-    showIso: dense >= 7,
+    // dense 上限 6（capacity ≤5 + boost 1）；>=7 永不可达
+    showIso: dense >= 6,
     showAgenda: isWideMode ? capacity >= 3 : capacity >= 2,
     agendaLimit: isWideMode
       ? Math.min(5, Math.max(2, capacity))

@@ -1,16 +1,147 @@
-@use 'mini.scss' as *;
-@use 'small.scss' as *;
-@use 'medium.scss' as *;
-@use 'large.scss' as *;
-@use 'huge.scss' as *;
-@use 'massive.scss' as *;
-@use 'ultra.scss' as *;
+/**
+ * 图库磁贴：列 / 行由 layout.ts 按形状与档位算好后写成 inline grid，
+ * 这里只管尺寸相关的细节（缝、圆角、+N 字号、空态图标比例）。
+ */
+.lv1,
+.lv2,
+.lv3,
+.lv4,
+.square,
+.circle,
+.rectangle,
+.horizontal,
+.vertical,
+.wide,
+.tall,
+.hasMore {
+  min-width: 0;
+}
 
 .marker {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  color: var(--foreground);
+}
+
+.mosaic {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: var(--cell-gap, 2px);
+}
+
+.cell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--gallery-cell-radius, 2px);
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 溢出聚合：最后一格压一层半透明遮罩，文字用固定浅色（图片底色不可控） */
+.more {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: oklch(0.98 0 0);
+  background: color-mix(in oklab, oklch(0 0 0) 46%, transparent);
+}
+
+.empty {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   height: 100%;
-  overflow: hidden;
+  opacity: 0.9;
+}
+
+.emptyIcon {
+  width: 34%;
+  height: 34%;
+}
+
+/* —— 档位：只调细节，结构交给 inline grid —— */
+.lv1 {
+  --gallery-cell-radius: 2px;
+
+  .more {
+    font-size: 11px;
+  }
+
+  .emptyIcon {
+    width: 42%;
+    height: 42%;
+  }
+}
+
+.lv2 {
+  --gallery-cell-radius: 3px;
+
+  .more {
+    font-size: 13px;
+  }
+
+  .emptyIcon {
+    width: 36%;
+    height: 36%;
+  }
+}
+
+.lv3 {
+  --gallery-cell-radius: 4px;
+
+  .more {
+    font-size: 15px;
+  }
+
+  .emptyIcon {
+    width: 30%;
+    height: 30%;
+  }
+}
+
+.lv4 {
+  --gallery-cell-radius: 5px;
+
+  .more {
+    font-size: 17px;
+  }
+
+  .emptyIcon {
+    width: 24%;
+    height: 24%;
+  }
+}
+
+/* 圆形：单图铺满，缝与内圆角都去掉，避免在圆里出现「方中圆」 */
+.circle .mosaic {
+  gap: 0;
+}
+
+.circle .cell {
+  border-radius: inherit;
 }
