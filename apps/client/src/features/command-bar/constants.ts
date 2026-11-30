@@ -53,7 +53,7 @@ const DOMAIN_LABEL: Record<HitDomain | 'all', string> = {
   calendar: '日程',
   reminder: '闹钟',
   gallery: '媒体',
-  knowledge: '知识库',
+  knowledge: '空间',
   file: '文件',
   command: '命令',
   web: 'Web'

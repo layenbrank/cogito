@@ -7,7 +7,7 @@ import { AgentModeSwitch } from './mode-switch.tsx'
 /**
  * 输入区左下角：回形针 / 审批 / 模式。
  *
- * 知识库已在右栏「知识库」页签实现，不再占 composer 入口。
+ * 空间已在右栏「空间」页签实现，不再占 composer 入口。
  * `ComposerAttach: null` 关掉库自带选文件按钮。
  */
 function ComposerActions() {

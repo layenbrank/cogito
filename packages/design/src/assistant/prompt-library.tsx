@@ -103,7 +103,7 @@ function PromptLibrary({
         id="prompt-library-list"
         role="listbox"
         aria-label={labels.promptLibraryList}
-        className="flex max-h-[min(26vh,13rem)] min-h-0 flex-col overflow-y-auto">
+        className="scroll-py-1.5 flex max-h-[min(26vh,13rem)] min-h-0 flex-col overflow-y-auto">
         {items.length === 0 ? (
           <p className="text-muted-foreground px-2 py-1.5 text-xs">
             {emptyText ?? labels.promptLibraryEmpty}
@@ -120,6 +120,8 @@ function PromptLibrary({
               aria-selected={isActive}
               title={item.title}
               data-slot="prompt-library-item"
+              // 宿主（composer 触发列表）据此把键盘高亮项滚进可视区
+              data-highlighted={isActive ? 'true' : undefined}
               className={cn(
                 ROW_BASE_CLASS,
                 'hover:bg-foreground/[0.03]',

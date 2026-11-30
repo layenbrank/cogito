@@ -182,6 +182,9 @@ function AsideTasks() {
   const refresh = useAutomationStore(function (state) {
     return state.refresh
   })
+  const refreshCloud = useAutomationStore(function (state) {
+    return state.refreshCloud
+  })
   const toggle = useAutomationStore(function (state) {
     return state.toggle
   })
@@ -293,7 +296,7 @@ function AsideTasks() {
   }
 
   function findBaseLabel(spaceID: string | null | undefined): string {
-    if (!spaceID) return '不关联知识库'
+    if (!spaceID) return '不关联空间'
     const space = spaces.find(function (item) {
       return item.id === spaceID
     })
@@ -362,7 +365,9 @@ function AsideTasks() {
         />
         <ScheduleCard
           className={clsx(
-            'pointer-events-none relative z-10 transition-colors group-hover:border-primary/25 **:data-[slot=schedule-card-switch]:pointer-events-auto',
+            'pointer-events-none relative z-10 transition-colors group-hover:border-primary/25',
+            // 整卡可点（打开详情）靠下面那层透明按钮；卡内的开关与操作区要自己抬起指针事件
+            '**:data-[slot=schedule-card-switch]:pointer-events-auto **:data-[slot=schedule-card-actions]:pointer-events-auto',
             isActive && 'border-primary/40'
           )}
           name={item.name}
@@ -370,96 +375,87 @@ function AsideTasks() {
           nextRun={findNextRunValue(item)}
           enabled={item.enabled}
           history={history}
+          error={item.lastError ?? undefined}
           onToggle={function () {
             void toggle(item.id, !item.enabled)
           }}
-        />
-        {item.lastError ? (
-          <span
-            className="text-destructive relative z-10 mt-1 flex min-w-0 items-center gap-1 text-xs leading-snug"
-            title={item.lastError}>
-            <Icon
-              icon="lucide:circle-alert"
-              className="size-3 shrink-0"
-            />
-            {/* 只占一行：错误长短不一致会把整行卡片撑高（详情里有完整信息） */}
-            <span className="truncate">{item.lastError}</span>
-          </span>
-        ) : null}
-        <div className="relative z-10 mt-1 flex items-center gap-1 px-0.5">
-          <TaskStatusPill
-            tone={badge.tone}
-            label={phaseLabel ?? badge.label}
-          />
-          {modeTag ? (
-            <span className="border-border/70 text-muted-foreground shrink-0 rounded-full border px-1 py-px text-[10px] leading-none">
-              {modeTag}
-            </span>
-          ) : null}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className={clsx(
-              'h-7 min-w-0 gap-1 px-1.5 text-xs',
-              isRunning ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-            )}
-            aria-label={runLabel}
-            disabled={isRunning || !canRunNow(item)}
-            title={
-              canRunNow(item)
-                ? '立即跑一次（与定时触发同一条路径）'
-                : '服务端任务按排期执行，客户端暂时不能手动触发'
-            }
-            onClick={function () {
-              void runNow(item.id)
-            }}>
-            <Icon
-              icon={isRunning ? 'lucide:loader-circle' : 'lucide:play'}
-              className={clsx('size-3.5 shrink-0', isRunning && 'animate-spin')}
-            />
-            <span className="truncate">{runLabel}</span>
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground hover:text-foreground ms-auto size-6"
-                  aria-label="更多操作"
-                />
-              }>
-              <Icon
-                icon="lucide:ellipsis"
-                className="size-3.5"
+          actions={
+            <>
+              <TaskStatusPill
+                tone={badge.tone}
+                label={phaseLabel ?? badge.label}
               />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
+              {modeTag ? (
+                <span className="border-border/70 text-muted-foreground shrink-0 rounded-full border px-1 py-px text-[10px] leading-none">
+                  {modeTag}
+                </span>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={clsx(
+                  'h-7 min-w-0 gap-1 px-1.5 text-xs',
+                  isRunning ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
+                )}
+                aria-label={runLabel}
+                disabled={isRunning || !canRunNow(item)}
+                title={
+                  canRunNow(item)
+                    ? '立即跑一次（与定时触发同一条路径）'
+                    : '服务端任务按排期执行，客户端暂时不能手动触发'
+                }
                 onClick={function () {
-                  openEdit(item)
+                  void runNow(item.id)
                 }}>
-                编辑
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={function () {
-                  openTask(item.id)
-                }}>
-                查看记录
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={function () {
-                  askRemove(item)
-                }}>
-                删除
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+                <Icon
+                  icon={isRunning ? 'lucide:loader-circle' : 'lucide:play'}
+                  className={clsx('size-3.5 shrink-0', isRunning && 'animate-spin')}
+                />
+                <span className="truncate">{runLabel}</span>
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:text-foreground ms-auto size-6"
+                      aria-label="更多操作"
+                    />
+                  }>
+                  <Icon
+                    icon="lucide:ellipsis"
+                    className="size-3.5"
+                  />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    onClick={function () {
+                      openEdit(item)
+                    }}>
+                    编辑
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={function () {
+                      openTask(item.id)
+                    }}>
+                    查看记录
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={function () {
+                      askRemove(item)
+                    }}>
+                    删除
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          }
+        />
       </article>
     )
   }
@@ -478,7 +474,7 @@ function AsideTasks() {
             aria-label="刷新任务列表"
             title="重新读取本机 / goose / 服务端三份任务"
             onClick={function () {
-              void refresh()
+              void refresh({ force: true })
             }}>
             <Icon
               icon="lucide:refresh-cw"
@@ -587,7 +583,28 @@ function AsideTasks() {
 
           {cloudStatus === 'error' ? (
             <p className="text-destructive px-1 text-xs leading-relaxed">
-              服务端任务读取失败：{cloudError}
+              服务端任务读取失败：{cloudError}{' '}
+              <button
+                type="button"
+                className="underline underline-offset-2"
+                onClick={function () {
+                  void refreshCloud({ force: true })
+                }}>
+                重试
+              </button>
+            </p>
+          ) : null}
+          {cloudStatus === 'no-tenant' ? (
+            <p className="text-muted-foreground px-1 text-xs leading-relaxed">
+              {cloudError ?? '正在确认账号空间，服务端任务稍后自动补上'}；只显示本机与 goose 任务。{' '}
+              <button
+                type="button"
+                className="underline underline-offset-2"
+                onClick={function () {
+                  void refreshCloud({ force: true })
+                }}>
+                重试
+              </button>
             </p>
           ) : null}
           {cloudStatus === 'off' ? (

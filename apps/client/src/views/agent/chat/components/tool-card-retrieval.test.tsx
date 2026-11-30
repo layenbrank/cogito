@@ -111,9 +111,9 @@ describe('检索块卡', function () {
     expect(container.querySelector('[role="meter"]')).toBeNull()
   })
 
-  it('运行中给「正在检索知识库」', function () {
+  it('运行中给「正在检索空间」', function () {
     renderCard(makeProps({ result: undefined, status: { type: 'running' } }))
-    expect(screen.getByText('正在检索知识库')).toBeInTheDocument()
+    expect(screen.getByText('正在检索空间')).toBeInTheDocument()
     expect(screen.queryByText(/段命中/)).toBeNull()
   })
 

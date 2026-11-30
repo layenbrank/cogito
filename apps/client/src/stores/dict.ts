@@ -146,6 +146,14 @@ function serviceCatalogToRemote(
   }
 }
 
+/**
+ * 最近一次成功同步的「租户 + 时间」。
+ * 同一次启动里 `syncRemote` 会被多处叫到（bootstrap 之后、租户解析完成后的回调、
+ * 面板重新挂载），同一租户在窗口期内直接跳过；换账号（租户变了）不受影响。
+ */
+const SYNC_DEDUPE_MS = 15_000
+let lastSync: { tenantID: string; at: number } | null = null
+
 const useDictStore = create<DictState>()(function (setter, getter) {
   return {
     byType: {},
@@ -177,11 +185,19 @@ const useDictStore = create<DictState>()(function (setter, getter) {
 
     async syncRemote() {
       if (!findAuthToken()) return
+      // 服务端 `/dict` 目录接口强制要求 `X-Tenant-ID`（缺了直接 400），
+      // 而租户是懒解析的：没解析出来就先不发，等 `features/quota/tenant.ts`
+      // 解析完成后会再调一次（也会响应登录 / 切账号）。
+      const tenantId = findActiveTenantID()
+      if (!tenantId) return
       if (getter().isSyncing) return
+      // 同一次启动里会被「租户解析完成」与 bootstrap 各叫一次：
+      // 一次同步是「拉目录 + 合并进 SQLite + 重读全量类型」，没必要重复跑。
+      // 按租户记，换账号（租户变了）不受影响。
+      if (lastSync?.tenantID === tenantId && Date.now() - lastSync.at < SYNC_DEDUPE_MS) return
       setter({ isSyncing: true, error: null })
       try {
         const catalog = await GET_DICT_CATALOG()
-        const tenantId = findActiveTenantID()
         const remote = serviceCatalogToRemote(catalog.types, tenantId)
         await POST_DICT_MERGE(remote)
         const codes = [...ALL_TYPES]
@@ -196,6 +212,7 @@ const useDictStore = create<DictState>()(function (setter, getter) {
           isSyncing: false,
           remoteRevision: catalog.revision
         })
+        lastSync = { tenantID: tenantId, at: Date.now() }
       } catch (error) {
         reportCaught('dict.syncRemote', error, 'warning')
         setter({

@@ -288,7 +288,7 @@ function TaskForm(props: TaskFormProps) {
     })
   }
   const knowledgeItems = [
-    { value: 'none', label: '不关联知识库' },
+    { value: 'none', label: '不关联空间' },
     ...spaces.map(function (space) {
       return { value: space.id, label: space.name }
     })
@@ -370,7 +370,7 @@ function TaskForm(props: TaskFormProps) {
             <span className={styles.fieldLabel}>名称</span>
             <Input
               value={draft.name}
-              placeholder="例如：每天整理知识库变更"
+              placeholder="例如：每天整理空间变更"
               onChange={function (event) {
                 patch({ name: event.target.value })
               }}
@@ -875,7 +875,7 @@ function TaskForm(props: TaskFormProps) {
           ) : null}
 
           <div className={styles.fieldGroup}>
-            <span className={styles.fieldLabel}>关联知识库</span>
+            <span className={styles.fieldLabel}>关联空间</span>
             <Select
               items={knowledgeItems}
               value={draft.knowledgeSpaceId ?? 'none'}
@@ -885,7 +885,7 @@ function TaskForm(props: TaskFormProps) {
                 patch({ knowledgeSpaceId: value === 'none' ? null : value })
               }}>
               <SelectTrigger>
-                <SelectValue placeholder="不关联知识库" />
+                <SelectValue placeholder="不关联空间" />
               </SelectTrigger>
               <SelectContent>
                 {knowledgeItems.map(function (item) {

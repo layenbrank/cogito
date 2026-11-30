@@ -1,8 +1,8 @@
 /**
- * 知识库文档面板：预览 / 编辑（Markdown 源文）/ 引用 / 重新载入 / 删除。
+ * 空间文档面板：预览 / 编辑（Markdown 源文）/ 引用 / 重新载入 / 删除。
  *
  * 与列表（`knowledge-browser`）同处右栏，宽度通常在 350–450px：
- * 预览用只读 Markdown，编辑用源文 textarea —— 不引 tiptap（那是知识库整窗编辑器的
+ * 预览用只读 Markdown，编辑用源文 textarea —— 不引 tiptap（那是空间整窗编辑器的
  * 体量），也不给窄栏套 Monaco（散文换行需求比代码补全重要）。
  *
  * 保存走 `knowledge:writeDoc`：文档在库内时由服务端写盘 + 落库，并用打开时取到的 hash
@@ -243,7 +243,7 @@ function KnowledgeDocPane(props: KnowledgeDocPaneProps) {
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label="返回知识库列表"
+          aria-label="返回空间列表"
           title="返回列表"
           className="size-7"
           onClick={handleBack}>
@@ -365,7 +365,7 @@ function KnowledgeDocPane(props: KnowledgeDocPaneProps) {
                 icon="lucide:library"
                 className="size-3.5"
               />
-              在知识库中打开
+              在空间中打开
             </DropdownMenuItem>
             <DropdownMenuItem onClick={copyPath}>
               <Icon

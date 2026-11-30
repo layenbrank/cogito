@@ -41,7 +41,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   corex_validate: '校验指令',
   // 本地工具（cogito-mcp，cogito_ 前缀）
   cogito_calendar_read: '读取日程',
-  cogito_knowledge_list_spaces: '列出知识库',
+  cogito_knowledge_list_spaces: '列出空间',
   cogito_knowledge_list_docs: '列出文档',
   cogito_knowledge_read_doc: '读取文档',
   cogito_knowledge_read_wiki: '读取 Wiki 页',

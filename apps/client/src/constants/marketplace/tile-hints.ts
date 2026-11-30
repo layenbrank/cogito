@@ -7,7 +7,7 @@ const COMPONENT_LABELS: Partial<Record<MagneticTile.Component, string>> = {
   clipchamp: '剪辑',
   collection: '集合',
   marketplace: '商店',
-  knowledge: '知识库',
+  knowledge: '空间',
   morph: 'PDF',
   settings: '设置',
   agent: 'Agent',

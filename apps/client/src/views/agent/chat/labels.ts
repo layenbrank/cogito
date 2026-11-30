@@ -146,7 +146,7 @@ const ASSISTANT_LABELS_ZH: AssistantLabelsOverride = {
   jobCancel: '取消任务',
   jobStageCommand: '命令',
   // 检索块（retrieval-chunks）
-  retrievalRetrieving: '正在检索知识库',
+  retrievalRetrieving: '正在检索空间',
   retrievalMatches: (count) => count + ' 段命中',
   retrievalEmpty: '没有命中的段落',
   retrievalFuzzy: '模糊',

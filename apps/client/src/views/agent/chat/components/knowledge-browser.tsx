@@ -1,5 +1,5 @@
 /**
- * 知识库浏览：右栏「知识库」页签使用。
+ * 空间浏览：右栏「空间」页签使用。
  *
  * 一条文档就是磁盘上的一个 Markdown 文件（`<库根>/<relPath>`）。列表解决「找得到」：
  * 库切换、全文检索、新建 / 重扫 / 删除；点开一篇进入 {@link KnowledgeDocPane} 解决
@@ -132,9 +132,9 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
           })
         } catch (cause) {
           if (cancelled) return
-          console.warn('[knowledge-browser] 读取知识库失败', cause)
+          console.warn('[knowledge-browser] 读取空间失败', cause)
           updateSpaces([])
-          updateError(cause instanceof Error ? cause.message : '读取知识库失败')
+          updateError(cause instanceof Error ? cause.message : '读取空间失败')
         } finally {
           if (!cancelled) updateLoading(false)
         }
@@ -238,7 +238,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
   }
 
   /**
-   * 打开知识库整窗；给了库 + 库内路径就直达那篇。
+   * 打开空间整窗；给了空间 + 空间内路径就直达那篇。
    * 先记下目标：编辑器挂载前就能显示标题 / 骨架，随后 bootstrap 按 `?url=` 加载正文。
    */
   function openKnowledgeView(space: KnowledgeSpace | null, relPath?: string) {
@@ -274,7 +274,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
   function attachDoc(doc: KnowledgeDocSummary) {
     const space = baseById.get(doc.spaceId)
     if (!space) {
-      toast.error('这份文档所属的知识库已不在列表里')
+      toast.error('这份文档所属的空间已不在列表里')
       return
     }
     attach(doc, space)
@@ -316,7 +316,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
         force: true
       })
       const doc = outcome.doc
-      if (!doc) throw new Error('新文档没有写进知识库')
+      if (!doc) throw new Error('新文档没有写进空间')
       closeCreate()
       refreshDocs()
       updateOpen({
@@ -345,7 +345,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
     try {
       const ok = await insertKnowledgeSpace(name, templateId)
       if (!ok) {
-        toast.error('新建知识库失败')
+        toast.error('新建空间失败')
         return
       }
       closeCreate()
@@ -353,10 +353,10 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
       const active = useSpacesStore.getState().spaces.find(function (space) {
         return space.id === useSpacesStore.getState().activeSpaceID
       })
-      toast.success(`已新建知识库「${active?.name ?? name}」`)
+      toast.success(`已新建空间「${active?.name ?? name}」`)
     } catch (cause) {
-      console.warn('[knowledge-browser] 新建知识库失败', cause)
-      toast.error(cause instanceof Error ? cause.message : '新建知识库失败')
+      console.warn('[knowledge-browser] 新建空间失败', cause)
+      toast.error(cause instanceof Error ? cause.message : '新建空间失败')
     } finally {
       updateCreating(false)
     }
@@ -449,7 +449,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
         <Input
           value={query}
           placeholder="全文检索文档"
-          aria-label="检索知识库文档"
+          aria-label="检索空间文档"
           title="全文检索；1–2 字中文也能命中"
           className="h-7 flex-1 text-xs"
           onChange={function (event) {
@@ -497,8 +497,8 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="知识库操作"
-                title="知识库操作"
+                aria-label="空间操作"
+                title="空间操作"
                 className="size-7 shrink-0"
               />
             }>
@@ -520,7 +520,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
                 icon="lucide:library-big"
                 className="size-3.5"
               />
-              新建知识库
+              新建空间
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={function () {
@@ -533,7 +533,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
                 icon="lucide:package-open"
                 className="size-3.5"
               />
-              导入示例库
+              导入示例空间
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -543,7 +543,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
                 icon="lucide:refresh-cw"
                 className="size-3.5"
               />
-              重扫当前库
+              重扫当前空间
             </DropdownMenuItem>
             <DropdownMenuItem
               disabled={!spaceID}
@@ -554,7 +554,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
                 icon="lucide:external-link"
                 className="size-3.5"
               />
-              在知识库中打开
+              在空间中打开
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -566,8 +566,8 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
             <Input
               autoFocus
               value={createName}
-              aria-label={createMode === 'doc' ? '新文档标题' : '新知识库名称'}
-              placeholder={createMode === 'doc' ? '新文档标题，回车创建' : '新知识库名称，回车创建'}
+              aria-label={createMode === 'doc' ? '新文档标题' : '新空间名称'}
+              placeholder={createMode === 'doc' ? '新文档标题，回车创建' : '新空间名称，回车创建'}
               className="h-7 flex-1 text-xs"
               onChange={function (event) {
                 updateCreateName(event.target.value)
@@ -634,7 +634,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
 
       {spaces.length === 0 && !createMode && !isLoading ? (
         <div className="border-border/60 flex shrink-0 flex-col gap-1.5 border-b px-2 py-2 text-[11px] text-muted-foreground">
-          <p>还没有知识库。选场景模板新建，或导入示例库。</p>
+          <p>还没有空间。选场景模板新建，或导入示例空间。</p>
           <div className="flex gap-1">
             <Button
               type="button"
@@ -794,7 +794,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
                       onClick={function () {
                         const space = baseById.get(doc.spaceId)
                         if (!space) {
-                          toast.error('这份文档所属的知识库已不在列表里')
+                          toast.error('这份文档所属的空间已不在列表里')
                           return
                         }
                         openKnowledgeView(space, doc.relPath)
@@ -803,7 +803,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
                         icon="lucide:external-link"
                         className="size-3.5"
                       />
-                      在知识库中打开
+                      在空间中打开
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -814,7 +814,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
 
         {!isLoading && !error && !isSearchMode && visible.length === 0 ? (
           <p className="text-muted-foreground p-2.5 text-xs">
-            {spaces.length === 0 ? '还没有知识库：用上方「⋯」新建一个' : '这个库还没有文档'}
+            {spaces.length === 0 ? '还没有空间：用上方「⋯」新建一个' : '这个空间还没有文档'}
           </p>
         ) : null}
 
@@ -825,7 +825,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
 
       <div className="border-border/60 flex shrink-0 items-center justify-between gap-2 border-t px-2.5 py-1.5">
         <span className="text-muted-foreground truncate text-xs">
-          {currentBase ? `${currentBase.name} · ${visible.length} 篇` : '未选择知识库'}
+          {currentBase ? `${currentBase.name} · ${visible.length} 篇` : '未选择空间'}
         </span>
         <Button
           type="button"
@@ -839,7 +839,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
             icon="lucide:library"
             className="size-3.5"
           />
-          打开知识库
+          打开空间
         </Button>
       </div>
     </div>
@@ -853,7 +853,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
 async function findFreeDocPath(rootPath: string, title: string): Promise<string> {
   // 库目录被删 / 盘没挂上：不要凭空 mkdir 出一个空库，直接让用户去检查设置
   if (!(await exists(rootPath))) {
-    throw new Error('知识库目录不存在，请先在知识库里检查库设置')
+    throw new Error('空间目录不存在，请先在空间里检查空间设置')
   }
   for (let index = 1; index < 100; index += 1) {
     const absolute = joinPath(rootPath, buildNewDocRelative(title, index))

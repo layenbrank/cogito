@@ -43,6 +43,8 @@ import {
   useGoalRun,
   writeNextGoalBudget
 } from '@/features/agent/goal-run'
+import { startHiddenTurn } from '@/features/agent/hidden-turn'
+import { findActiveScenario } from '@/features/agent/model/active-scenario'
 import { useSessionThreadID } from './use-session-thread-id'
 
 /**
@@ -235,6 +237,7 @@ function WorkspaceMenu() {
  */
 function GoalTurnControl() {
   const aui = useAui()
+  const { workspaceID } = useActiveWorkspace()
   const mode = useSyncExternalStore(subscribeAgentMode, readAgentMode, readAgentMode)
   const budget = useSyncExternalStore(subscribeGoalBudget, readNextGoalBudget, readNextGoalBudget)
   // 目标档案按库内 id 存：用草稿 id 读会让「推进中」看起来永久丢失
@@ -296,9 +299,26 @@ function GoalTurnControl() {
                 }
                 const prompt = buildContinuePrompt(next)
                 rememberGoalPrompt(threadID, prompt)
-                aui.composer.setText(prompt)
-                void aui.composer.send()
-                toast.success('已继续目标推进')
+                // 隐藏轮：不在输入框里留一条巨大的「继续推进目标（第 n 轮）」
+                void (async function () {
+                  const started = await startHiddenTurn({
+                    threadID,
+                    text: prompt,
+                    agentMode: 'goal',
+                    workspaceID,
+                    scenario: findActiveScenario()
+                  })
+                  if (!started) {
+                    toast.error('目标推进没能开跑（会话未就绪）')
+                    return
+                  }
+                  try {
+                    await aui.threads.reloadMainThread()
+                  } catch (error) {
+                    console.warn('[agent/goal] 接入隐藏续跑轮失败（不影响执行）:', error)
+                  }
+                  toast.success('已继续目标推进')
+                })()
               }}>
               <Icon
                 icon="lucide:play"

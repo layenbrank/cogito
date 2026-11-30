@@ -32,7 +32,7 @@ const BUILTIN_SERVERS: readonly BuiltinMcpEntry[] = [
   {
     name: 'local',
     label: '本地工具',
-    hint: '读写工作区与知识库、操作内嵌浏览器、在右栏终端里执行命令'
+    hint: '读写工作区与空间、操作内嵌浏览器、在右栏终端里执行命令'
   },
   {
     name: 'corex',

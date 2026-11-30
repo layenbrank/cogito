@@ -144,14 +144,16 @@ function AsideHistory() {
     [query]
   )
 
+  /**
+   * 能不能读历史：探针已完成、没报错、而且确实是仓库。
+   * 非仓库时 `git log` 会以 `fatal: not a git repository` 失败，请求本身就不该发。
+   */
+  const canReadHistory =
+    Boolean(rootPath) && !snapshot.isPending && !snapshot.error && snapshot.isRepo
+
   useEffect(
     function () {
-      if (!rootPath) {
-        updateCommits([])
-        updatePending(false)
-        updateError(null)
-        return
-      }
+      if (!rootPath || !canReadHistory) return
       let cancelled = false
       updatePending(true)
       updateError(null)
@@ -187,7 +189,7 @@ function AsideHistory() {
         cancelled = true
       }
     },
-    [rootPath, revision, debouncedQuery]
+    [rootPath, revision, debouncedQuery, canReadHistory]
   )
 
   function toggleCommit(oid: string) {
@@ -278,16 +280,22 @@ function AsideHistory() {
     ),
     rootPath
   )
-  /** 快照还在读时先别下「不是仓库」的结论，否则会闪一下错误结论 */
-  const isEmpty = !isPending && !error && !snapshot.isPending && commits.length === 0
+  /**
+   * 展示用的提交：不能读历史时一律当空 —— 否则切到非仓库文件夹会继续显示上一个仓库的提交。
+   */
+  const visibleCommits: CommitHit[] = canReadHistory ? commits : []
+  /** 探针失败是「读不到状态」，优先报它；否则报取历史的错 */
+  const shownError = snapshot.error ?? error
+  /** 快照 / 历史还在读时先别下「不是仓库」的结论，否则会闪一下错误结论 */
+  const isEmpty = canReadHistory && !isPending && !shownError && visibleCommits.length === 0
   /**
    * 「本地未推送」= 上游分支没有的最新提交。
    *
    * 线性历史下就是最前面的 `ahead` 条（`git status` 的 ahead 计数同源）；
    * merge 提交会让这个近似略微偏移，但比「再查一遍 ahead 的 oid 列表」便宜得多。
    */
-  const localCount = Math.min(Math.max(snapshot.ahead, 0), commits.length)
-  const rows = commits.map(function (commit, index) {
+  const localCount = Math.min(Math.max(snapshot.ahead, 0), visibleCommits.length)
+  const rows = visibleCommits.map(function (commit, index) {
     return { commit, isLocal: index < localCount }
   })
   const visibleRows = rows.filter(function (entry) {
@@ -554,7 +562,7 @@ function AsideHistory() {
           classNames={CODE_MENU_CLASS_NAMES}
           findItems={findPathMenuItems}>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
-            {isPending && commits.length === 0 ? (
+            {(isPending || snapshot.isPending) && canReadHistory && visibleCommits.length === 0 ? (
               <p className="text-muted-foreground flex items-center gap-1.5 p-3 text-xs">
                 <Icon
                   icon="lucide:loader-circle"
@@ -564,7 +572,7 @@ function AsideHistory() {
               </p>
             ) : null}
 
-            {error ? <p className="text-destructive p-3 text-xs">{error}</p> : null}
+            {shownError ? <p className="text-destructive p-3 text-xs">{shownError}</p> : null}
 
             {isEmpty ? (
               <p className="text-muted-foreground p-3 text-xs leading-relaxed">

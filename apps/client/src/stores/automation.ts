@@ -23,9 +23,9 @@ import { runDue } from '@/features/automation/runner'
 import { subscribeAutomationLife } from '@/features/automation/events'
 import { DELETE_JOB, GET_JOBS, PATCH_JOB, SAVE_JOB } from '@/apis/schedule'
 import { toCloudAutomation, toCloudInput } from '@/features/automation/cloud'
-import { syncActiveTenant } from '@/features/quota/tenant'
+import { findTenantResolveIssue, syncActiveTenant } from '@/features/quota/tenant'
 import { DICT_KEY, DICT_VALUE_BY_KEY } from '@/shared/ipc/specs/dict'
-import { findAuthToken } from '@/utils/auth'
+import { findAuthToken, subscribeAuthToken } from '@/utils/auth'
 import { findActiveTenantID } from '@/utils/tenant.ts'
 
 const OWNER = {
@@ -43,8 +43,14 @@ interface AutomationState {
   items: Automation[]
   /** 服务端任务：只读镜像 + 启停/删除，排期与执行都在服务端 */
   cloudItems: Automation[]
-  /** off = 未登录或没有激活租户；error = 拉取失败（卡片里提示，不静默） */
-  cloudStatus: 'ok' | 'off' | 'error'
+  /**
+   * 服务端任务的可用性：
+   * - `idle`：还没拉过（首帧不能拿它当「未登录」，否则已登录用户会先看到一闪而过的错提示）；
+   * - `off`：没登录（没令牌）；
+   * - `no-tenant`：有令牌但账号空间还没解析出来（网关不通 / 刚登录），**不等于未登录**；
+   * - `error`：拉取失败（卡片里提示，不静默）。
+   */
+  cloudStatus: 'idle' | 'ok' | 'off' | 'no-tenant' | 'error'
   cloudError: string | null
   /** 当前展开执行记录的任务 id */
   activeId: string | null
@@ -60,11 +66,15 @@ interface AutomationState {
   phases: Record<string, string>
   /** 自动化会话 → 任务定义：侧栏「查看任务」回链用 */
   sessionTasks: Record<string, string>
-  refresh: () => Promise<void>
+  /** `force` 用于手动刷新（按钮）与登录态变化：跳新鲜期，必定重拉 */
+  refresh: (options?: { force?: boolean }) => Promise<void>
   /** 只刷本机 / goose 任务：执行一次不会改变服务端列表，没必要再发一次 HTTP */
   refreshLocal: () => Promise<void>
-  /** 单独拉服务端任务（登录/切租户后调用） */
-  refreshCloud: () => Promise<void>
+  /**
+   * 单独拉服务端任务（登录/切租户后调用）。
+   * `resetRetry` 给自动重试用：它也需 `force` 跳新鲜期，但不能重置重试计数（否则无界）。
+   */
+  refreshCloud: (options?: { force?: boolean; resetRetry?: boolean }) => Promise<void>
   save: (input: AutomationSave) => Promise<boolean>
   toggle: (id: string, enabled: boolean) => Promise<void>
   remove: (id: string) => Promise<void>
@@ -91,6 +101,44 @@ function isSameID(id: string) {
 
 /** 记录请求序号：快速切任务时只认最后一次响应，避免迟到的结果覆盖当前列表 */
 let runsSeq = 0
+/** 云端任务请求序号：登录 / 切账号 / 退登可能连着触发，只认最后一次 */
+let cloudSeq = 0
+/**
+ * 云端任务的新鲜期。
+ * 右栏是按需挂载的：切一次 tab 就会重跑面板的 mount effect，
+ * 而 `GET_JOBS` 是网络请求 —— 短时间内重进不该再打一次。
+ * 手动刷新按钮与登录态变化走 `force`，不受此限制。
+ */
+const CLOUD_TTL_MS = 15_000
+let lastCloudAt = 0
+/**
+ * 云端拉取失败后的自动重试。
+ *
+ * 「账号空间解析失败」最常见的原因是网络/网关瞬断（面板不能一直挂着同一句提示等人点），
+ * 所以要自己重试；但要有界 —— 断网时别无限打接口。手动刷新会重置计数。
+ */
+const CLOUD_RETRY_MS = 20_000
+const CLOUD_RETRY_MAX = 3
+let cloudRetries = 0
+let cloudRetryTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearCloudRetry(): void {
+  if (cloudRetryTimer) {
+    clearTimeout(cloudRetryTimer)
+    cloudRetryTimer = null
+  }
+}
+
+/** 失败后隔一会儿再试（有界）：网络瞬断时面板能自己恢复，断网时也不至于无限打接口 */
+function scheduleCloudRetry(get: () => AutomationState): void {
+  if (cloudRetries >= CLOUD_RETRY_MAX) return
+  clearCloudRetry()
+  cloudRetryTimer = setTimeout(function () {
+    cloudRetryTimer = null
+    cloudRetries += 1
+    void get().refreshCloud({ force: true, resetRetry: false })
+  }, CLOUD_RETRY_MS)
+}
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let lifeBound = false
 
@@ -142,6 +190,12 @@ function mergeSessionTasks(
 const useAutomationStore = create<AutomationState>(function (set, get) {
   if (!lifeBound && typeof window !== 'undefined') {
     lifeBound = true
+    // 登录 / 切账号 / 退登后重拉服务端任务：否则面板会一直停在
+    // 「未登录」（或上一个账号的列表）——租户解析也是在这条链里完成的。
+    // 必须 `force`：新鲜期缓存是给「切 tab」用的，登录态变了不能复用。
+    subscribeAuthToken(function () {
+      void get().refreshCloud({ force: true })
+    })
     subscribeAutomationLife(function (event) {
       if (event.kind === 'start' || event.kind === 'phase' || event.kind === 'stream') {
         set({
@@ -176,7 +230,7 @@ const useAutomationStore = create<AutomationState>(function (set, get) {
   return {
     items: [],
     cloudItems: [],
-    cloudStatus: 'off',
+    cloudStatus: 'idle',
     cloudError: null,
     activeId: null,
     runs: [],
@@ -226,31 +280,67 @@ const useAutomationStore = create<AutomationState>(function (set, get) {
       }
     },
 
-    async refresh() {
-      await get().refreshLocal()
-      await get().refreshCloud()
+    async refresh(options) {
+      // 本机 / goose 与云端是两条独立 IO：并起来，面板每次挂载少一等
+      await Promise.all([get().refreshLocal(), get().refreshCloud(options)])
     },
 
-    async refreshCloud() {
+    async refreshCloud(options) {
+      // 新鲜期：云端列表只是只读镜像，右栏来回切 tab 不必每次都打 GET_JOBS
+      if (options?.force !== true && Date.now() - lastCloudAt < CLOUD_TTL_MS) return
+      // 新一轮刷新接管：旧的重试计划作废（避免一次手动刷新后又被旧定时器打一下）
+      clearCloudRetry()
+      if (options?.resetRetry ?? options?.force === true) cloudRetries = 0
+      // 登录 / 切账号 / 退登可能连着触发：只认最后一次，避免旧账号的列表盖住新账号
+      const seq = ++cloudSeq
+      // 「未登录」只认令牌：租户解析失败是账号/网关的事，不能拿来说用户没登录。
       if (!findAuthToken()) {
-        set({ cloudItems: [], cloudStatus: 'off', cloudError: null })
+        if (seq === cloudSeq) {
+          lastCloudAt = Date.now()
+          set({ cloudItems: [], cloudStatus: 'off', cloudError: null })
+        }
         return
       }
-      const tenant = findActiveTenantID() ?? (await syncActiveTenant())
+      // 解析后要**重新读缓存**：令牌可能在中途换了，只有缓存命中时 http 层才会带
+      // `X-Tenant-ID`；直接拿返回值和「请求真的带了头」不是一回事。
+      let tenant = findActiveTenantID()
       if (!tenant) {
-        set({ cloudItems: [], cloudStatus: 'off', cloudError: null })
+        await syncActiveTenant({ force: options?.force === true })
+        if (seq !== cloudSeq) return
+        tenant = findActiveTenantID()
+      }
+      if (!tenant) {
+        lastCloudAt = Date.now()
+        // 把「为什么没拿到租户」带出来：网关/鉴权挂了和「账号真没空间」是两回事
+        const issue = findTenantResolveIssue()
+        set({
+          cloudItems: [],
+          cloudStatus: 'no-tenant',
+          cloudError: issue
+            ? issue.kind === 'request-failed'
+              ? `获取账号空间失败：${issue.message}`
+              : issue.message
+            : null
+        })
+        // 只有「请求失败」值得自动重试；「账号没有空间」等人工开通，靠手动重试
+        if (issue?.kind === 'request-failed') scheduleCloudRetry(get)
         return
       }
       try {
         const jobs = await GET_JOBS()
+        if (seq !== cloudSeq) return
+        lastCloudAt = Date.now()
         set({
           cloudItems: jobs.map(toCloudAutomation),
           cloudStatus: 'ok',
           cloudError: null
         })
       } catch (error) {
+        if (seq !== cloudSeq) return
+        // 失败不记新鲜期：下次进面板要能自动重试
         reportCaught('automation.refreshCloud', error, 'warning')
         set({ cloudStatus: 'error', cloudError: messageOf(error) })
+        scheduleCloudRetry(get)
       }
     },
 
@@ -258,7 +348,8 @@ const useAutomationStore = create<AutomationState>(function (set, get) {
       if (input.owner === OWNER.CLOUD) {
         try {
           await SAVE_JOB(toCloudInput(input))
-          await get().refreshCloud()
+          // 写完必须看到最新列表：跳过新鲜期
+          await get().refreshCloud({ force: true })
           toast.success(input.id ? '服务端任务已更新' : '服务端任务已创建')
           return true
         } catch (error) {
@@ -281,7 +372,7 @@ const useAutomationStore = create<AutomationState>(function (set, get) {
       if (get().cloudItems.some(isSameID(id))) {
         try {
           await PATCH_JOB(id, { enabled })
-          await get().refreshCloud()
+          await get().refreshCloud({ force: true })
         } catch (error) {
           toast.error(messageOf(error))
         }
@@ -304,7 +395,7 @@ const useAutomationStore = create<AutomationState>(function (set, get) {
       if (get().cloudItems.some(isSameID(id))) {
         try {
           await DELETE_JOB(id)
-          await get().refreshCloud()
+          await get().refreshCloud({ force: true })
         } catch (error) {
           toast.error(messageOf(error))
         }

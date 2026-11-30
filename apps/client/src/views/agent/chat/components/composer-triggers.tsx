@@ -115,6 +115,19 @@ function scrollActiveRowIntoView(list: HTMLElement | null) {
   }
 }
 
+/**
+ * 找出当前的滚动列表：提示词库的滚动口在 `PromptLibrary` 内部（按 slot 取），
+ * 其它触发器的列表由本组件直接持有。
+ */
+function findScrollList(
+  triggerID: string,
+  promptRoot: HTMLElement | null,
+  listRoot: HTMLElement | null
+): HTMLElement | null {
+  if (triggerID !== 'prompt') return listRoot
+  return promptRoot?.querySelector<HTMLElement>('[data-slot="prompt-library-list"]') ?? null
+}
+
 interface SkillData {
   readonly id: string
   readonly name: string
@@ -510,6 +523,8 @@ function useComposerTriggers(): readonly ComposerTrigger[] {
 function ComposerTriggerList(props: ComposerTriggerListProps) {
   const trigger = useComposerTrigger()
   const listRef = useRef<HTMLDivElement>(null)
+  /** 提示词库的滚动口在 `PromptLibrary` 内部，这里只能从外壳里按 slot 取 */
+  const promptRef = useRef<HTMLDivElement>(null)
   const activeIndex = trigger?.activeIndex ?? 0
   const itemCount = trigger?.items.length ?? 0
   const match = trigger?.match ?? null
@@ -517,7 +532,9 @@ function ComposerTriggerList(props: ComposerTriggerListProps) {
   useEffect(
     function () {
       if (match === null || itemCount === 0) return
-      scrollActiveRowIntoView(listRef.current)
+      scrollActiveRowIntoView(
+        findScrollList(match.trigger.id, promptRef.current, listRef.current)
+      )
     },
     [activeIndex, itemCount, match]
   )
@@ -538,6 +555,7 @@ function ComposerTriggerList(props: ComposerTriggerListProps) {
   if (isPrompt) {
     return (
       <div
+        ref={promptRef}
         data-trigger="prompt"
         data-webview="false"
         className={cn(

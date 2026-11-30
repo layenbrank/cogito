@@ -15,7 +15,7 @@
  */
 import { Icon } from '@iconify/react/offline'
 import { cn } from 'cn'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 
 import { field, mono, paper } from './elements/surfaces'
 import { useAssistantLabels } from './labels'
@@ -42,6 +42,10 @@ interface ScheduleCardProps extends Omit<ComponentProps<'div'>, 'children'> {
   history: readonly ScheduleRun[]
   /** 只报告点击；宿主在请求成功后自己改 `enabled` */
   onToggle?: () => void
+  /** 操作区（立即执行 / 更多菜单…）：排在「下次触发」与「最近执行」之间，保持在卡内 */
+  actions?: ReactNode
+  /** 一行错误（如上次执行失败原因）：单行截断，完整内容走 `title` */
+  error?: string
   className?: string
 }
 
@@ -52,6 +56,8 @@ function ScheduleCard({
   enabled,
   history,
   onToggle,
+  actions,
+  error,
   className,
   ...props
 }: ScheduleCardProps) {
@@ -120,6 +126,28 @@ function ScheduleCard({
           {enabled ? nextRun : labels.schedulePaused}
         </span>
       </div>
+
+      {actions ? (
+        <div
+          data-slot="schedule-card-actions"
+          className="flex min-w-0 items-center gap-1.5">
+          {actions}
+        </div>
+      ) : null}
+
+      {error ? (
+        <p
+          data-slot="schedule-card-error"
+          title={error}
+          className="text-destructive flex min-w-0 items-center gap-1 text-xs leading-snug">
+          <Icon
+            icon="lucide:circle-alert"
+            aria-hidden
+            className="size-3 shrink-0"
+          />
+          <span className="truncate">{error}</span>
+        </p>
+      ) : null}
 
       <div
         data-slot="schedule-card-runs"

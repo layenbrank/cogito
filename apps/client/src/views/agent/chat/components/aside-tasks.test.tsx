@@ -26,6 +26,7 @@ const mock = vi.hoisted(function () {
       runs: [] as unknown[],
       allRuns: [] as unknown[],
       refresh: vi.fn(async function () {}),
+      refreshCloud: vi.fn(async function () {}),
       toggle: vi.fn(async function () {}),
       remove: vi.fn(async function () {}),
       runNow: vi.fn(async function () {}),
@@ -200,6 +201,7 @@ beforeEach(function () {
   mock.automation.runs = []
   mock.automation.allRuns = []
   mock.automation.refresh.mockClear()
+  mock.automation.refreshCloud.mockClear()
   mock.automation.toggle.mockClear()
   mock.automation.remove.mockClear()
   mock.provider.toReadProviders.mockClear()

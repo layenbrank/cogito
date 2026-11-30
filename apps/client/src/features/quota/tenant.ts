@@ -38,6 +38,23 @@ interface PendingTenant {
 let pending: PendingTenant | null = null
 let pendingGeneration = 0
 
+/**
+ * 最近一次「为什么没拿到租户」。
+ *
+ * `syncActiveTenant` 为了不挡主路径，把所有失败都返成 null —— 但面板/配额页需要一个
+ * 能看懂的原因（是网关/鉴权挂了，还是账号真的没有空间）。这里只存展示用的短文案。
+ */
+type TenantResolveIssue =
+  | { kind: 'request-failed'; message: string }
+  | { kind: 'no-tenant'; message: string }
+
+let lastIssue: TenantResolveIssue | null = null
+
+/** 读最近一次解析失败的原因；null = 上次解析成功（或从未解析） */
+function findTenantResolveIssue(): TenantResolveIssue | null {
+  return lastIssue
+}
+
 /** 个人租户优先：免费档与订阅档位都挂在它上面 */
 function findPersonalTenant(tenants: Tenant[]): Tenant | null {
   return (
@@ -72,6 +89,7 @@ async function syncActiveTenant(options: { force?: boolean } = {}): Promise<stri
   // 认错的话，A 的租户 id 会被缓存到 B 的名下（TTL 内一直生效），B 的用量就记到 A 头上了。
   const token = findAuthToken()
   if (!token) {
+    lastIssue = null
     clearActiveTenant()
     return null
   }
@@ -92,12 +110,24 @@ async function syncActiveTenant(options: { force?: boolean } = {}): Promise<stri
       if (token !== findAuthToken()) return null
 
       cacheActiveTenant(personal ? personal.id : null, token)
+      lastIssue = personal
+        ? null
+        : { kind: 'no-tenant', message: '账号下还没有可用空间' }
+      if (!personal) {
+        // 服务端 `/tenants` 只返回「我是有效成员的租户」：空数组 = 账号还没开通空间，
+        // 和网关/鉴权失败不是一回事，留一条明确日志方便排查
+        console.warn('[quota] 账号下没有可用租户（/tenants 返回空）')
+      }
       const tenantId = findActiveTenantID()
       // 租户就绪后拉取合并字典（失败只留痕，不挡主路径）
       void useDictStore.getState().syncRemote()
       return tenantId
     } catch (error) {
       clearActiveTenant()
+      lastIssue = {
+        kind: 'request-failed',
+        message: error instanceof Error ? error.message : String(error)
+      }
       console.warn('[quota] 租户解析失败，这次不带租户身份', error)
       return null
     } finally {
@@ -128,6 +158,8 @@ export {
   CACHE_TTL_MS,
   clearActiveTenant,
   findPersonalTenant,
+  findTenantResolveIssue,
   syncActiveTenant,
   watchActiveTenant
 }
+export type { TenantResolveIssue }

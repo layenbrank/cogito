@@ -50,15 +50,17 @@ import { AsideKnowledge } from './aside-knowledge'
 import { AsideExtensions } from './aside-extensions'
 import { TerminalSurface } from '@/features/terminal'
 import {
-  bootstrapTerminalSessions,
+  syncTerminals,
   ensureTerminalTab
 } from '@/features/terminal/agent-tabs'
 import { Terminal } from '@/apis/terminal'
-import { DEFAULT_BUDGET, startGoalRun, stopGoalRun } from '@/features/agent/goal-run'
+import { DEFAULT_BUDGET, finishGoalRun, startGoalRun, stopGoalRun } from '@/features/agent/goal-run'
 import { findPanelDraft } from '@/features/agent/plan-draft'
 import { isPlanStale, readPlan } from '@/features/agent/plan-store'
-import { beginPlanExecution } from '@/features/agent/plan-execute-session'
-import { buildPlanExecutePrompt } from '@/features/agent/plan-execute'
+import { advancePlanExecution, beginPlanExecution } from '@/features/agent/plan-execute-session'
+import { buildPlanExecutePrompt, buildStepPrompt } from '@/features/agent/plan-execute'
+import { startHiddenTurn } from '@/features/agent/hidden-turn'
+import { findActiveScenario } from '@/features/agent/model/active-scenario'
 import { useActiveWorkspace } from '@/features/agent/workspace/active'
 import { commitThreadMode, readAgentMode, subscribeAgentMode } from '@/features/agent/mode'
 import { isEmbeddedShell } from '@/features/window/shell-mode'
@@ -98,7 +100,7 @@ const ASIDE_TABS: ReadonlyArray<{
   { id: 'plan', icon: 'lucide:list-checks', label: '计划', hint: '本轮完整计划与确认执行' },
   { id: 'tasks', icon: 'lucide:calendar-clock', label: '任务', hint: '任务定义：创建、启停、立即执行与记录；执行会话按工作区落在侧栏' },
   { id: 'files', icon: 'lucide:folder-tree', label: '文件', hint: '浏览工作区文件树并预览' },
-  { id: 'knowledge', icon: 'lucide:library', label: '知识库', hint: '浏览知识库文档并引用到对话' },
+  { id: 'knowledge', icon: 'lucide:library', label: '空间', hint: '浏览空间文档并引用到对话' },
   { id: 'skills', icon: 'lucide:wrench', label: '技能', hint: '按工作区所有文件夹识别的技能' },
   { id: 'review', icon: 'lucide:git-compare', label: '审阅', hint: '本地/远端改动、暂存与提交' },
   { id: 'history', icon: 'lucide:history', label: '历史', hint: '查看提交历史与每次改动' },
@@ -148,7 +150,7 @@ function AgentAside(props: AsideProps) {
       return !tab.exited
     }).length
   })
-  const { rootPath, folderPaths, selectRoot } = useActiveWorkspace()
+  const { rootPath, folderPaths, selectRoot, workspaceID } = useActiveWorkspace()
 
   const [mode, updateMode] = useState<AsideMode>('home')
   const visibleTabs = useMemo(
@@ -254,6 +256,64 @@ function AgentAside(props: AsideProps) {
       revision: record?.revision
     })
 
+    /**
+     * 实施步骤：≥2 步时改为「一步一轮」（计划模式与目标模式都一样）。
+     *
+     * 旧模型把整份计划当一条 user 消息发出去，预算只数「消息轮」，与做了多少工作无关；
+     * 按步派发之后一轮 = 一个内聚工作单元，进度可核对、失败可续。
+     */
+    const planSteps = (record?.steps ?? draft?.steps ?? [])
+      .map(function (step) {
+        return step.trim()
+      })
+      .filter(function (step) {
+        return step.length > 0
+      })
+      .slice(0, 12)
+    const useSteps = planSteps.length > 1
+
+    /** 发第 index 步（`useSteps` 为假时就是整份计划）；发完把 UI 接到后台轮上流式看 */
+    async function sendStep(index: number): Promise<boolean> {
+      const step = planSteps[index] ?? ''
+      if (useSteps && !step) return false
+      const text = useSteps
+        ? buildStepPrompt({
+            body,
+            step,
+            index,
+            total: planSteps.length,
+            // 计划全文只在第一步带：同一会话上下文连续，重复贴既烧 token 又容易被当成「已做完」
+            includeBody: index === 0,
+            objective: overview,
+            revision: record?.revision,
+            filePath: record?.filePath ?? null
+          })
+        : prompt
+      const started = await startHiddenTurn({
+        threadID,
+        text,
+        agentMode: target,
+        workspaceID,
+        scenario: findActiveScenario(),
+        ...(useSteps
+          ? {
+              onTerminal: function (kind: 'finish' | 'aborted' | 'error') {
+                // 下一步由队列派发（单飞 / 基线 / 幂等都在状态机里）
+                void advancePlanExecution(threadID, index, kind)
+              }
+            }
+          : {})
+      })
+      if (!started) return false
+      // `history.load()` 看到后台轮在跑 → `unstable_resume` → 界面上开始流式输出
+      try {
+        await aui.threads.reloadMainThread()
+      } catch (error) {
+        console.warn('[agent/aside] 接入隐藏执行轮失败（不影响执行）:', error)
+      }
+      return true
+    }
+
     // 基线尾部：开始之前最后一条助手消息。观察器只认**之后**出现的，否则会把计划正文
     // 当成「这一轮已经跑完」，一点执行就立刻 done（F-017）。
     const baselineTailID =
@@ -266,6 +326,12 @@ function AgentAside(props: AsideProps) {
       threadID,
       target,
       baselineTailID,
+      ...(useSteps ? { steps: planSteps, sendStep } : {}),
+      /** 队列收口时把 Goal 终态 / 审批档一起收好（只有目标模式建了记录） */
+      onSettled: function (settled) {
+        if (target !== 'goal') return
+        finishGoalRun(threadID, settled === 'done' ? 'done' : 'paused')
+      },
       prepare: async function () {
         // 先落模式并等 goose 同步完：只改偏好的话，这一轮仍按计划档的只读发出去
         await commitThreadMode(threadID, target)
@@ -273,7 +339,8 @@ function AgentAside(props: AsideProps) {
           const switched = startGoalRun(
             threadID,
             { summary: overview || steps.join('；') || '按计划推进', detail: body || overview },
-            rounds,
+            // 预算 = 步骤数（一步一轮）；没有步骤时退回用户选的轮次
+            useSteps ? planSteps.length : rounds,
             prompt
           )
           // 无人值守的前提：审批不能挡路。全部目标结束后会自动恢复原档位
@@ -290,11 +357,8 @@ function AgentAside(props: AsideProps) {
         if (target === 'goal') stopGoalRun(threadID)
       },
       send: function () {
-        // 发**计划正文全文**（清单只是摘要，见 plan-execute.ts 的说明）
-        aui.composer.setText(prompt)
-        aui.composer.send()
-        // `send()` 在 `!canSend` 时静默无效：正文还在输入框里就是没发出去
-        return aui.composer.getState().text !== prompt
+        // 隐藏执行轮：历史里只落一条标记为 hidden 的 prompt，界面上不出现 user 气泡
+        return sendStep(0)
       }
     })
 
@@ -303,8 +367,9 @@ function AgentAside(props: AsideProps) {
       toast.info('这份计划已经在执行中，不用重复点')
       return
     }
-    aui.composer.setText('')
-    toast.error('执行没能发出去（会话未就绪或正在提交），请稍后重试')
+    // 不再 `composer.setText('')`：执行走隐藏轮，没有往输入框里写过东西 ——
+    // 清空会把用户自己正在写的草稿一起抹掉。
+    toast.error('执行没能开跑（会话未就绪），请稍后重试')
   }
 
   /**
@@ -390,9 +455,10 @@ function AgentAside(props: AsideProps) {
       const store = useTerminalStore.getState()
       // 黑盒 shell：没有对应嵌入式 tab，只打开工作区终端
       if (source === 'external') return undefined
+      // 已退出的会话不能当目标：切过去只会看到一屏旧输出，看起来像「没反应」
       if (command) {
         const byCommand = store.tabs.find(function (tab) {
-          return tab.command === command
+          return tab.command === command && !tab.exited
         })
         if (byCommand) return byCommand
       }
@@ -405,13 +471,13 @@ function AgentAside(props: AsideProps) {
       }
       if (agentId) {
         const byId = store.tabs.find(function (tab) {
-          return tab.id === agentId
+          return tab.id === agentId && !tab.exited
         })
         if (byId) return byId
       }
       const needle = normalizePath(workdir)
       return store.tabs.find(function (tab) {
-        return tab.origin === 'agent' && normalizePath(tab.cwd) === needle
+        return tab.origin === 'agent' && !tab.exited && normalizePath(tab.cwd) === needle
       })
     }
 
@@ -419,7 +485,7 @@ function AgentAside(props: AsideProps) {
     updateMode('terminal')
 
     // 刷新后 tabs 可能空：先灌回再匹配，避免空白面板
-    await bootstrapTerminalSessions()
+    await syncTerminals()
     const target = await findTab()
     if (target) {
       useTerminalStore.getState().writeActive(target.id)
@@ -442,7 +508,7 @@ function AgentAside(props: AsideProps) {
 
   // WebView 刷新后 tabs 空、Rust PTY 可能仍在：灌回 list 以便管理/关闭
   useEffect(function () {
-    void bootstrapTerminalSessions()
+    void syncTerminals()
   }, [])
 
   // 终端在别处被打开（快捷卡 / 命令面板 / agent-run）时同步切页签。

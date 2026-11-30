@@ -65,6 +65,7 @@
 | [agent-audit.md](./apps/client/agent-audit.md) | Agent 全模块功能逻辑审查：模块地图、真相源、F-001…F-040 缺陷清单、基线失败 |
 | [agent-fix-roadmap.md](./apps/client/agent-fix-roadmap.md) | Agent 修复路线图：R0 安全 → R1 持久化 → R2 单一状态机 → R3 收敛 → R4 体验 |
 | [dev-two-instances.md](./apps/client/dev-two-instances.md) | 正式包 + dev 实例同时跑：identifier / 管道 / 端口隔离 |
+| [agent-panel-fixes.md](./apps/client/agent-panel-fixes.md) | 右栏 / composer 十项修复：决策、候选方案、验证与遗留债务 |
 
 ### Extension（浏览器扩展）
 
