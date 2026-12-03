@@ -7,6 +7,10 @@
       "path": "."
     },
     {
+      "name": "agentd",
+      "path": "apps/agentd"
+    },
+    {
       "name": "backend",
       "path": "apps/backend"
     },
