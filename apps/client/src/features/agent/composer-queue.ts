@@ -391,10 +391,10 @@ async function pumpPendingQueue(aui: AssistantClient, sessionID: string): Promis
   if (aui.thread.getState().isRunning) return false
   if (pumpArmed.get(sessionID) === false) return false
   if (pumpingSessions.has(sessionID)) return false
-  // 上一轮是**失败**收尾（超时 / 断连 / -32602 之类）就不自动发下一条：
-  // 那会把一次故障放大成两次，而且 goose 侧那一轮可能还在跑，下一条必然再撞同一错误。
+  // 只在本轮**正常完成**后自动补发：失败 / 用户中止 / 未知（失败路径没写终态）都不发。
+  // 未知终态尤其危险 —— 那正是「超时后队列自动发送、下一条撞 -32602」的入口。
   // 待发送条目继续留着，用户点发送或修好入口后再发。
-  if (readRunTerminal(sessionID) === 'error') return false
+  if (readRunTerminal(sessionID) !== 'finish') return false
   const head = pendingBySession.get(sessionID)?.[0]
   if (!head) return false
   pumpingSessions.add(sessionID)

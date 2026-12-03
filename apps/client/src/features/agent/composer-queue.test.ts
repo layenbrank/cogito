@@ -22,11 +22,14 @@ vi.mock('@tauri-apps/api/core', function () {
 
 import type { AssistantClient, QueueItemState } from '@assistant-ui/react'
 
+import { clearAllRunTerminals, markRunTerminal } from '@/features/agent/acp/run-terminal'
+
 import {
   QUEUE_DEBOUNCE_MS,
   dropPendingItem,
   parseQueueAttachments,
   persistComposerQueue,
+  pumpPendingQueue,
   readComposerQueue,
   readPendingQueue,
   reconcileComposerQueue,
@@ -436,5 +439,58 @@ describe('composer 队列：附件不能丢', function () {
     })
     // 正文草稿也不能被吞掉
     expect(aui.composer.getState().text).toBe('草稿正文')
+  })
+})
+
+/**
+ * 自动补发只在**正常完成**后发生。
+ *
+ * 失败 / 用户中止 / 未知终态（失败路径没写终态）都不自动发：那会把一次故障放大成两次，
+ * 或把下一条发进已失效的 goose 会话（用户实测的 `-32602 Invalid params`）。
+ */
+describe('composer 队列：自动补发的终态闸门', function () {
+  beforeEach(function () {
+    invokeMock.mockClear()
+    invokeMock.mockImplementation(function () {
+      return Promise.resolve([row('r1', '第一条', 0), row('r2', '第二条', 1)])
+    })
+    resetComposerQueueState()
+    clearAllRunTerminals()
+  })
+
+  async function seedPending(aui: FakeAui): Promise<void> {
+    await reconcileComposerQueue(asAui(aui), 's1', { isRunning: false })
+  }
+
+  it('上一轮正常完成：补发队首一条', async function () {
+    const aui = makeAui(false)
+    await seedPending(aui)
+    markRunTerminal('s1', 'finish')
+
+    await expect(pumpPendingQueue(asAui(aui), 's1')).resolves.toBe(true)
+
+    expect(aui.composer.send).toHaveBeenCalledTimes(1)
+    expect(readPendingQueue('s1').map(function (item) { return item.id })).toEqual(['r2'])
+  })
+
+  it.each(['error', 'aborted'] as const)('上一轮是 %s：不补发，条目保留', async function (terminal) {
+    const aui = makeAui(false)
+    await seedPending(aui)
+    markRunTerminal('s1', terminal)
+
+    await expect(pumpPendingQueue(asAui(aui), 's1')).resolves.toBe(false)
+
+    expect(aui.composer.send).not.toHaveBeenCalled()
+    expect(readPendingQueue('s1').map(function (item) { return item.id })).toEqual(['r1', 'r2'])
+  })
+
+  it('终态未知（失败路径没写终态）：不补发', async function () {
+    const aui = makeAui(false)
+    await seedPending(aui)
+
+    await expect(pumpPendingQueue(asAui(aui), 's1')).resolves.toBe(false)
+
+    expect(aui.composer.send).not.toHaveBeenCalled()
+    expect(readPendingQueue('s1').map(function (item) { return item.id })).toEqual(['r1', 'r2'])
   })
 })
