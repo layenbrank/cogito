@@ -46,7 +46,7 @@ const NO_TILES: WallTile[] = []
 /** 按 id 找到磁贴节点并开关选中属性（id 含特殊字符也不怕） */
 function toggleSelected(grid: HTMLElement, id: string, isOn: boolean): void {
   const node = grid.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)
-  node?.toggleAttribute('data-selected', isOn)
+  node?.toggleAttribute('data-tile-selected', isOn)
 }
 
 /**
@@ -248,7 +248,7 @@ const Controller = {
         if (appliedTilesRef.current !== magneticTiles) {
           appliedTilesRef.current = magneticTiles
           for (const node of grid.querySelectorAll<HTMLElement>('[data-id]')) {
-            node.toggleAttribute('data-selected', next.has(node.dataset.id ?? ''))
+            node.toggleAttribute('data-tile-selected', next.has(node.dataset.id ?? ''))
           }
           appliedSelectionRef.current = next
           return

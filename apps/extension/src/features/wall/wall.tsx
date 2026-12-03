@@ -169,7 +169,7 @@ function Wall(props: WallProps) {
       const grid = gridRef.current
       if (!grid) return
       for (const node of grid.querySelectorAll<HTMLElement>('[data-id]')) {
-        node.toggleAttribute('data-selected', selected.has(node.dataset.id ?? ''))
+        node.toggleAttribute('data-tile-selected', selected.has(node.dataset.id ?? ''))
       }
     },
     [selected, visible]

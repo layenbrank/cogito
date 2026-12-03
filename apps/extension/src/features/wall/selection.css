@@ -1,5 +1,7 @@
-/* 多选高亮：从光标所在磁贴根节点上的 `data-selected` 生效（由 controller 同步属性） */
-[data-selected] {
+/* 多选高亮：从光标所在磁贴根节点上的 `data-tile-selected` 生效（由 wall 同步属性）。
+   刻意不用 `data-selected`：base-ui 的 Select / Combobox 同样用这个属性标选中，
+   裸属性选择器会把它们的选项一起圈成主色描边。 */
+[data-tile-selected] {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
   border-radius: 12px;
