@@ -574,6 +574,10 @@ fn base_command(app: &AppHandle) -> Result<tauri_plugin_shell::process::Command,
 /// 仓库内已构建的侧车：`<CARGO_MANIFEST_DIR>/binaries/<name>-<triple>[.exe]`。
 ///
 /// 仅 debug 使用 —— 正式包里侧车与宿主同目录，由 `sidecar()` 解析。
+///
+/// 调用点整个在 `#[cfg(debug_assertions)]` 里，这里也得跟着 gate，否则 release
+/// 构建会报 `function is never used`。
+#[cfg(debug_assertions)]
 fn staged_binary_path(name: &str) -> Option<String> {
     let triple = tauri::utils::platform::target_triple().ok()?;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
