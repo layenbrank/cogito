@@ -12,7 +12,10 @@
 //!
 //! 缺 URL 或令牌时退化为只提供 `cogito_ping`，并把原因写进 instructions —— 让模型/用户
 //! 看到「工具面未连接」，而不是静默地一无所获。
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -33,6 +36,9 @@ const SESSION_HEADER: &str = "x-cogito-session";
 const BRIDGE_URL_ENV: &str = "COGITO_BRIDGE_URL";
 const BRIDGE_TOKEN_FILE_ENV: &str = "COGITO_BRIDGE_TOKEN_FILE";
 const SESSION_ENV: &str = "COGITO_SESSION_ID";
+/// 只读工具面：plan / ask 会话只挂只读工具，写工具根本不出现在 `tools/list` 里。
+/// 这比“让模型调用、再在审批层拒绝”可靠：后者让模型收到“用户拒绝”，会放弃取证。
+const READ_ONLY_ENV: &str = "COGITO_READ_ONLY";
 
 /// 返回图片的工具：它的结果必须作为 image content 交给模型
 const SCREENSHOT_TOOL: &str = "cogito_browser_screenshot";
@@ -123,14 +129,18 @@ impl Bridge {
         }
     }
 
-    async fn list_tools(&self) -> Result<Vec<Tool>, String> {
+    async fn list_tools(&self, read_only: bool) -> Result<Vec<Tool>, String> {
         let body = self.get("/internal/tools/list").await?;
         let entries = body
             .get("tools")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        Ok(entries.into_iter().filter_map(to_tool).collect())
+        Ok(entries
+            .into_iter()
+            .filter(|entry| !read_only || is_read_entry(entry))
+            .filter_map(to_tool)
+            .collect())
     }
 
     async fn call_tool(&self, name: &str, arguments: Value) -> Result<String, String> {
@@ -235,6 +245,19 @@ fn ping_tool() -> Tool {
     )
 }
 
+/// 桥目录里标记为只读的工具
+fn is_read_entry(entry: &Value) -> bool {
+    entry.get("effect").and_then(Value::as_str) == Some("read")
+}
+
+/// 只读档开关：只认明确的正向值，其它一律当“可写”（fail-open 到旧行为，但调用层还有一道拦截）
+fn parse_read_only(value: Option<&str>) -> bool {
+    matches!(
+        value.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
 /// 把截图工具的返回拆成「一句话 + 一张图」。
 ///
 /// 截图的结果是 base64，**不能**当普通文本塞进上下文：模型既看不懂（它不是文本），
@@ -257,12 +280,20 @@ fn image_blocks(name: &str, payload: &str) -> Option<Vec<ContentBlock>> {
 #[derive(Clone)]
 struct App {
     bridge: Option<Bridge>,
+    /// plan / ask 会话的只读工具面
+    read_only: bool,
+    /// 只读档允许的工具名（首次 `tools/list` 后缓存；调用层再拦一道）
+    read_only_tools: Arc<OnceLock<Vec<String>>>,
 }
 
 impl ServerHandler for App {
     fn get_info(&self) -> ServerConfig {
         let instructions = if self.bridge.is_some() {
-            "cogito 本地工具面：经 app 内桥读写本机数据。要执行命令请优先用 cogito_terminal_run —— 它跑在用户右栏看得见的终端里，用户可以围观并随时接管；长跑命令返回 isRunning=true 后用 cogito_terminal_read 续读。"
+            if self.read_only {
+                "cogito 本地工具面（只读）：经 app 内桥读取工作区、代码索引与终端输出。当前会话不允许写入或执行命令；需要取证时用 cogito_workspace_read / cogito_code_* / cogito_terminal_read。"
+            } else {
+                "cogito 本地工具面：经 app 内桥读写本机数据。要执行命令请优先用 cogito_terminal_run —— 它跑在用户右栏看得见的终端里，用户可以围观并随时接管；长跑命令返回 isRunning=true 后用 cogito_terminal_read 续读。"
+            }
         } else {
             "cogito 本地工具面未连接（缺少 COGITO_BRIDGE_URL / COGITO_BRIDGE_TOKEN_FILE），仅 cogito_ping 可用"
         };
@@ -278,11 +309,18 @@ impl ServerHandler for App {
     ) -> Result<ListToolsResult, McpError> {
         let tools = match &self.bridge {
             Some(bridge) => bridge
-                .list_tools()
+                .list_tools(self.read_only)
                 .await
                 .map_err(|error| McpError::internal_error(error, None))?,
             None => vec![ping_tool()],
         };
+        if self.read_only {
+            let names = tools
+                .iter()
+                .map(|tool| tool.name.to_string())
+                .collect::<Vec<_>>();
+            let _ = self.read_only_tools.set(names);
+        }
         Ok(ListToolsResult {
             tools,
             ..Default::default()
@@ -306,6 +344,34 @@ impl ServerHandler for App {
             .into());
         };
 
+        // 只读档的第二道闸：即使 goose 拿到了旧工具名，也不允许落到桥的写路径。
+        if self.read_only {
+            let allowed = match self.read_only_tools.get() {
+                Some(names) => names.clone(),
+                None => {
+                    let tools = bridge
+                        .list_tools(true)
+                        .await
+                        .map_err(|error| McpError::internal_error(error, None))?;
+                    let names = tools
+                        .iter()
+                        .map(|tool| tool.name.to_string())
+                        .collect::<Vec<_>>();
+                    let _ = self.read_only_tools.set(names.clone());
+                    names
+                }
+            };
+            if !allowed
+                .iter()
+                .any(|allowed_name| allowed_name.as_str() == name)
+            {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                    "只读会话不允许调用工具：{name}（plan/ask 会话只挂只读工具面）"
+                ))])
+                .into());
+            }
+        }
+
         let arguments = request.arguments.map(Value::Object).unwrap_or(Value::Null);
         match bridge.call_tool(name, arguments).await {
             Ok(payload) => {
@@ -322,10 +388,35 @@ impl ServerHandler for App {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // stdout 是 JSON-RPC 通道：任何调试输出都只能走 stderr，否则会污染协议流。
+    let read_only = parse_read_only(std::env::var(READ_ONLY_ENV).ok().as_deref());
     let app = App {
         bridge: Bridge::from_env(),
+        read_only,
+        read_only_tools: Arc::new(OnceLock::new()),
     };
     let service = app.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_only_filter_keeps_only_read_effects() {
+        assert!(is_read_entry(&json!({ "effect": "read" })));
+        assert!(!is_read_entry(&json!({ "effect": "write" })));
+        assert!(!is_read_entry(&json!({})));
+    }
+
+    #[test]
+    fn read_only_flag_parsing() {
+        for value in ["1", "true", "TRUE", "yes", "on"] {
+            assert!(parse_read_only(Some(value)), "{value} 应视为只读");
+        }
+        for value in [None, Some(""), Some("0"), Some("false"), Some("no")] {
+            assert!(!parse_read_only(value), "{value:?} 不应视为只读");
+        }
+    }
 }
