@@ -33,7 +33,7 @@ function ChipsSkeleton() {
 
 function BoothRows() {
   return (
-    <div className="grid w-full auto-rows-min content-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))]">
+    <div className="grid w-full auto-rows-min content-start gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
       {Array.from({ length: BOOT_ROWS }).map(function (_, index) {
         return (
           <div

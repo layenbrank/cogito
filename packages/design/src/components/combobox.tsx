@@ -57,6 +57,9 @@ function ComboboxTrigger({
         ATTACHED_TRIGGER,
         'group/combobox-trigger flex w-fit cursor-pointer items-center justify-between gap-1.5 py-1.5 pr-2.5 pl-3 text-sm whitespace-nowrap select-none',
         'hover:border-ring disabled:cursor-not-allowed disabled:opacity-50',
+        // 展开态与贴合面板同为 ring 色（面板侧见 ComboboxContent 的 border-ring）；
+        // 用 ! 压过 ATTACHED_TRIGGER 的 data-popup-open 灰色规则，否则悬停/键盘展开时又分两截。
+        'data-popup-open:border-ring!',
         'data-placeholder:text-muted-foreground',
         'data-[size=default]:h-9 data-[size=sm]:h-8 data-[size=sm]:rounded-[min(var(--radius-md),10px)] data-[size=sm]:pl-2.5',
         'dark:bg-input/30 dark:hover:bg-input/50',
@@ -122,7 +125,11 @@ function ComboboxInput({
         'has-disabled:pointer-events-none has-disabled:opacity-50',
         'dark:bg-input/30',
         // 聚焦只换边框色，不另画 ring（避免与面板阴影叠成描边感）
-        'focus-within:border-ring focus-within:ring-0'
+        'focus-within:border-ring focus-within:ring-0',
+        // 展开态整卡统一主色描边：面板（ComboboxContent 贴合态）也写 border-ring。
+        // 用 ! 压过 ATTACHED_TRIGGER 的 data-popup-open:hover:border-input，
+        // 否则鼠标悬停时这半边回灰、另一半仍蓝，接缝又断成两截。
+        'data-popup-open:border-ring!'
       )}>
       <ComboboxPrimitive.Input
         data-slot="combobox-input"
@@ -213,9 +220,11 @@ function ComboboxContent({
               OVERLAY_ELEVATION,
               sideOffset === 0 &&
                 cn(
-                  // 贴合态：补齐 1px 描边，与触发器共用同一条轮廓（同色同宽）；
+                  // 贴合态：补齐 1px 描边，与触发器共用同一条轮廓（同色同宽）。
+                  // 颜色必须是 ring：Combobox 的触发器是输入壳，展开时处于 focus-within 态，
+                  // 边框已经是主色；面板若还用 input 色，就是「上半蓝、下半灰」的两截卡。
                   // 接缝侧留空，交给重叠的 -1px 吃掉触发器那条边，避免叠成两道线。
-                  'border border-input',
+                  'border border-ring',
                   'group-data-[side=bottom]/combobox-content:border-t-0 group-data-[side=top]/combobox-content:border-b-0',
                   'group-data-[side=bottom]/combobox-content:rounded-t-none',
                   'group-data-[side=top]/combobox-content:rounded-b-none',

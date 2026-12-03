@@ -72,8 +72,11 @@ function Section(props: SectionProps) {
       ref={listRef}
       className={[
         'grid min-h-0 flex-1 auto-rows-min content-start gap-3 overflow-auto scroll-smooth p-0.5',
-        /* 抬高列地板 + auto-fit 收空列，大屏单卡不小于小窗观感 */
-        '[grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))]'
+        /* 抬高列地板；必须是 auto-fill 而不是 auto-fit：auto-fit 会把空列折叠，
+           列数跟着磁贴数量变 —— 只剩 1 张时整行塌成一列，配合卡片上的 aspect-[4/5]
+           就直接被拉成整屏高的巨型卡（越少越明显）。auto-fill 保留空列，
+           卡片宽度只由容器宽度决定，1 张和 3 张一样大。 */
+        'grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]'
       ].join(' ')}
       {...listMotion}>
       {featureTiles.map(function (tile) {

@@ -92,7 +92,11 @@ function Card(props: Props) {
         type="button"
         aria-current={props.isActive}
         aria-label={`打开 ${entry.name}`}
-        className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] outline-none"
+        // 这层遮罩只负责点击与键盘焦点，不画任何底：它压在 z-10 正文之下，
+        // 鼠标绝大多数时候扫的是正文，ghost 变体的 hover:bg-muted 只会在 p-3 留白那一圈点亮，
+        // 于是卡片中间是父级的 hover 底色、四周多出一圈浅色 —— 看着就像样式坏了。
+        // 悬停/按下底色统一由卡片自己（hover:bg-accent-hover / active:bg-accent-active）负责。
+        className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] bg-transparent outline-none hover:bg-transparent active:bg-transparent dark:hover:bg-transparent"
       />
     </div>
   )
