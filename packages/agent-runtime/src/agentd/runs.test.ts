@@ -20,6 +20,7 @@ describe('parseRunFrame', function () {
           lastSeq: 7,
           minSeq: 3,
           truncated: true,
+          degraded: true,
           reset: false,
           activeRunID: 'run-7',
           approvals: [{ requestId: 'r1' }],
@@ -32,6 +33,7 @@ describe('parseRunFrame', function () {
       epoch: 'E1',
       minSeq: 3,
       truncated: true,
+      degraded: true,
       reset: false,
       activeRunID: 'run-7',
       approvals: [{ requestId: 'r1' }],
@@ -46,6 +48,7 @@ describe('parseRunFrame', function () {
       epoch: null,
       minSeq: null,
       truncated: false,
+      degraded: false,
       reset: false,
       activeRunID: null,
       approvals: [],
@@ -108,6 +111,26 @@ describe('parseRunFrame', function () {
       data: { seq: 6, kind: 'status', payload: { phase: 'settled', status: 'ok' } }
     })
     expect(status.kind).toBe('status')
+  })
+
+  it('goal 帧带出目标快照（agentd 是真源）', function () {
+    const frame = parseRunFrame({
+      event: 'run',
+      data: {
+        seq: 11,
+        kind: 'goal',
+        payload: {
+          action: 'transition',
+          goal: { threadID: 'th1', runID: 'run-1', status: 'budget_limited' },
+          tasks: [{ id: 't1', title: '做', status: 'completed' }]
+        }
+      }
+    })
+    expect(frame.kind).toBe('goal')
+    if (frame.kind !== 'goal') return
+    expect(frame.seq).toBe(11)
+    expect(frame.payload.goal?.status).toBe('budget_limited')
+    expect(frame.payload.tasks).toHaveLength(1)
   })
 
   it('未知 kind 与无关事件一律 ignored：旧客户端不该被新服务端打挂', function () {

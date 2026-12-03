@@ -42,6 +42,7 @@ import type {
   AgentdApprovalOption,
   AgentdApprovalTicket,
   AgentdElicitationPayload,
+  AgentdGoalPayload,
   AgentdRunFrame
 } from './runs'
 import { annotateRunFailure } from './run-error'
@@ -59,6 +60,8 @@ interface TurnSyncInfo {
   lastSeq: number | null
   minSeq: number | null
   truncated: boolean
+  /** 持久化降级：`truncated` 可补发，`degraded` 补发也没用（新事件存不下来） */
+  degraded: boolean
   reset: boolean
   /** `sync` 时刻该线程上正在跑的那一轮（没有就是 null） */
   activeRunID?: string | null
@@ -154,6 +157,13 @@ interface TurnPumpInput {
   /** 订阅建立后、开始泵帧前的前置动作：`runTurn` 用它来 POST `/runs`（先订阅再提交） */
   onSubscribed?: () => Promise<void>
   onSync?: (info: TurnSyncInfo) => void
+  /**
+   * 目标状态变更（agentd 是真源）。
+   *
+   * 不进 `TurnItem`：目标不是「一轮」的一部分（它在两轮之间也会变），
+   * 也不该让扩展被迫处理一个它不用的联合分支。宿主用回调把它写进自己的 read-model。
+   */
+  onGoal?: (payload: AgentdGoalPayload) => void
   /** 每应用一帧就报一次已应用位置（宿主据此更新内存游标） */
   onProgress?: (cursor: TurnCursor) => void
   /** 终态必调一次（成功、取消、失败都算） */
@@ -395,6 +405,7 @@ async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
         lastSeq: decoded.lastSeq,
         minSeq: decoded.minSeq,
         truncated: decoded.truncated,
+        degraded: decoded.degraded,
         reset: decoded.reset,
         activeRunID: decoded.activeRunID
       })
@@ -456,6 +467,10 @@ async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
       }
       case 'elicitation_settled':
         // 追问表单的结案由发起它的客户端自己收尾，其他客户端无需额外 UI
+        return items
+      case 'goal':
+        // 目标快照只是「镜像」：不参与本轮正文，也不改游标以外的任何状态
+        input.onGoal?.(decoded.payload)
         return items
       case 'status': {
         if (decoded.payload.phase !== 'settled') return items

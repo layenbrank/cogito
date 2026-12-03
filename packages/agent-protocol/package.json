@@ -5,7 +5,8 @@
   "type": "module",
   "description": "agentd 与前端共享的工具/审批契约：./policy 是工具效果分类、工具风险与审批档换算的唯一判定实现",
   "exports": {
-    "./policy": "./src/policy/index.ts"
+    "./policy": "./src/policy/index.ts",
+    "./goal": "./src/goal/index.ts"
   },
   "scripts": {
     "type-check": "tsc --noEmit",

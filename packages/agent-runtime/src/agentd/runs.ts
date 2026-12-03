@@ -15,7 +15,9 @@
  */
 
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
+import type { GoalStatus, GoalTask } from '@cogito/agent-protocol/goal'
 
+import type { RunFailureKind } from './run-error'
 import type { SSEFrame } from './sse'
 
 /** 会话相关路径（`{baseUrl}` 之后的部分） */
@@ -25,7 +27,6 @@ function threadPath(threadID: string): string {
 
 const AGENTD_ROUTES = {
   threads: '/threads',
-  thread: threadPath,
   runs(threadID: string): string {
     return `${threadPath(threadID)}/runs`
   },
@@ -47,6 +48,10 @@ const AGENTD_ROUTES = {
   },
   state(threadID: string): string {
     return `${threadPath(threadID)}/state`
+  },
+  /** 目标状态（agentd 是真源）：GET 读快照，POST 启动 / 迁移 / 任务 / 决策幂等键 */
+  goal(threadID: string): string {
+    return `${threadPath(threadID)}/goal`
   },
   approval(threadID: string, requestId: string): string {
     return `${threadPath(threadID)}/approvals/${encodeURIComponent(requestId)}`
@@ -101,6 +106,35 @@ interface AgentdElicitationPayload {
   }
 }
 
+/**
+ * `goal` 帧的 payload：agentd 的 GoalStore 快照。
+ *
+ * 字段是 camelCase（与协议一致）；客户端拿到后只更新 read-model，不反向写状态。
+ */
+interface AgentdGoalRecord {
+  threadID: string
+  runID: string
+  objective: string
+  status: GoalStatus
+  turnBudget: number | null
+  tokenBudget: number | null
+  turnsUsed: number
+  tokensUsed: number
+  terminationReason: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+/** 目标动作：与 agentd `POST /threads/:id/goal` 的 `action` 一一对应 */
+type AgentdGoalAction = 'start' | 'transition' | 'task' | 'decision' | 'clear'
+
+interface AgentdGoalPayload {
+  /** `start` 启动 / `transition` 状态迁移 / `task` 任务进度 / `decision` 决策幂等键 / `clear` 清空 */
+  action: AgentdGoalAction
+  goal: AgentdGoalRecord | null
+  tasks: readonly GoalTask[]
+}
+
 /** 一轮的终态通知（`kind:'status'` 的 payload） */
 interface AgentdStatusPayload {
   phase?: string
@@ -113,8 +147,13 @@ interface AgentdStatusPayload {
    * 没有 runID 就只能把它当成本轮的结束信号（「一句没出就结束」）。
    */
   runID?: string
-  /** agentd 的失败归因（模型/网关、工具、授权、连接），用来决定提示去哪看 */
-  errorKind?: unknown
+  /**
+   * agentd 的失败归因（模型/网关、工具、授权、连接）：用来决定提示去哪看。
+   *
+   * 用 `RunFailureKind` 而不是 `unknown`：两者本来就是同一组词
+   * （`run-error.ts` 的 `isRunFailureKind` 就是收窄它用的）。
+   */
+  errorKind?: RunFailureKind
 }
 
 /**
@@ -130,6 +169,12 @@ type AgentdRunFrame =
       epoch: string | null
       minSeq: number | null
       truncated: boolean
+      /**
+       * 持久化降级（agentd 写库失败后落回内存）：`truncated` 说明缺段，
+       * `degraded` 说明「连新事件也存不下来了」—— 前者重连可补，后者需要重启 agentd。
+       * 老服务端不写这个字段，按 false 处理。
+       */
+      degraded: boolean
       reset: boolean
       /**
        * `sync` 时刻这个线程上正在跑的那一轮（没有就是 null）。
@@ -164,6 +209,8 @@ type AgentdRunFrame =
       payload: AgentdElicitationSettledPayload
     }
   | { kind: 'status'; seq: number | null; runID: string | null; payload: AgentdStatusPayload }
+  /** 目标状态变更（agentd 是真源）：客户端只做 read-model + 审计落库 */
+  | { kind: 'goal'; seq: number | null; runID: string | null; payload: AgentdGoalPayload }
   | { kind: 'ignored' }
 
 /** 未来新增的 `kind` 一律按 `ignored` 处理，而不是抛错：旧客户端不该被新服务端打挂 */
@@ -171,15 +218,46 @@ function isRecordLike(value: unknown): boolean {
   return typeof value === 'object' && value !== null
 }
 
+/**
+ * `sync` / `ignored` 之外、载荷字段叫 `payload` 的那一族。
+ *
+ * `update` / `replay` 的字段叫 `update`（不是 `payload`），所以不在这族里 ——
+ * 这也是本文件**没有**把整个 `switch` 改成「kind → 处理函数」映射表的原因：
+ * 两族形状不同，硬统一只能靠更多断言，反而弱化了 `switch` 的逐分支形状检查。
+ */
+type AgentdPayloadFrameKind = Exclude<
+  AgentdRunFrame['kind'],
+  'sync' | 'ignored' | 'update' | 'replay'
+>
+
+/**
+ * 组装「载荷型」帧。
+ *
+ * 断言只出现这一处，且返回类型是 `Extract<AgentdRunFrame, { kind: K }>`：
+ * 联合里没有这个 `kind` 时它会退化成 `never`，调用处立刻编译报错。
+ */
+function toPayloadFrame<K extends AgentdPayloadFrameKind>(
+  kind: K,
+  seq: number | null,
+  runID: string | null,
+  payload: Record<string, unknown>
+): Extract<AgentdRunFrame, { kind: K }> {
+  return { kind, seq, runID, payload } as Extract<AgentdRunFrame, { kind: K }>
+}
+
 function parseRunFrame(frame: SSEFrame): AgentdRunFrame {
   if (frame.event === 'sync') {
     const lastSeq = frame.data.lastSeq
     const minSeq = frame.data.minSeq
+    // `as unknown[]` 是为了避开 `any[]`（`Array.isArray` 对 `unknown` 就窄化到 `any[]`），
+    // 后面的 `as AgentdApprovalTicket[]` 才是真正的一次断言
     const approvals = Array.isArray(frame.data.approvals)
-      ? (frame.data.approvals as unknown[]).filter(isRecordLike) as unknown as AgentdApprovalTicket[]
+      ? ((frame.data.approvals as unknown[]).filter(isRecordLike) as AgentdApprovalTicket[])
       : []
     const elicitations = Array.isArray(frame.data.elicitations)
-      ? ((frame.data.elicitations as unknown[]).filter(isRecordLike) as unknown as AgentdElicitationPayload['elicitation'][])
+      ? ((frame.data.elicitations as unknown[]).filter(
+          isRecordLike
+        ) as AgentdElicitationPayload['elicitation'][])
       : []
     return {
       kind: 'sync',
@@ -187,6 +265,7 @@ function parseRunFrame(frame: SSEFrame): AgentdRunFrame {
       epoch: typeof frame.data.epoch === 'string' ? frame.data.epoch : null,
       minSeq: typeof minSeq === 'number' ? minSeq : null,
       truncated: frame.data.truncated === true,
+      degraded: frame.data.degraded === true,
       reset: frame.data.reset === true,
       activeRunID:
         typeof frame.data.activeRunID === 'string' && frame.data.activeRunID
@@ -204,40 +283,18 @@ function parseRunFrame(frame: SSEFrame): AgentdRunFrame {
   const payload = (frame.data.payload ?? {}) as Record<string, unknown>
 
   switch (frame.data.kind) {
+    // 这两族的字段名是 `update`（不是 `payload`），形状与其余帧不同
     case 'update':
-      return { kind: 'update', seq, runID, update: payload as unknown as SessionUpdate }
     case 'replay':
-      return { kind: 'replay', seq, runID, update: payload as unknown as SessionUpdate }
+      return { kind: frame.data.kind, seq, runID, update: payload as unknown as SessionUpdate }
+    // 载荷型帧：形状完全一致，交给一个泛型构造器收敛（见 `toPayloadFrame`）
     case 'approval':
-      return {
-        kind: 'approval',
-        seq,
-        runID,
-        payload: payload as unknown as AgentdApprovalPayload
-      }
     case 'approval_settled':
-      return {
-        kind: 'approval_settled',
-        seq,
-        runID,
-        payload: payload as unknown as AgentdApprovalSettledPayload
-      }
     case 'elicitation':
-      return {
-        kind: 'elicitation',
-        seq,
-        runID,
-        payload: payload as unknown as AgentdElicitationPayload
-      }
     case 'elicitation_settled':
-      return {
-        kind: 'elicitation_settled',
-        seq,
-        runID,
-        payload: payload as unknown as AgentdElicitationSettledPayload
-      }
     case 'status':
-      return { kind: 'status', seq, runID, payload: payload as unknown as AgentdStatusPayload }
+    case 'goal':
+      return toPayloadFrame(frame.data.kind, seq, runID, payload)
     default:
       return { kind: 'ignored' }
   }
@@ -245,27 +302,27 @@ function parseRunFrame(frame: SSEFrame): AgentdRunFrame {
 
 interface RunCursor {
   /** 已应用的最大 seq */
-  read: () => number
+  read(): number
   /**
    * 应用 `sync` 帧：服务端权威游标，**允许回退**（agentd 重启后 seq 从 0 重来）。
    * 返回写入后的游标。
    */
-  reset: (lastSeq: number) => number
+  reset(lastSeq: number): number
   /** 只有严格大于已应用位置才返回 true —— 补发与实时尾部会重叠 */
-  accept: (seq: number) => boolean
+  accept(seq: number): boolean
 }
 
 function createRunCursor(initial: number): RunCursor {
   let applied = initial
   return {
-    read: function () {
+    read() {
       return applied
     },
-    reset: function (lastSeq: number) {
+    reset(lastSeq: number) {
       applied = lastSeq
       return applied
     },
-    accept: function (seq: number) {
+    accept(seq: number) {
       if (seq <= applied) return false
       applied = seq
       return true
@@ -278,6 +335,9 @@ export type {
   AgentdApprovalOption,
   AgentdApprovalPayload,
   AgentdApprovalSettledPayload,
+  AgentdGoalAction,
+  AgentdGoalPayload,
+  AgentdGoalRecord,
   AgentdApprovalTicket,
   AgentdElicitationPayload,
   AgentdElicitationSettledPayload,
