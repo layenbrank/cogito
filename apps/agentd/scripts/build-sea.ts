@@ -21,7 +21,7 @@
  *   node scripts/build-sea.ts --out <dir>         # 自定义落盘目录
  */
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -50,6 +50,11 @@ const STAGING_TAG = '.staging-'
 const DISPLACED_TAG = '.old-'
 /** 超过这个年龄的中间文件视为遗留（还在被跑的删不掉，下次再来） */
 const STALE_MS = 10 * 60 * 1000
+/**
+ * postject 的已知噪声：它先读 PE 证书表，对「从 node.exe 复制出来、尚未重签」的文件
+ * 一律报签名损坏并跳过验签。注入本身照常成功，正式包由 Tauri 统一重签。
+ */
+const POSTJECT_SIGNATURE_NOISE = 'The signature seems corrupted!'
 
 /** 当前构建目标的 Rust triple（与 `prepare-binaries.ts` 的 hostTriple 同规则）。 */
 function hostTriple(): string {
@@ -202,6 +207,37 @@ function sweepStale(outDir: string): void {
   }
 }
 
+/**
+ * 跑 postject 注入，把它的签名误报过滤掉，其余输出原样透传。
+ *
+ * 不再用 `stdio: 'inherit'`：那条 `The signature seems corrupted!` 每次打包都会出现，
+ * 和真正的注入失败混在一起，读日志时很容易当成错误。
+ */
+function runPostject(staged: string): void {
+  const result = spawnSync(
+    process.execPath,
+    [
+      require.resolve('postject/dist/cli.js'),
+      staged,
+      'NODE_SEA_BLOB',
+      BLOB,
+      '--sentinel-fuse',
+      SENTINEL
+    ],
+    { encoding: 'utf8' }
+  )
+  if (result.error) throw result.error
+  for (const line of (result.stdout ?? '').split(/\r?\n/)) {
+    if (line.trim() && !line.includes(POSTJECT_SIGNATURE_NOISE)) console.log(line)
+  }
+  if (result.status !== 0) {
+    for (const line of (result.stderr ?? '').split(/\r?\n/)) {
+      if (line.trim()) console.error(line)
+    }
+    throw new Error(`postject 注入失败（退出码 ${String(result.status)}）`)
+  }
+}
+
 /** ③ 复制 node 自身 + postject 注入，成功后再整体换到目标路径 */
 function inject(outFile: string): void {
   console.log(`${LOG_PREFIX} 注入 blob → ${outFile}`)
@@ -219,18 +255,7 @@ function inject(outFile: string): void {
     execFileSync('codesign', ['--remove-signature', staged], { stdio: 'inherit' })
   }
   try {
-    execFileSync(
-      process.execPath,
-      [
-        require.resolve('postject/dist/cli.js'),
-        staged,
-        'NODE_SEA_BLOB',
-        BLOB,
-        '--sentinel-fuse',
-        SENTINEL
-      ],
-      { stdio: 'inherit' }
-    )
+    runPostject(staged)
   } catch (error) {
     throw explainLocked(error, staged)
   }
