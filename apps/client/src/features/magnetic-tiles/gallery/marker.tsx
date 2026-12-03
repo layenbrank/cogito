@@ -74,7 +74,7 @@ function Marker(props: Props) {
             const showsMore = index === visible.length - 1 && rest > 0 && grid.variant !== 'circle'
             return (
               <span
-                key={`${src}-${index}`}
+                key={src}
                 className={styles.cell}>
                 <img
                   src={src}

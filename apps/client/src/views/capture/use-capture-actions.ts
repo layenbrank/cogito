@@ -6,7 +6,7 @@
 
 import { writeImage, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { save as dialogSave } from '@/shared/ipc/dialog'
-import { readFile } from '@tauri-apps/plugin-fs'
+import { copyFile, readFile, remove } from '@tauri-apps/plugin-fs'
 import { toast } from 'sonner'
 
 import { useAlbumStore } from '@/stores/album'
@@ -66,7 +66,6 @@ function useCaptureActions(options: CaptureActionsOptions) {
         return [media.asset.id, media]
       })
     )
-    const { remove } = await import('@tauri-apps/plugin-fs')
     await Promise.all(
       ids.map(async function (id) {
         const media = mediaById.get(id)
@@ -121,7 +120,6 @@ function useCaptureActions(options: CaptureActionsOptions) {
     })
     if (!dest) return
     try {
-      const { copyFile } = await import('@tauri-apps/plugin-fs')
       await copyFile(media.asset.filePath, dest)
       toast.success('已另存为')
     } catch (error) {

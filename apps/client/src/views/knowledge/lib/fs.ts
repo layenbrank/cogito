@@ -7,6 +7,7 @@ import {
   readTextFile,
   remove,
   rename,
+  writeFile,
   writeTextFile,
   type DirEntry
 } from '@tauri-apps/plugin-fs'
@@ -263,7 +264,6 @@ async function writeBinaryBesideDoc(
 ): Promise<string> {
   const assets = await ensureAssetsDir(docPath)
   const absolute = joinPath(assets, fileName)
-  const { writeFile } = await import('@tauri-apps/plugin-fs')
   await writeFile(absolute, bytes)
   return `assets/${fileName}`
 }

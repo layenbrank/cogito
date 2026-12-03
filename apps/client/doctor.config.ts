@@ -90,6 +90,52 @@ export default defineConfig({
         // （各自可聚焦、可键盘激活）。容器本身不可聚焦是故意的 —— 它是 2D 网格，没有有意义的焦点顺序。
         files: ['src/features/controller/controller.tsx'],
         rules: ['react-doctor/no-static-element-interactions']
+      },
+      {
+        // `TaskForm` 的父级已经用 `key={draft.id ?? 'new'}`：换任务时整个表单重挂、state 自然重置。
+        // 分析器只看组件内部，看不到 key，于是把「useState(props.draft)」当成 stale 副本。
+        files: ['src/views/agent/tasks/task-form.tsx'],
+        rules: ['react-doctor/no-derived-useState']
+      },
+      {
+        // 展开态兜底拉取是**逐层**的：父目录先拉到，子层节点才存在；一轮 effect 后自然接上，
+        // 这正是文件里那段注释描述的设计。改成一次批量会拿不到尚未存在的子节点。
+        files: ['src/views/code/workspace/overlay/explorer-tree.tsx'],
+        rules: ['react-doctor/no-effect-chain']
+      },
+      {
+        // `POST_GALLERY_CURATE` 是模块级常量（import 的函数），引用恒定；
+        // 列进依赖数组不会造成额外订阅，改 useEffectEvent 反而引入实验 API。
+        files: ['src/views/gallery/gallery-page.tsx'],
+        rules: ['react-doctor/prefer-use-effect-event']
+      },
+      {
+        // `viewportHeight` 不在 JSX 里出现，但它是可视行数的输入（`scrollTop + viewportHeight +
+        // OVERSCAN_ROWS * cellSize`）—— 分析器只查 JSX 用法，误判成死状态。
+        files: ['src/views/gallery/ui/grid/virtual-grid.tsx'],
+        rules: ['react-doctor/rerender-state-only-in-handlers']
+      },
+      {
+        // 外部 prop（主题色）→ 内部 HSV 编辑态的同步：`committedRef` 记录已同步的值，effect 幂等。
+        // 改成渲染期比对需要在渲染期写 ref（不纯，StrictMode 双调用会出偏差），故保留 effect。
+        files: ['src/views/marketplace/workspace/customize/color-palette.tsx'],
+        rules: ['react-doctor/no-adjust-state-on-prop-change']
+      },
+      {
+        // 这 6 个文件不是「组件 + 杂物」，而是「组件 + 它自己的视图模型」：
+        // `toSubagentRoster` / `toAgentHandoff` / `toDiscardTarget` / `toReadOverview` 之类
+        // 只服务同文件那个组件，拆出去会把「视图」和「它的派生数据」分居两处。
+        // `aside-path-menu.tsx` 更特殊：文件里根本没有 React 组件（只有菜单构造器，因 JSX 图标才用 .tsx），
+        // 不存在「Fast Refresh 丢状态」这回事。
+        files: [
+          'src/features/signin/brand/brand.tsx',
+          'src/views/agent/chat/components/agent-run-summary.tsx',
+          'src/views/agent/chat/components/aside-path-menu.tsx',
+          'src/views/agent/chat/components/tool-card-subagent.tsx',
+          'src/views/code/workspace/scm/discard-dialog.tsx',
+          'src/views/knowledge/surface/research.tsx'
+        ],
+        rules: ['react-doctor/only-export-components']
       }
     ]
   }

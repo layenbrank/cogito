@@ -125,10 +125,10 @@ export default function Marker(props: Props) {
           <div
             className={styles.previewGrid}
             style={gridStyle}>
-            {visible.map(function (item, index) {
+            {visible.map(function (item) {
               return (
                 <PreviewCell
-                  key={`${item.label}-${item.src ?? 'glyph'}-${index}`}
+                  key={`${item.label}:${item.src ?? 'glyph'}`}
                   item={item}
                 />
               )

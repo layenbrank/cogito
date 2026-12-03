@@ -75,10 +75,10 @@ function PresetRamps(props: RampPickProps) {
               />
             ) : null}
             <div className="flex gap-0.5">
-              {stops.map(function (stop, index) {
+              {stops.map(function (stop) {
                 return (
                   <Swatch
-                    key={`${name}-${index}`}
+                    key={`${name}:${stop.hex}`}
                     hex={stop.hex}
                     label={`${name} ${stop.hex}`}
                     isSelected={stop.hex === props.activeHex}
@@ -104,7 +104,7 @@ function DerivedRamp(props: RampPickProps) {
           const isSeed = index === Math.floor(stops.length / 2)
           return (
             <Swatch
-              key={`${index}-${hex}`}
+              key={hex}
               hex={hex}
               label={isSeed ? `当前 ${hex}` : hex}
               isSelected={hex === props.activeHex}

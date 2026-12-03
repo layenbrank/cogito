@@ -4,6 +4,7 @@
  * index 一律交给后端分配（`MAX(index) + 1`，同一事务内），前端不再读全表算号、也不用自己排队。
  */
 import { useMirrorStore } from '@/stores/mirror'
+import { admitSession } from '@/features/magnetic-tile/session'
 
 /** 新建集合：一块 `component = 'collection'` 的磁贴（外观与书签导入造出来的一致） */
 async function createCollection(input: { mirrorID: string; title: string }): Promise<string | null> {
@@ -33,11 +34,11 @@ async function createCollection(input: { mirrorID: string; title: string }): Pro
 
 /** 打开书签库：建 / 整理网址的主入口（跳转逻辑集中一处） */
 async function openBookmarkLibrary(): Promise<void> {
-  const { admitSession } = await import('@/features/magnetic-tile/session')
   admitSession({
     component: 'bookmark',
     path: '/bookmark'
   })
+  // 路由表静态引用了全部 view，反过来静态引用会成环，故保持动态
   const { router } = await import('@/routers')
   await router.navigate('/bookmark')
 }

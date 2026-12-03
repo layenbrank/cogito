@@ -419,9 +419,9 @@ function GraphTab() {
               {insights.length === 0 ? (
                 <p className="text-muted-foreground text-xs">暂无洞察</p>
               ) : (
-                insights.map(function (insight, index) {
+                insights.map(function (insight) {
                   return (
-                    <ToolListCard key={`${insight.kind}-${index}`}>
+                    <ToolListCard key={`${insight.kind}:${insight.detail}`}>
                       <p className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
                         {insight.kind}
                       </p>
