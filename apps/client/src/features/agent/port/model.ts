@@ -27,13 +27,12 @@ import {
 } from '@/features/agent/port/session'
 import { parseAcpStreamEvent, type AcpStreamContext } from '@/features/agent/acp/stream'
 import { captureDirectiveDraft } from '@/features/agent/directive-draft'
-import { rememberGoalTurnContext } from '@/features/agent/goal-continue'
+import { handoffChatGoal, startChatGoal } from '@/features/agent/goal/handoff'
 import {
   beginGoalTurn,
   readGoalRun,
   readNextGoalBudget,
-  renewGoalTurn,
-  startGoalRun
+  renewGoalTurn
 } from '@/features/agent/goal-run'
 import { appendModeGuidance, commitThreadMode, resolveRunMode } from '@/features/agent/mode'
 import { isPlanExecuteIntent } from '@/features/agent/plan-execute'
@@ -436,24 +435,26 @@ function buildModelPort(overrides: ModelPortOverrides = {}): ChatModelPort {
           : activeScenario
       // 目标推进要在后台起后续轮次：把本轮用的 provider / 模型 / 工作区 / 场景记下来。
       // 场景必须一起记 —— 后台线程不在前台，读全局 `findActiveScenario()` 会拿到别的场景。
-      rememberGoalTurnContext(host.threadID, {
-        workspaceID: host.workspaceID,
-        providerID: provider.kind,
-        modelID: input.model,
-        scenario: activeScenario
-      })
       let capturedText = ''
       const isPlanModeRun = runMode === 'plan'
+      /**
+       * 目标模式：这一轮由前台跑（用户消息就是 objective），跑完再把后续交给 agentd。
+       * 一开目标就交给 agentd，它的规划轮会和这一轮抢同一个 goose 会话（撞 -32602，
+       * 而且 `isStaleSession` 会把会话重开成另一条，checkpoint 上的 sessionId 就接不上了）。
+       */
+      let goalHandoff: { objective: string; budget: number } | null = null
+      // 首轮是否正常收尾（取消 / 出错都不交接：用户刚停下的目标不能被拉起来）
+      let settledNormally = false
       // 目标模式发送即建 GoalRun（侧栏「目标推进」可带自定义 budget 覆盖）
       if (runMode === 'goal' && !readGoalRun(host.threadID)) {
-        // 轮次是**每次发送**的输入项：取 composer 里当前选的那一档（默认 6）
-        // objective 拆 summary（≤120 字，横幅）+ detail（原 prompt，续跑用），不再截断
-        startGoalRun(
+        const goalBudget = readNextGoalBudget()
+        startChatGoal(
           host.threadID,
           { summary: text.slice(0, 120), detail: text },
-          readNextGoalBudget(),
+          goalBudget,
           text
         )
+        goalHandoff = { objective: text, budget: goalBudget }
       }
       // 每轮都拿一次租约：它是「这一轮归谁推进」的唯一凭据（收尾单飞 + 崩溃自愈都据它判断）
       const goalLease =
@@ -525,6 +526,7 @@ function buildModelPort(overrides: ModelPortOverrides = {}): ChatModelPort {
                   break
                 case 'stop':
                   // 每轮**只发一个终态**：取消不是错误（但也不是「说完」），其余按正常收尾
+                  settledNormally = item.stopReason !== 'cancelled'
                   if (item.stopReason !== 'cancelled' && capturedText.trim()) {
                     if (overrides.onFinish) {
                       overrides.onFinish(capturedText, host)
@@ -569,6 +571,10 @@ function buildModelPort(overrides: ModelPortOverrides = {}): ChatModelPort {
         yield { kind: 'error', message, usage: RUN_USAGE }
       } finally {
         if (leaseTimer !== null) window.clearInterval(leaseTimer)
+        // 首轮正常跑完才把后续交给 agentd；取消 / 出错都不交接
+        if (goalHandoff && settledNormally) {
+          handoffChatGoal(host.threadID, goalHandoff.objective, goalHandoff.budget)
+        }
       }
     },
 

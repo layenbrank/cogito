@@ -10,6 +10,7 @@ pub mod audit;
 pub mod browser;
 pub mod calendar;
 pub mod code;
+pub mod goal;
 pub mod knowledge;
 pub mod terminal;
 pub mod workspace;
@@ -88,6 +89,7 @@ pub fn catalog() -> Vec<ToolSpec> {
     tools.extend(browser::specs());
     tools.extend(terminal::specs());
     tools.extend(agents::specs());
+    tools.extend(goal::specs());
     tools
 }
 
@@ -122,9 +124,9 @@ async fn dispatch(db: &DatabaseConnection, name: &str, arguments: &Value) -> Res
     if code::owns(name) {
         return code::call(db, name, arguments).await;
     }
-    if browser::owns(name) || terminal::owns(name) || agents::owns(name) {
+    if browser::owns(name) || terminal::owns(name) || agents::owns(name) || goal::owns(name) {
         // 浏览器工具要访问 webview、终端工具要访问 PTY 会话、子 agent 要把活派给
-        // 渲染进程（ACP 连接在那边），都只能由 app 侧执行；
+        // 渲染进程（ACP 连接在那边）、目标状态要调 agentd，都只能由 app 侧执行；
         // 走到这里说明桥没有拦截（例如直接调 `tools::call` 的单测），
         // 给一句能看懂的说明而不是“未知工具”。
         return Err(format!("{name} 需要宿主窗口，只能在 app 内执行"));
@@ -171,6 +173,8 @@ mod tests {
         assert!(names.contains(&agents::SPAWN));
         assert!(names.contains(&agents::WAIT));
         assert!(names.contains(&agents::RESULT));
+        assert!(names.contains(&goal::GET));
+        assert!(names.contains(&goal::UPDATE));
         // 有副作用的工具必须显式列在这里，其余一律只读
         let write_tools = [
             knowledge::WRITE_DOC,
@@ -184,6 +188,7 @@ mod tests {
             workspace::WRITE,
             workspace::PATCH,
             agents::SPAWN,
+            goal::UPDATE,
         ];
         // 可能触及受保护路径的写工具：前端要按参数再判一次
         let guarded_tools = [workspace::WRITE, workspace::PATCH];

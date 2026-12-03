@@ -4,6 +4,7 @@ import { readApprovalModeFor, writeApprovalModeFor } from '@/features/agent/appr
 import {
   advanceGoal,
   advanceGoalRun,
+  applyGoalSnapshot,
   buildContinuePrompt,
   findGoalSignal,
   finishGoalRun,
@@ -247,5 +248,58 @@ describe('目标推进', function () {
     // 没有活跃 run 时才归一成中断
     recoverInterruptedGoals([readGoal('t7')!])
     expect(readGoal('t7')?.status).toBe('interrupted')
+  })
+
+  describe('agentd 快照镜像（applyGoalSnapshot）', function () {
+    function mirror(status: 'active' | 'complete' | 'budget_limited' | 'blocked' | 'paused' | 'usage_limited', turnsUsed = 0) {
+      return {
+        goal: { objective: '把目标搬进 agentd', status, runID: 'run-1', turnBudget: 6, turnsUsed }
+      }
+    }
+
+    it('本地没行时 active 会补一行（重装 / 库重置后仍能展示与判定）', function () {
+      applyGoalSnapshot('m0', mirror('active', 2))
+      const run = readGoalRun('m0')
+      expect(run?.used).toBe(2)
+      expect(run?.objective).toBe('把目标搬进 agentd')
+    })
+
+    it('未完成前不补行（终态且本地没记录 → 没什么可展示）', function () {
+      applyGoalSnapshot('m1', mirror('complete'))
+      expect(readGoal('m1')).toBeNull()
+    })
+
+    it('active 会把租约刷新到未来（否则 hydrate 会误判成崩溃中断）', function () {
+      startGoalRun('m2', 'x', 3)
+      saveGoal({ sessionID: 'm2', leaseUntil: Date.now() - 1 })
+      applyGoalSnapshot('m2', mirror('active', 1))
+      const record = readGoal('m2')
+      expect(record?.status).toBe('running')
+      expect((record?.leaseUntil ?? 0) > Date.now()).toBe(true)
+      expect(record?.used).toBe(1)
+    })
+
+    it('complete / budget_limited / blocked 各落各的终态', function () {
+      startGoalRun('m3', 'x', 6)
+      applyGoalSnapshot('m3', mirror('complete'))
+      expect(readGoal('m3')?.status).toBe('done')
+      // 收尾要把启动时抬成自动的审批档还回去
+      expect(readApprovalModeFor('m3')).not.toBe('auto')
+
+      startGoalRun('m4', 'x', 6)
+      applyGoalSnapshot('m4', mirror('budget_limited'))
+      expect(readGoal('m4')?.status).toBe('exhausted')
+
+      startGoalRun('m5', 'x', 6)
+      applyGoalSnapshot('m5', mirror('blocked'))
+      expect(readGoal('m5')?.status).toBe('interrupted')
+      expect(readGoalRun('m5')).toBeNull()
+    })
+
+    it('clear（goal:null）把本地行收掉', function () {
+      startGoalRun('m6', 'x', 3)
+      applyGoalSnapshot('m6', { goal: null })
+      expect(readGoal('m6')).toBeNull()
+    })
   })
 })

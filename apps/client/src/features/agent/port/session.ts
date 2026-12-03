@@ -70,8 +70,17 @@ import {
   rememberSentSystemText
 } from '@/features/agent/sent-system-text'
 import { pickWorkspaceCwd } from '@/features/agent/acp/workspace-cwd'
+import { buildCogitoMcpServer } from '@/features/agent/acp/mcp-profile'
+import { ensureToolEffects } from '@/features/agent/agent-tool-effects'
 import { decideApprovalForThread } from '@/features/agent/approval-decision'
-import { findRunGooseMode } from '@/features/agent/effective-approval'
+import { findRunGooseMode, isReadOnlySession } from '@/features/agent/effective-approval'
+import { applyGoalSnapshot } from '@/features/agent/goal-run'
+import {
+  attachGoalTurns,
+  bindGoalResume,
+  detachGoalTurns
+} from '@/features/agent/goal/attach'
+import { applyGoalProjection } from '@/features/agent/goal/projection'
 import { findModelKey, findModelPref } from '@/features/agent/model/model-prefs'
 import { recordThinkingApplied } from '@/features/agent/model/thinking-capability'
 import { resolveThinkingValue } from '@/features/agent/model/thinking-effort-map'
@@ -441,7 +450,7 @@ async function findCorexMcpServers(sessionID: string): Promise<AcpMcpServer[]> {
  */
 const LOCAL_SERVER_NAME = 'local'
 
-async function findCogitoMcpServers(sessionID: string): Promise<AcpMcpServer[]> {
+async function findCogitoMcpServers(sessionID: string, readOnly: boolean): Promise<AcpMcpServer[]> {
   try {
     if (!readWikiApiConfig().mcpEnabled) {
       console.info('[agent/session] 未注入 cogito-mcp：设置中已关闭 MCP 侧车')
@@ -456,16 +465,14 @@ async function findCogitoMcpServers(sessionID: string): Promise<AcpMcpServer[]> 
       return []
     }
     return [
-      {
+      buildCogitoMcpServer({
         name: LOCAL_SERVER_NAME,
-        command,
-        args: [],
-        env: [
-          { name: 'COGITO_BRIDGE_URL', value: info.url },
-          { name: 'COGITO_BRIDGE_TOKEN_FILE', value: info.tokenFile },
-          { name: 'COGITO_SESSION_ID', value: `goose-acp:${sessionID}` }
-        ]
-      }
+        mcpPath: command,
+        bridgeUrl: info.url,
+        tokenFile: info.tokenFile,
+        sessionID: `goose-acp:${sessionID}`,
+        readOnly
+      })
     ]
   } catch (error) {
     console.warn('[agent/session] 解析 cogito-mcp 注入失败:', error)
@@ -473,8 +480,14 @@ async function findCogitoMcpServers(sessionID: string): Promise<AcpMcpServer[]> 
   }
 }
 
-async function findSessionMcpServers(threadID: string): Promise<AcpMcpServer[]> {
-  return [...(await findCorexMcpServers(threadID)), ...(await findCogitoMcpServers(threadID))]
+async function findSessionMcpServers(
+  threadID: string,
+  options?: { readOnly?: boolean }
+): Promise<AcpMcpServer[]> {
+  return [
+    ...(await findCorexMcpServers(threadID)),
+    ...(await findCogitoMcpServers(threadID, options?.readOnly === true))
+  ]
 }
 
 function readBuiltinMcpSwitches(): { local: boolean; corex: boolean } {
@@ -922,7 +935,10 @@ async function* runThreadPrompt(
   const record = await ensureThreadSession(key)
 
   const cwd = await findWorkspaceCwd(input.workspaceID ?? null, input.cwd ?? null)
-  const mcpServers = input.withTools === false ? [] : await findSessionMcpServers(key)
+  // 计划 / 问答：只挂只读工具面（写工具不出现在 tools/list），从根上避免“拒写 → 模型以为用户拒绝 → 停笔”
+  const readOnlyTools = isReadOnlySession(key, input.agentMode)
+  const mcpServers =
+    input.withTools === false ? [] : await findSessionMcpServers(key, { readOnly: readOnlyTools })
   record.MCPServers = mcpServers
   // 本轮的模式记在**会话登记**上：恢复订阅（`resumeThreadRun`）也要用它
   record.agentMode = input.agentMode ?? null
@@ -993,6 +1009,14 @@ async function* runThreadPrompt(
   try {
     // 本轮实际发出去的系统提示留给上下文估算（估算器自己推导会与实际不一致）
     rememberSentSystemText(key, input.systemText ?? '')
+    // 计划 / 问答是只读能力面：先把工具效果目录拿到，否则 `readToolReadOnly` 返回 undefined，
+    // 审批只能按名字分词 —— `cogito_code_impact` 这类真只读工具会被判成写并 reject_once。
+    // 其他模式也顺手预热一次，但不必阻塞这一轮。
+    if (runAgentMode === 'plan' || runAgentMode === 'ask') {
+      await ensureToolEffects()
+    } else {
+      void ensureToolEffects()
+    }
     for await (const item of runTurn(
       {
         threadID: key,
@@ -1027,6 +1051,15 @@ async function* runThreadPrompt(
         runIDRef,
         injectRef,
         canRenderElicitation,
+        // 目标快照：agentd 是真源。镜像到内存投影（审批判定/横幅）与本地档案（同步读）
+        onGoal: function (payload) {
+          applyGoalProjection(key, payload)
+          applyGoalSnapshot(key, payload)
+          // agentd 自己驱动的轮次没有任何前台轮持有订阅：目标活跃期间必须自己挂上，
+          // 否则正文 / 工具卡 / 审批请求 / 历史全都到不了 UI
+          if (payload.goal?.status === 'active') attachGoalTurns(key)
+          else detachGoalTurns(key)
+        },
         onSync: function (info: TurnSyncInfo) {
           // 被新一轮取代的旧泵不得改写入共用的游标 / epoch
           if (record.run !== run) return
@@ -1249,6 +1282,10 @@ async function* resumeThreadRun(
     signal?.removeEventListener('abort', forwardAbort)
   }
 }
+
+// 目标轮次要靠这条订阅才能到达 UI（agentd 自己驱动时没有前台轮持有订阅）。
+// 注入而不是反向 import：`goal/attach.ts` 需要它，本模块又需要 attach 的挂/摘入口。
+bindGoalResume(resumeThreadRun)
 
 /** 压缩上下文：就是往同一线程发一条 `/compact`（仍走单飞路径）。 */
 async function compactThreadSession(threadID: string): Promise<void> {

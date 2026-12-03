@@ -77,7 +77,7 @@ import {
   type SplitterOpen
 } from '@/views/agent/chat/components/splitter-sizes'
 import { AgentProcessGroup } from '@/views/agent/chat/components/process-group'
-import { GoalAutoAdvance } from '@/views/agent/chat/components/goal-auto-advance'
+import { GoalRefresh } from '@/views/agent/chat/components/goal-refresh'
 import { PlanRunFinish } from '@/views/agent/chat/components/plan-run-finish'
 import { PlanRecorder } from '@/views/agent/chat/components/plan-recorder'
 import { PlanFileSync } from '@/views/agent/chat/components/plan-file-sync'
@@ -697,7 +697,7 @@ function AgentChatLayout() {
               <AgentHead />
               <main className={styles.threadMain}>
                 {threadElement}
-                <GoalAutoAdvance />
+                <GoalRefresh />
                 <AutomationSessionPicker />
                 <PlanRunFinish />
                 <PlanRecorder />

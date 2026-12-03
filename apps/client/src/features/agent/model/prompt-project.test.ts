@@ -130,14 +130,11 @@ describe('buildSystemPrompt（S7）', function () {
 })
 
 describe('接线：会话入口真的用上 AGENTS.md（S7）', function () {
-  // 两个真正产出系统提示的入口：前台会话（port/model.ts）与后台目标续跑（goal-continue.ts）。
+  // 前台会话是真机上唯一产出系统提示的入口：目标续跑已经搬进 agentd
+  // （`apps/agentd/src/goal/prompts.ts` 在服务端拼），这里只剩它需要钉住。
   // 只要有人把这里改回同步版 findSystemPrompt，AGENTS.md 就会静默失效 —— 用源码断言钉住。
   const entries = [
-    { file: join(process.cwd(), 'src', 'features', 'agent', 'port', 'model.ts'), wantsCwd: false },
-    {
-      file: join(process.cwd(), 'src', 'features', 'agent', 'goal-continue.ts'),
-      wantsCwd: true
-    }
+    { file: join(process.cwd(), 'src', 'features', 'agent', 'port', 'model.ts'), wantsCwd: false }
   ]
 
   for (const entry of entries) {

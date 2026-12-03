@@ -14,9 +14,11 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::browser::state::BrowserState;
 use crate::browser::{agent, emulate, intercept, lifecycle, network};
+use crate::utils::agentd::{AgentdState};
 use crate::utils::terminal::{TerminalHub, resolve_agent_session_scoped};
 use cogito_core::tools::agents as agents_catalog;
 use cogito_core::tools::browser as browser_catalog;
+use cogito_core::tools::goal as goal_catalog;
 use cogito_core::tools::terminal as terminal_catalog;
 
 /// 子任务派发事件（渲染进程接活）：与 `shared/ipc/channels.ts` 的
@@ -39,7 +41,10 @@ const DEFAULT_SCROLL_PX: &str = "600";
 
 /// 名字是否归这里管（桥靠它决定「先试 app 工具，再落到数据库工具」）
 pub fn owns(name: &str) -> bool {
-    browser_catalog::owns(name) || terminal_catalog::owns(name) || agents_catalog::owns(name)
+    browser_catalog::owns(name)
+        || terminal_catalog::owns(name)
+        || agents_catalog::owns(name)
+        || goal_catalog::owns(name)
 }
 
 /// 执行；`None` 表示不认识这个名字。
@@ -68,6 +73,8 @@ pub async fn call(
         agents_catalog::SPAWN => agent_spawn(app, arguments, session).await,
         agents_catalog::WAIT => agent_wait(arguments).await,
         agents_catalog::RESULT => agent_result(arguments),
+        goal_catalog::GET => goal_get(app, session).await,
+        goal_catalog::UPDATE => goal_update(app, arguments, session).await,
         _ => return None,
     };
     Some(outcome)
@@ -601,6 +608,107 @@ fn agent_result(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+// ── 目标状态工具（调 agentd） ────────────────────────────────────────────────
+//
+// `cogito_goal_update` / `cogito_goal_get` 的状态真源在 agentd：这里只做
+// 「会话头 → threadID → agentd `/threads/:id/goal`」的转发。模型不能伪造 threadID，
+// 它只能决定 complete / blocked / paused 与理由。
+
+fn goal_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap_or_else(|error| {
+                log::warn!("构建 agentd 目标客户端失败，回退默认客户端: {error}");
+                reqwest::Client::new()
+            })
+    })
+}
+
+/// `x-cogito-session` 形如 `goose-acp:<threadID>`；去掉前缀就是 agentd 的线程 id。
+fn goal_thread_id(session: Option<&str>) -> Result<String, String> {
+    let raw = session
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "目标工具缺少会话绑定：只能由 agent 会话调用".to_string())?;
+    let thread = raw.strip_prefix("goose-acp:").unwrap_or(raw).trim();
+    if thread.is_empty() {
+        return Err("目标工具的会话绑定为空".to_string());
+    }
+    Ok(thread.to_string())
+}
+
+fn goal_endpoint(app: &AppHandle, thread: &str) -> Result<(reqwest::Url, String), String> {
+    let endpoint = app
+        .try_state::<AgentdState>()
+        .and_then(|state| state.endpoint())
+        .ok_or_else(|| "agentd 未就绪，无法读取/更新目标".to_string())?;
+    let base = endpoint.base_url.trim_end_matches('/');
+    let mut url = reqwest::Url::parse(&format!("{base}/threads"))
+        .map_err(|error| format!("agentd 地址不合法：{error}"))?;
+    url.path_segments_mut()
+        .map_err(|_| "agentd 地址不支持路径分段".to_string())?
+        .push(thread)
+        .push("goal");
+    Ok((url, endpoint.token))
+}
+
+async fn read_agentd_json(response: reqwest::Response) -> Result<Value, String> {
+    let status = response.status();
+    let text = response
+        .text()
+        .await
+        .map_err(|error| format!("读取 agentd 响应失败：{error}"))?;
+    if !status.is_success() {
+        return Err(format!("agentd 返回 {status}：{}", text.trim()));
+    }
+    serde_json::from_str(&text).map_err(|error| format!("agentd 响应不是合法 JSON：{error}"))
+}
+
+async fn goal_get(app: &AppHandle, session: Option<&str>) -> Result<Value, String> {
+    let thread = goal_thread_id(session)?;
+    let (url, token) = goal_endpoint(app, &thread)?;
+    let response = goal_client()
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|error| format!("读取目标失败：{error}"))?;
+    read_agentd_json(response).await
+}
+
+async fn goal_update(
+    app: &AppHandle,
+    arguments: &Value,
+    session: Option<&str>,
+) -> Result<Value, String> {
+    let status = text_arg(arguments, "status")
+        .ok_or_else(|| "缺少 status（complete / blocked / paused）".to_string())?;
+    if !matches!(status, "complete" | "blocked" | "paused") {
+        return Err("status 只能是 complete / blocked / paused".to_string());
+    }
+    let thread = goal_thread_id(session)?;
+    let (url, token) = goal_endpoint(app, &thread)?;
+    let mut body = json!({ "action": "transition", "status": status });
+    if let Some(summary) = text_arg(arguments, "summary") {
+        body["reason"] = json!(summary);
+    }
+    let response = goal_client()
+        .post(url)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|error| format!("更新目标失败：{error}"))?;
+    let snapshot = read_agentd_json(response).await?;
+    Ok(json!({
+        "goal": snapshot.get("goal").cloned().unwrap_or(Value::Null),
+        "tasks": snapshot.get("tasks").cloned().unwrap_or_else(|| json!([]))
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,5 +757,14 @@ mod tests {
             .unwrap_or("");
         assert!(output.starts_with("[terminal id=agent:D:\\\\work cwd=D:\\\\work isRunning=true]"));
         assert!(output.ends_with("done"));
+    }
+
+    #[test]
+    fn goal_session_strips_goose_acp_prefix() {
+        assert_eq!(goal_thread_id(Some("goose-acp:th-1")).unwrap(), "th-1");
+        // 没有前缀也接受：扩展 / 旧调用方可能直接给 threadID
+        assert_eq!(goal_thread_id(Some("th-2")).unwrap(), "th-2");
+        assert!(goal_thread_id(None).is_err());
+        assert!(goal_thread_id(Some("goose-acp:   ")).is_err());
     }
 }

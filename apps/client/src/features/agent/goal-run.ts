@@ -15,6 +15,7 @@
  */
 import type { ThreadMessage } from '@assistant-ui/react'
 import { useCallback, useSyncExternalStore } from 'react'
+import type { GoalStatus as AgentdGoalStatus } from '@cogito/agent-protocol/goal'
 
 import { findApprovalPolicy, readApprovalModeFor, writeApprovalModeFor } from '@/features/agent/approval'
 import { findRunSnapshot } from '@/features/agent/acp/run-state'
@@ -24,6 +25,7 @@ import {
   bindGoalRecovery,
   listGoals,
   readGoal,
+  removeGoal,
   saveGoal,
   subscribePlanStore
 } from '@/features/agent/plan-store'
@@ -513,6 +515,94 @@ function stopGoalRun(threadID?: string | null): void {
 }
 
 /**
+ * agentd 的六态 → 本地档案的五态。
+ *
+ * `usage_limited` 归 `paused`：本地没有「额度用尽」这个展示态，而它同样是「等人处理」。
+ */
+function toLocalGoalStatus(status: AgentdGoalStatus): GoalStatus {
+  switch (status) {
+    case 'active':
+      return 'running'
+    case 'complete':
+      return 'done'
+    case 'budget_limited':
+      return 'exhausted'
+    case 'blocked':
+      return 'interrupted'
+    default:
+      return 'paused'
+  }
+}
+
+/** 镜像只需要这几个字段：不 import 传输类型，避免 port 层反向依赖 */
+interface AgentdGoalMirror {
+  objective: string
+  status: AgentdGoalStatus
+  runID: string
+  turnBudget: number | null
+  turnsUsed: number
+}
+
+/**
+ * 把 agentd 的目标快照镜像进本地档案（`goal` 帧 / 启动回包都走这里）。
+ *
+ * 为什么还要本地档案：审批策略（`readGoalRun`）与右栏进度是**同步**读的，
+ * 而 agentd 是网络真源。镜像让「谁在无人值守地推进」这件事在两处保持一致：
+ * 真源在 agentd，展示与判定走本地投影。
+ *
+ * 两个细节：
+ * - `running` 时顺手把租约刷新到 `now + TTL` —— agentd 在跑就说明这不是崩溃残留，
+ *   否则任何一次 `hydrate()` 都会把正在进行的目标打成 `interrupted`（推进链断在半路）；
+ * - 终态交给 `finishGoalRun`，它负责恢复审批档 / 模式（启动时被抬成自动审批）。
+ */
+function applyGoalSnapshot(threadID: string, snapshot: { goal: AgentdGoalMirror | null }): void {
+  const id = threadID.trim()
+  if (!id) return
+  const incoming = snapshot.goal
+  if (!incoming) {
+    // agentd 说没有目标（clear 之后）：本地也跟着收掉，别留一个永远 running 的横幅
+    if (readGoal(id)) removeGoal(id)
+    return
+  }
+  const status = toLocalGoalStatus(incoming.status)
+  const record = readGoal(id)
+  if (!record) {
+    // 本地没行（重装 / 库重置）但 agentd 还在跑：补一行，让界面与审批判定都有依据
+    if (status !== 'running') return
+    saveGoal({
+      sessionID: id,
+      summary: incoming.objective.slice(0, SUMMARY_LIMIT),
+      detail: incoming.objective,
+      budget: Math.max(1, incoming.turnBudget ?? DEFAULT_BUDGET),
+      used: Math.max(0, incoming.turnsUsed),
+      status: 'running',
+      leaseRunID: incoming.runID,
+      leaseUntil: Date.now() + TURN_LEASE_MS
+    })
+    return
+  }
+  if (status === 'running') {
+    saveGoal({
+      sessionID: id,
+      status: 'running',
+      used: Math.max(0, incoming.turnsUsed),
+      budget: Math.max(1, incoming.turnBudget ?? record.budget),
+      leaseRunID: incoming.runID,
+      leaseUntil: Date.now() + TURN_LEASE_MS
+    })
+    return
+  }
+  if (status === 'interrupted') {
+    saveGoal({ sessionID: id, status: 'interrupted', leaseRunID: null, leaseUntil: null })
+    restoreGoalApproval(id, record.approvalBefore)
+    restoreGoalMode(id, record.modeBefore)
+    forgetGoalPrompt(id)
+    return
+  }
+  finishGoalRun(id, status)
+}
+
+/**
  * 记一轮完成，返回是否还有预算继续。
  *
  * 首轮由「开始执行」直接发出，不经过这里 —— 所以本轮结束时先自增再判断。
@@ -678,6 +768,7 @@ function buildContinuePrompt(run: GoalRun): string {
 export {
   advanceGoal,
   advanceGoalRun,
+  applyGoalSnapshot,
   beginGoalTurn,
   buildContinuePrompt,
   DEFAULT_BUDGET,
