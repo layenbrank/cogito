@@ -10,10 +10,6 @@ import { invalidateGalleryMarkerThumbs } from '@/features/magnetic-tiles/gallery
 type Leaf = 'root' | 'photos' | 'videos' | 'hidden'
 type Tab = 'library' | 'collections'
 
-interface GalleryItem extends GalleryAssetRow {
-  src: string
-}
-
 function kindOf(file: File): GalleryAssetRow['kind'] | null {
   if (file.type.startsWith('image/')) return 'photo'
   if (file.type.startsWith('video/')) return 'video'
@@ -33,9 +29,21 @@ export default function Gallery() {
   }
 
   useEffect(function () {
-    void reload().catch(function (error) {
-      console.error('[gallery] 读取失败', error)
-    })
+    // 读库是外部数据源：setState 只放在 Promise 回调里（effect 同步体不 setState）
+    let cancelled = false
+    database.galleryAsset
+      .orderBy('createdAt')
+      .reverse()
+      .toArray()
+      .then(function (next) {
+        if (!cancelled) updateRows(next)
+      })
+      .catch(function (error) {
+        console.error('[gallery] 读取失败', error)
+      })
+    return function () {
+      cancelled = true
+    }
   }, [])
 
   const items = useMemo(

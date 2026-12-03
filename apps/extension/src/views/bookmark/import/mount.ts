@@ -6,7 +6,7 @@ import { findSiteMark } from '@/features/magnetic-tile/mark.ts'
 
 type MountAs = 'navigation' | 'collection'
 
-type MountOptions = {
+interface MountOptions {
   mirrorID: string
   nodeIds: string[]
   as: MountAs

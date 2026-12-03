@@ -19,16 +19,9 @@ const SOURCE_NOTE: Record<WallpaperSource, string> = {
 }
 
 function StagePhoto(props: { frame: WallpaperFrame }) {
+  // 重置由父级 `key={frame.src}` 负责（key 变了组件重挂，state 自然回到初始值）
   const [src, updateSrc] = useState(props.frame.src)
   const [isBroken, onBroken] = useState(false)
-
-  useEffect(
-    function () {
-      updateSrc(props.frame.src)
-      onBroken(false)
-    },
-    [props.frame.src]
-  )
 
   if (isBroken) {
     return (
@@ -65,14 +58,7 @@ function FilmThumb(props: {
   const [isBroken, onBroken] = useState(false)
   const itemRef = useRef<HTMLDivElement>(null)
 
-  useEffect(
-    function () {
-      updateSrc(props.frame.thumb || props.frame.src)
-      onBroken(false)
-    },
-    [props.frame.src, props.frame.thumb]
-  )
-
+  // 重置由父级 `key={frame.src}` 负责（列表里已经这么传）
   useEffect(
     function () {
       if (!props.isSelected) return
@@ -121,39 +107,37 @@ function FilmThumb(props: {
 function WallpaperPage() {
   const [params, setParams] = useSearchParams()
   const [source, updateSource] = useState<WallpaperSource>('commons')
-  const [frames, updateFrames] = useState<readonly WallpaperFrame[]>(
+  // 图库与加载态都从「已加载的 source」派生：缓存命中不需要在 effect 里同步 setState
+  const [loadedShelf, setLoadedShelf] = useState<{
+    source: WallpaperSource
+    frames: readonly WallpaperFrame[]
+  } | null>(null)
+  const cachedShelf = useMemo(function () {
+    return findCachedWallpaperShelf(source)
+  }, [source])
+  const frames = useMemo(
     function () {
-      return findCachedWallpaperShelf('commons') ?? []
-    }
+      return loadedShelf?.source === source ? loadedShelf.frames : (cachedShelf ?? [])
+    },
+    [loadedShelf, source, cachedShelf]
   )
-  const [isLoading, updateLoading] = useState(function () {
-    return !findCachedWallpaperShelf('commons')
-  })
+  const isLoading = loadedShelf?.source !== source && !cachedShelf
 
   useEffect(
     function () {
+      if (findCachedWallpaperShelf(source)) return
       let cancelled = false
-      const cached = findCachedWallpaperShelf(source)
-      if (cached) {
-        updateFrames(cached)
-        updateLoading(false)
-        return
-      }
-
-      updateFrames([])
-      updateLoading(true)
       fetchWallpaperShelf(source)
         .then(function (loaded) {
           if (cancelled) return
           if (!loaded.length) console.warn('[wallpaper] 图库为空', source)
-          updateFrames(loaded.length ? loaded : source === 'nasa' ? WALLPAPER_FRAMES : [])
-          updateLoading(false)
+          const next = loaded.length ? loaded : source === 'nasa' ? WALLPAPER_FRAMES : []
+          setLoadedShelf({ source, frames: next })
         })
         .catch(function (error: unknown) {
           console.warn('[wallpaper] 图库加载失败', error)
           if (cancelled) return
-          updateFrames(source === 'nasa' ? WALLPAPER_FRAMES : [])
-          updateLoading(false)
+          setLoadedShelf({ source, frames: source === 'nasa' ? WALLPAPER_FRAMES : [] })
         })
 
       return function () {
@@ -218,7 +202,7 @@ function WallpaperPage() {
 
   return (
     <div className="relative size-full bg-signin-brand">
-      {selected ? <StagePhoto frame={selected} /> : null}
+      {selected ? <StagePhoto key={selected.src} frame={selected} /> : null}
 
       <div className="absolute left-4 top-4 z-10 flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-lg bg-background/90 px-2 py-1.5">
         <ToggleGroup

@@ -1,4 +1,5 @@
-import React, { lazy } from 'react'
+import type React from 'react';
+import { lazy } from 'react'
 
 const Bookmark = lazy(function () {
   return import('@/features/magnetic-tiles/bookmark/bookmark.tsx')

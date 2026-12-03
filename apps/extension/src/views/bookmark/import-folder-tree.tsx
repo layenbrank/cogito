@@ -38,15 +38,19 @@ function toggleFolderPath(
   const next = new Set(selectedFolders)
   if (checked) {
     next.add(path)
-    for (const existing of [...next]) {
+    // 只删：Set 迭代器允许边遍历边删当前项
+    for (const existing of next) {
       if (existing !== path && existing.startsWith(`${path}/`)) next.delete(existing)
     }
   } else {
     next.delete(path)
-    for (const existing of [...next]) {
+    // 只删：Set 迭代器允许边遍历边删当前项
+    for (const existing of next) {
       if (existing.startsWith(`${path}/`)) next.delete(existing)
     }
-    for (const existing of [...next]) {
+    // 这一轮会补回兄弟目录（next.add），必须遍历快照，否则新加的元素也会被遍历到
+    const parents = [...next]
+    for (const existing of parents) {
       if (!path.startsWith(`${existing}/`)) continue
       next.delete(existing)
       const parent = existing

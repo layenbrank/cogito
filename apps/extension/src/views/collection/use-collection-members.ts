@@ -3,7 +3,15 @@ import { useEffect, useState } from 'react'
 import { database } from '@/database/database.ts'
 import { notify } from '@/features/shell/notice-state.ts'
 
-function useCollectionMembers(currentId: string) {
+/** 显式用属性签名：hook 返回的是无 `this` 的普通函数，不是对象方法 */
+interface CollectionMembers {
+  title: string
+  magneticTiles: MagneticTile[]
+  onUpdateMagneticTiles: (next: MagneticTile[] | ((prev: MagneticTile[]) => MagneticTile[])) => void
+  reloadMembers: () => void
+}
+
+function useCollectionMembers(currentId: string): CollectionMembers {
   const [magneticTiles, onUpdateMagneticTiles] = useState<MagneticTile[]>([])
   const [title, onUpdateTitle] = useState('文件夹')
   const [membersToken, bumpMembersToken] = useState(0)
@@ -45,7 +53,8 @@ function useCollectionMembers(currentId: string) {
     title,
     magneticTiles,
     onUpdateMagneticTiles,
-    reloadMembers() {
+    // 用属性语法而不是方法语法：解构后调用不应丢 `this`（`unbound-method` 会报方法语法）
+    reloadMembers: function (): void {
       bumpMembersToken(function (value) {
         return value + 1
       })

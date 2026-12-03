@@ -112,7 +112,15 @@ function CollectionSurface(props: CollectionSurfaceProps) {
 
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-6 pb-8">
         {props.magneticTiles.length ? (
-          <Controller magneticTiles={props.magneticTiles} onPick={handlePick} onRemove={handleRemove} />
+          <Controller
+          magneticTiles={props.magneticTiles}
+          onPick={handlePick}
+          // onRemove 走的是异步（写库 + 通知），Controller 的签名是同步回调：
+          // 显式 void 掉 Promise，而不是把 async 函数当成同步回调传下去
+          onRemove={function (tileId: string) {
+            void handleRemove(tileId)
+          }}
+        />
         ) : (
           <div className="flex flex-col items-center justify-center gap-4 py-20 text-center">
             <div className="flex size-14 items-center justify-center rounded-2xl bg-muted/60 text-muted-foreground">

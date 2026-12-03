@@ -15,7 +15,7 @@ import { useState } from 'react'
 
 import styles from '@/views/calendar/day-grid.module.scss'
 
-type DayGridProps = {
+interface DayGridProps {
   selectDate: Dayjs
   panelDate: Dayjs
   markedDates: Set<string>

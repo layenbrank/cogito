@@ -3,12 +3,12 @@ import { normalizeUrl } from '@/views/bookmark/import/flatten'
 import { pruneImportRoots, type ImportNode } from '@/views/bookmark/import/prune'
 import type { DuplicateStrategy, ImportCommitResult } from '@/views/bookmark/import/types'
 
-type CommitProgress = {
+interface CommitProgress {
   percent: number
   label: string
 }
 
-type Counters = {
+interface Counters {
   inserted: number
   skipped: number
   updated: number

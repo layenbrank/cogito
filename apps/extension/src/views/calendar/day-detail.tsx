@@ -5,7 +5,7 @@ import type { Dayjs } from 'dayjs'
 
 import styles from '@/views/calendar/day-detail.module.scss'
 
-type DayDetailProps = {
+interface DayDetailProps {
   date: Dayjs
 }
 

@@ -15,7 +15,7 @@ import {
 import type { BookmarkNode } from '@/views/bookmark/import/types'
 import type { BookmarkSortKey, BookmarkViewMode } from '@/views/bookmark/view-prefs'
 
-type ExplorerProps = {
+interface ExplorerProps {
   roots: BookmarkNode[]
   selectedFolders: string[]
   onUpdateSelectedFolders: (paths: string[]) => void
@@ -112,15 +112,19 @@ function BookmarkExplorer(props: ExplorerProps) {
     const next = new Set(props.selectedFolders)
     if (checked) {
       next.add(path)
-      for (const existing of [...next]) {
+      // 只删：Set 迭代器允许边遍历边删当前项
+      for (const existing of next) {
         if (existing !== path && existing.startsWith(`${path}/`)) next.delete(existing)
       }
     } else {
       next.delete(path)
-      for (const existing of [...next]) {
+      // 只删：Set 迭代器允许边遍历边删当前项
+      for (const existing of next) {
         if (existing.startsWith(`${path}/`)) next.delete(existing)
       }
-      for (const existing of [...next]) {
+      // 这一轮会补回兄弟目录（next.add），必须遍历快照
+      const parents = [...next]
+      for (const existing of parents) {
         if (path.startsWith(`${existing}/`)) {
           next.delete(existing)
           const parent = existing

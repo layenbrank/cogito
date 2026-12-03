@@ -10,7 +10,7 @@ interface FlipDigitProps {
   className?: string
 }
 
-type FlipState = {
+interface FlipState {
   shown: number
   previous: number
   isFlipping: boolean

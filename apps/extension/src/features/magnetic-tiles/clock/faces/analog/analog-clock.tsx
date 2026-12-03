@@ -12,7 +12,7 @@ interface AnalogClockProps {
   className?: string
 }
 
-type TickGeom = {
+interface TickGeom {
   x1: number
   y1: number
   x2: number

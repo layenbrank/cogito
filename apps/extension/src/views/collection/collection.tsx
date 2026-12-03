@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 
 import { CollectionSurface } from '@/views/collection/surface.tsx'
@@ -15,15 +15,17 @@ export default function Collection() {
   const id = params.id?.trim() ?? ''
   const [stack, onUpdateStack] = useState<string[]>([id])
 
-  useEffect(
-    function () {
-      onUpdateStack([id])
-    },
-    [id]
-  )
+  // id 变了就把栈重置回它（渲染期调整 state，避免 effect 里同步 setState）
+  const [prevID, setPrevID] = useState(id)
+  if (prevID !== id) {
+    setPrevID(id)
+    onUpdateStack([id])
+  }
 
   const currentId = stack[stack.length - 1] || id
-  const { title, magneticTiles, onUpdateMagneticTiles, reloadMembers } = useCollectionMembers(currentId)
+  // 不拆解成员：`unbound-method` 会把“从对象里取出的函数”当成方法，
+  // 这里都是无 this 的普通函数 / useState setter，用成员访问最直观
+  const members = useCollectionMembers(currentId)
   const [isAddOpen, updateAddOpen] = useState(function () {
     return wantsAddOpen(searchParams)
   })
@@ -38,10 +40,10 @@ export default function Collection() {
       id={id}
       stack={stack}
       onUpdateStack={onUpdateStack}
-      title={title}
-      magneticTiles={magneticTiles}
-      onUpdateMagneticTiles={onUpdateMagneticTiles}
-      onReloadMembers={reloadMembers}
+      title={members.title}
+      magneticTiles={members.magneticTiles}
+      onUpdateMagneticTiles={members.onUpdateMagneticTiles}
+      onReloadMembers={members.reloadMembers}
       isAddOpen={isAddOpen}
       onUpdateAddOpen={updateAddOpen}
     />

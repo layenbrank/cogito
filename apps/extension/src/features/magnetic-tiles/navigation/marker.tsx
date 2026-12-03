@@ -1,6 +1,6 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@cogito/design/components/avatar'
 import clsx from 'clsx'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import {
   findNavigationIconSrc,
@@ -28,16 +28,10 @@ const SHAPE_RADIUS: Record<MarkerProps['shape'], string> = {
 export default function Marker(props: Props) {
   const label = findNavigationLabel(props.mark, props.title)
   const iconSrc = findNavigationIconSrc(props.mark, props.url)
-  const [isBroken, updateBroken] = useState(false)
+  // 记录「哪个图标加载失败」而不是布尔：图标变了自动恢复，不需要 effect 重置
+  const [brokenSrc, updateBrokenSrc] = useState<string | null>(null)
   const radius = SHAPE_RADIUS[props.shape]
-  const showsImage = Boolean(iconSrc) && !isBroken
-
-  useEffect(
-    function () {
-      updateBroken(false)
-    },
-    [iconSrc]
-  )
+  const showsImage = Boolean(iconSrc) && brokenSrc !== iconSrc
 
   return (
     <MagneticTile.Marker
@@ -63,7 +57,7 @@ export default function Marker(props: Props) {
             alt=""
             className={clsx('size-full rounded-none object-contain', radius)}
             onError={function () {
-              updateBroken(true)
+              updateBrokenSrc(iconSrc)
             }}
           />
         ) : null}

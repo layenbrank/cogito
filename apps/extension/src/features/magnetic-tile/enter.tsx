@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 
-type EnterValue = {
+interface EnterValue {
   isActive: boolean
   index: number
 }
@@ -12,7 +12,7 @@ const ENTER_IDLE: EnterValue = {
 
 const EnterContext = createContext<EnterValue>(ENTER_IDLE)
 
-type EnterProps = {
+interface EnterProps {
   children: ReactNode
   /** 装配序号。入场不再按序号错开，视口内的磁贴同时播放 */
   index?: number
@@ -42,5 +42,8 @@ function useEnter() {
   return useContext(EnterContext)
 }
 
+// Context 与 hook 必须和组件同文件（Provider/consumer 语义成对），
+// 牺牲的只是这一文件的 Fast Refresh 粒度：改 hook 会整体重挂，可接受。
+// eslint-disable-next-line react-refresh/only-export-components
 export { Enter, EnterContext, useEnter }
 export type { EnterProps, EnterValue }

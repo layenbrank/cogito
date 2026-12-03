@@ -14,7 +14,7 @@ import type { Reminder } from '@/stores/reminder'
 
 type AgendaKind = 'event' | 'reminder'
 
-type DayAgendaProps = {
+interface DayAgendaProps {
   date: Dayjs
   events: Calendar[]
   reminders: Reminder[]
@@ -25,7 +25,7 @@ type DayAgendaProps = {
   onRemoveReminder: (id: string) => Promise<void>
 }
 
-type AgendaItem = {
+interface AgendaItem {
   id: string
   kind: AgendaKind
   title: string

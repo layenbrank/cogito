@@ -9,7 +9,7 @@ type BoothBucket =
   | 'apps'
   | 'system'
 
-type BoothBucketOption = {
+interface BoothBucketOption {
   label: string
   value: BoothBucket
 }
@@ -84,7 +84,7 @@ type NavigateBucket =
   | 'learn'
   | 'design'
 
-type NavigateBucketOption = {
+interface NavigateBucketOption {
   label: string
   value: NavigateBucket
 }

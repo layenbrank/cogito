@@ -23,7 +23,7 @@ import {
   type BookmarkViewMode
 } from '@/views/bookmark/view-prefs'
 
-type BookmarkLibraryProps = {
+interface BookmarkLibraryProps {
   refreshToken: number
   onOpenImport: () => void
 }
@@ -36,28 +36,36 @@ function BookmarkLibrary(props: BookmarkLibraryProps) {
   const [roots, setRoots] = useState<BookmarkNode[]>([])
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([])
   const [isBusy, setBusy] = useState(false)
-  const [isLoading, setLoading] = useState(true)
+  // 加载态是派生的：用「已加载的 (mirror, token)」与当前值比较，
+  // 不必在 effect 里同步 setLoading（那会多一轮渲染）
+  const [loaded, setLoaded] = useState<{ mirrorID: string; token: number } | null>(null)
+  const isLoading = loaded?.mirrorID !== activeMirrorID || loaded?.token !== props.refreshToken
   const [viewMode, setViewMode] = useState<BookmarkViewMode>(readViewMode)
   const [sortKey, setSortKey] = useState<BookmarkSortKey>(readSortKey)
+
+  // 换镜像时清空多选（渲染期调整 state 是 React 官方模式）
+  const [prevMirrorID, setPrevMirrorID] = useState(activeMirrorID)
+  if (prevMirrorID !== activeMirrorID) {
+    setPrevMirrorID(activeMirrorID)
+    setSelectedNodeIds([])
+  }
 
   useEffect(
     function () {
       if (!activeMirrorID) return
       let cancelled = false
-      // 换镜像/导入后先进入加载态，避免闪空库
-      setLoading(true)
-      setSelectedNodeIds([])
+      const token = props.refreshToken
       void fetchBookmarkTree(activeMirrorID)
         .then(function (tree) {
           if (cancelled) return
           setRoots(tree)
-          setLoading(false)
+          setLoaded({ mirrorID: activeMirrorID, token })
         })
         .catch(function (error) {
           console.error(error)
           if (cancelled) return
           setRoots([])
-          setLoading(false)
+          setLoaded({ mirrorID: activeMirrorID, token })
           notify('加载书签库失败')
         })
       return function () {

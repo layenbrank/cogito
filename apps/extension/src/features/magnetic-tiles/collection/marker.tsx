@@ -21,15 +21,10 @@ type Props = Omit<MarkerProps, 'children'> & {
 }
 
 function PreviewCell(props: { item: CollectionPreview }) {
-  const [isBroken, onUpdateBroken] = useState(false)
-  const showsImage = Boolean(props.item.src) && !isBroken
-
-  useEffect(
-    function () {
-      onUpdateBroken(false)
-    },
-    [props.item.src]
-  )
+  // 记录「哪个 src 加载失败」而不是布尔：src 换了就自动回到可显示，
+  // 不需要 effect 里重置（prop 变化重置 state 会多一轮渲染）
+  const [brokenSrc, onUpdateBrokenSrc] = useState<string | null>(null)
+  const showsImage = Boolean(props.item.src) && brokenSrc !== props.item.src
 
   const cellStyle = {
     ...(props.item.surface ? { backgroundColor: props.item.surface } : null),
@@ -47,7 +42,7 @@ function PreviewCell(props: { item: CollectionPreview }) {
           className={styles.previewIcon}
           onError={function () {
             console.warn('[collection] 预览图加载失败:', props.item.src)
-            onUpdateBroken(true)
+            onUpdateBrokenSrc(props.item.src)
           }}
         />
       ) : (

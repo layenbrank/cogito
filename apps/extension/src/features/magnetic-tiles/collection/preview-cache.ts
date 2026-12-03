@@ -124,10 +124,11 @@ function invalidateCollectionMarkerPreviews(collectionId?: string) {
   }
   revisions.delete(collectionId)
   const prefix = `${collectionId}:`
-  for (const key of [...cache.keys()]) {
+  // Map 迭代器允许边遍历边删当前项（删除已访问的键不会跳过后面的键）
+  for (const key of cache.keys()) {
     if (key.startsWith(prefix)) cache.delete(key)
   }
-  for (const key of [...inflight.keys()]) {
+  for (const key of inflight.keys()) {
     if (key.startsWith(prefix)) inflight.delete(key)
   }
 }

@@ -1,7 +1,7 @@
 import { isFolderSelected, joinPath } from '@/views/bookmark/import/tree'
 import type { BookmarkNode } from '@/views/bookmark/import/types'
 
-type ImportNode = {
+interface ImportNode {
   title: string
   url?: string
   children?: ImportNode[]

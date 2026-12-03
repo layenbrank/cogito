@@ -33,7 +33,7 @@ export function isDarkTheme(theme: ThemeName, prefersDark: boolean): boolean {
 
 export { bootstrapAppearance }
 
-export async function writeTheme(theme: ThemeName): Promise<void> {
+export function writeTheme(theme: ThemeName): void {
   writeAppearance({ mode: theme })
   publish(theme)
 }

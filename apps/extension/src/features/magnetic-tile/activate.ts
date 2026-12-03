@@ -16,7 +16,7 @@ const PAGE: Partial<Record<MagneticTile.Component, string>> = {
 }
 
 /** 双击磁贴：网址交给浏览器，已有页面走 hash 路由。 */
-async function activateTile(tile: Tile): Promise<void> {
+function activateTile(tile: Tile): void {
   if (tile.component === 'navigation') {
     const url = tile.url?.trim()
     if (!url) {

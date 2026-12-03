@@ -1,13 +1,13 @@
 type SectionKey = 'general' | 'appearance' | 'account' | 'capture' | 'shortcuts' | 'diagnostics'
 
-type NavMeta = {
+interface NavMeta {
   key: SectionKey
   icon: string
   label: string
   isDisabled?: boolean
 }
 
-type SlideMotionOptions = {
+interface SlideMotionOptions {
   isReducedMotion: boolean
   offset?: number
   axis?: 'x' | 'y'

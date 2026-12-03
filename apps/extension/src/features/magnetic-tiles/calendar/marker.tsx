@@ -12,7 +12,7 @@ import { useReminderStore } from '@/stores/reminder'
 
 type Props = Omit<MarkerProps, 'children'>
 
-type DayInfo = {
+interface DayInfo {
   weekday: string
   day: string
   monthLabel: string
@@ -31,7 +31,7 @@ type DayInfo = {
   iso: string
 }
 
-type VisibleFields = {
+interface VisibleFields {
   showFullYearMonth: boolean
   showLunar: boolean
   showHoliday: boolean
@@ -48,7 +48,7 @@ type VisibleFields = {
   agendaLimit: number
 }
 
-type AgendaItem = {
+interface AgendaItem {
   id: string
   kind: 'event' | 'reminder'
   title: string
