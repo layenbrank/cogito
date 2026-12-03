@@ -51,7 +51,7 @@ P5 逐项对照了被删掉的 `acp/session.ts`（2400+ 行），每项只有两
 | 设置面（extensions/providers/diagnostics/defaults） | ✅ 已实现 | `/goose/{providers,extensions,diagnostics,defaults,sessions}` 透传 |
 | MCP 工具面 | ✅ 已实现 | 由**会话创建方**（前端）在 `session/new` 时给出，agentd 只落进 state |
 | 子代理（`subagent` 工具） | ✅ 已实现 | 调度侧在渲染进程（`agent://subagent-spawn` → `acp/subagent.ts`），子任务走 `port/session.ts` 的 `runThreadPrompt`（R2 起内部就是共享的 `runTurn`），只换传输不改职责 |
-| goal 自驱续跑 | ✅ 已实现 | 仍在渲染侧租约（`goal-run.ts`），未搬进 graph 循环 —— 见下 |
+| goal 目标模式 | ⏳ 迁移中 | 状态机与驱动循环已在 agentd（`apps/agentd/src/goal/`，ADR [`agent-goal-mode.md`](../../decisions/agent-goal-mode.md)）；渲染侧 `goal-run.ts` 尚未删除，`cogito_goal_update` 已能写 agentd 的真源 |
 | 取消 / 停止按钮 | ✅ 已实现 | `POST /threads/:id/cancel` → ACP `session/cancel` → abort 图 |
 
 **关于子代理为什么不算「硬冲突」**：计划里担心「goose 不在渲染侧后这条链断了」。实际链路是
@@ -60,9 +60,11 @@ goose 本来就在进程外，渲染侧从来只负责**接活**，而接活那�
 `port/session.ts` 的 `runThreadPrompt` —— 换的是传输，不是职责。所以既不需要改 subgraph，
 也不需要禁用工具。
 
-**关于 goal 自驱续跑没搬进 graph**：搬到图里能换来「关掉窗口也继续跑」，但要重写租约、幂等与
-中断恢复，且现有实现有 `readGoalRun` 作为「无人值守」的证据被审批策略读取。当前判断是
-**不搬**：等功能面稳定后再单独做，届时以 subgraph 形式接，而不是再复制一套循环。
+**关于 goal 自驱续跑（原判断已被推翻）**：早期结论是「不搬」——理由是要重写租约、幂等与中断恢复。
+实际搬迁后发现真正的问题不是租约，而是**完成信号**：正文标记 `GOAL_DONE` 在模型解释
+「为什么没完成」时也会出现，一次误判就把目标钉在 done。现在改成：状态机在 agentd、
+完成/阻塞由模型调 `cogito_goal_update` 表达、循环每轮复用 `executeRun`（不复制执行链路）。
+详见 [`agent-goal-mode.md`](../../decisions/agent-goal-mode.md)。
 
 ### 2.1 审批分三层，一层都不能缺
 

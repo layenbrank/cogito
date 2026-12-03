@@ -130,6 +130,7 @@
 | [agent-approval-service.md](./decisions/agent-approval-service.md)               | 审批与追问升级为一等持久请求：状态机、重放、幂等结案、多客户端广播                                  |
 | [agent-run-state-machine.md](./decisions/agent-run-state-machine.md)             | run 状态机收敛为单一实现：`runTurn` 上提到 `@cogito/agent-runtime`                                  |
 | [agent-policy-enforcement.md](./decisions/agent-policy-enforcement.md)           | 策略与执行分离：硬禁用不可被公开接口撤销，agentd 侧工具闸门与输入校验                               |
+| [agent-goal-mode.md](./decisions/agent-goal-mode.md)                             | 目标模式：状态机与驱动循环搬进 agentd，完成由 `cogito_goal_update` 工具信号决定                     |
 | [knowledge-wiki-editor-first.md](./decisions/knowledge-wiki-editor-first.md)     | 知识库：staging-only 写入、一页一概念、15 种内置 type、index 收敛到 Rust；编辑器优先布局（D1–D24） |
 
 ## 调试入口
