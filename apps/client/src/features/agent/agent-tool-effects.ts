@@ -18,11 +18,21 @@ import { stripServerPrefix } from '@cogito/agent-protocol/policy'
 
 /** 工具名（已剥 server 前缀）→ 是否只读 */
 let effects: ReadonlyMap<string, boolean> | null = null
-let loading: Promise<void> | null = null
+let loading: Promise<boolean> | null = null
+/**
+ * 预热状态（诊断用）。
+ *
+ * `failed` 不是终态：下一次 `ensureToolEffects()` 会再试一次。启动时桥可能还没就绪，
+ * 一次失败后如果永远不再试，整个进程都会退回「按名字分词」——`cogito_code_impact`
+ * 这类真只读工具在计划模式下会被判成写并直接 `reject_once`，模型收不到证据就停笔。
+ */
+let status: 'idle' | 'loading' | 'ready' | 'failed' = 'idle'
+let lastError: unknown = null
 
-async function ensureToolEffects(): Promise<void> {
-  if (effects) return
+async function ensureToolEffects(): Promise<boolean> {
+  if (effects) return true
   if (!loading) {
+    status = 'loading'
     loading = GET_AGENT_TOOL_CATALOG()
       .then(function (rows) {
         const map = new Map<string, boolean>()
@@ -30,16 +40,30 @@ async function ensureToolEffects(): Promise<void> {
           map.set(stripServerPrefix(row.name), row.effect === 'read')
         }
         effects = map
+        status = 'ready'
+        lastError = null
+        return true
       })
       .catch(function (error: unknown) {
-        // 拿不到目录只是回退到名字启发式，不该让任何流程失败
+        // 拿不到目录只是回退到名字启发式，不该让任何流程失败；下一次运行前会重试
+        status = 'failed'
+        lastError = error
         console.warn('[agent/tool-effects] 读取工具目录失败，回退按名字判断:', error)
+        return false
       })
       .finally(function () {
         loading = null
       })
   }
   return loading
+}
+
+function readToolEffectsStatus(): 'idle' | 'loading' | 'ready' | 'failed' {
+  return status
+}
+
+function readToolEffectsError(): unknown {
+  return lastError
 }
 
 /**
@@ -59,6 +83,14 @@ function readToolReadOnly(toolName: string): boolean | null | undefined {
 /** 测试 / 重置用：丢掉缓存（不动 Rust 侧） */
 function resetToolEffects(): void {
   effects = null
+  status = 'idle'
+  lastError = null
 }
 
-export { ensureToolEffects, readToolReadOnly, resetToolEffects }
+export {
+  ensureToolEffects,
+  readToolEffectsError,
+  readToolEffectsStatus,
+  readToolReadOnly,
+  resetToolEffects
+}
