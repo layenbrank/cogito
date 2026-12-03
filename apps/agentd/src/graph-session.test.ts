@@ -10,9 +10,9 @@
 import { MemorySaver } from '@langchain/langgraph-checkpoint'
 import { describe, expect, it } from 'vitest'
 
-import { createGooseGraph, isStaleSession } from './graph'
+import { compileGooseGraph, isStaleSession } from './graph'
+import type { GooseSupervisorPort } from './graph'
 import type { GooseAcpClient } from './goose/client'
-import type { GooseSupervisor } from './goose/supervisor'
 
 interface FakeTurn {
   /** 本次 prompt 要吐的正文 */
@@ -26,12 +26,14 @@ interface FakeTurn {
  * `failOnce` 用来模拟「goose 重启后旧 session 不存在」。
  */
 function buildFakeGoose(script: FakeTurn[]): {
-  supervisor: GooseSupervisor
+  supervisor: GooseSupervisorPort
   newSessions: string[]
   prompts: { sessionId: string; text: string }[]
+  requests: { method: string; params: unknown }[]
 } {
   const newSessions: string[] = []
   const prompts: { sessionId: string; text: string }[] = []
+  const requests: { method: string; params: unknown }[] = []
   const listeners = new Set<(sessionId: string, update: unknown) => void>()
   let sessionSeq = 0
   let turnIndex = 0
@@ -71,7 +73,8 @@ function buildFakeGoose(script: FakeTurn[]): {
     cancel: function () {
       return Promise.resolve()
     },
-    request: function () {
+    request: function (method: string, params: unknown) {
+      requests.push({ method, params })
       return Promise.resolve({})
     },
     onSessionUpdate: function (listener: (sessionId: string, update: unknown) => void) {
@@ -80,8 +83,10 @@ function buildFakeGoose(script: FakeTurn[]): {
         listeners.delete(listener)
       }
     },
+    onPermissionRequest: function () {},
+    onElicitationRequest: function () {},
     close: function () {}
-  } as unknown as GooseAcpClient
+  } satisfies GooseAcpClient
 
   const supervisor = {
     start: function () {
@@ -99,15 +104,15 @@ function buildFakeGoose(script: FakeTurn[]): {
     snapshot: function () {
       return { state: 'ready' as const, restarts: 0 }
     }
-  } satisfies GooseSupervisor
+  } satisfies GooseSupervisorPort
 
-  return { supervisor, newSessions, prompts }
+  return { supervisor, newSessions, prompts, requests }
 }
 
 describe('goose 图的会话复用', function () {
   it('第二轮复用第一轮的 session，不再 session/new', async function () {
     const fake = buildFakeGoose([{ reply: '第一轮' }, { reply: '第二轮' }])
-    const graph = createGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
     const config = { configurable: { thread_id: 'thread-a' } }
 
     const first = await graph.invoke({ prompt: '你好', cwd: '/w' }, config)
@@ -127,7 +132,7 @@ describe('goose 图的会话复用', function () {
 
   it('cwd 变化时重开会话（否则工具继续在旧目录读写）', async function () {
     const fake = buildFakeGoose([{ reply: 'first' }, { reply: 'second' }])
-    const graph = createGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
     const config = { configurable: { thread_id: 'thread-cwd' } }
 
     await graph.invoke({ prompt: 'first', cwd: '/w1' }, config)
@@ -139,7 +144,7 @@ describe('goose 图的会话复用', function () {
   it('新建与复用会话都会调用 onSession 登记', async function () {
     const fake = buildFakeGoose([{ reply: 'a' }, { reply: 'b' }])
     const seen: Array<{ threadID: string; sessionId: string }> = []
-    const graph = createGooseGraph({
+    const graph = compileGooseGraph({
       supervisor: fake.supervisor,
       checkpointer: new MemorySaver(),
       onSession: function (threadID, sessionId) {
@@ -163,7 +168,7 @@ describe('goose 图的会话复用', function () {
       { reply: '', failWith: 'session not found: -32002' },
       { reply: '重开后' }
     ])
-    const graph = createGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
     const config = { configurable: { thread_id: 'thread-b' } }
 
     await graph.invoke({ prompt: 'first', cwd: '/w' }, config)
@@ -183,7 +188,7 @@ describe('goose 图的会话复用', function () {
 
   it('MCP 配置变了（app 重启换了桥端口）就重开会话，不沿用旧工具面', async function () {
     const fake = buildFakeGoose([{ reply: '第一轮' }, { reply: '第二轮' }])
-    const graph = createGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
     const config = { configurable: { thread_id: 'thread-c' } }
     const servers = function (url: string) {
       return [
@@ -212,7 +217,7 @@ describe('goose 图的会话复用', function () {
 
   it('MCP 配置没变时继续复用（指纹稳定，不白丢上下文）', async function () {
     const fake = buildFakeGoose([{ reply: '第一轮' }, { reply: '第二轮' }])
-    const graph = createGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
     const config = { configurable: { thread_id: 'thread-d' } }
     const servers = [
       {
@@ -243,6 +248,64 @@ describe('goose 图的会话复用', function () {
     )
 
     expect(second.sessionId).toBe('session-1')
+    expect(fake.newSessions).toEqual(['session-1'])
+  })
+})
+
+/**
+ * 权限档（mode）必须在**每一轮**下发到 goose 的 `configOptions.mode`。
+ *
+ * 用 `session/set_mode` 是错的：goose 对那个方法宽容返回 `{}` 但状态不变
+ * （实测：设 approve 后 write 仍直接执行）。这里锁住三件事：
+ * 1. 走 `session/set_config_option`，`configId='mode'`；
+ * 2. 不传 mode 时不下发（沿用 goose 当前档，避免把 `undefined` 写成某个值）；
+ * 3. 复用会话时**仍然**下发 —— 用户中途换档必须立刻生效，不能只认首轮。
+ */
+describe('权限档下发（mode → goose configOption）', function () {
+  function setConfigCalls(fake: { requests: { method: string; params: unknown }[] }) {
+    return fake.requests.filter(function (call) {
+      return call.method === 'session/set_config_option'
+    })
+  }
+
+  it('首轮按 mode 下发 session/set_config_option', async function () {
+    const fake = buildFakeGoose([{ reply: 'ok' }])
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const config = { configurable: { thread_id: 'mode-a' } }
+
+    await graph.invoke({ prompt: 'x', cwd: '/w', mode: 'approve' }, config)
+
+    expect(setConfigCalls(fake)).toEqual([
+      {
+        method: 'session/set_config_option',
+        params: { sessionId: 'session-1', configId: 'mode', value: 'approve' }
+      }
+    ])
+  })
+
+  it('没传 mode 就不下发（沿用 goose 当前档）', async function () {
+    const fake = buildFakeGoose([{ reply: 'ok' }])
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const config = { configurable: { thread_id: 'mode-b' } }
+
+    await graph.invoke({ prompt: 'x', cwd: '/w' }, config)
+
+    expect(setConfigCalls(fake)).toEqual([])
+  })
+
+  it('复用会话时换档：第二轮按新值再下发一次', async function () {
+    const fake = buildFakeGoose([{ reply: 'a' }, { reply: 'b' }])
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const config = { configurable: { thread_id: 'mode-c' } }
+
+    await graph.invoke({ prompt: 'first', cwd: '/w', mode: 'approve' }, config)
+    await graph.invoke({ prompt: 'second', cwd: '/w', mode: 'smart_approve' }, config)
+
+    const values = setConfigCalls(fake).map(function (call) {
+      return (call.params as { value: string }).value
+    })
+    expect(values).toEqual(['approve', 'smart_approve'])
+    // 两轮同一个 goose 会话
     expect(fake.newSessions).toEqual(['session-1'])
   })
 })

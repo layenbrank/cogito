@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { openDb } from './db'
-import { createRunEventStore } from './event-store'
+import { RunEventStore } from './event-store'
 
-function makeStore(): { db: ReturnType<typeof openDb>; store: ReturnType<typeof createRunEventStore> } {
+function makeStore(): { db: ReturnType<typeof openDb>; store: RunEventStore } {
   const db = openDb(':memory:')
-  return { db, store: createRunEventStore(db) }
+  return { db, store: new RunEventStore(db) }
 }
 
 describe('run event store', function () {

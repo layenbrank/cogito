@@ -50,11 +50,6 @@ interface MetricsSnapshot {
   uptimeMs: number
 }
 
-interface Metrics {
-  inc(name: MetricName, by?: number): void
-  snapshot(): MetricsSnapshot
-}
-
 interface LogFields {
   threadID?: string
   runID?: string
@@ -65,42 +60,46 @@ interface LogFields {
   [key: string]: unknown
 }
 
-interface Observability {
-  metrics: Metrics
-  /** 结构化一行：`AGENTD_EVENT {"event":"…","at":"…",…}` */
-  event(name: string, fields?: LogFields): void
-}
+/** 计数器：只增不减，用于 `/admin/metrics` 与日志里的告警判断 */
+class Metrics {
+  private readonly counters: Record<string, number> = {}
+  private readonly lastAt: Record<string, number> = {}
+  private readonly startedAt: number
 
-function createMetrics(startedAt = Date.now()): Metrics {
-  const counters: Record<string, number> = {}
-  const lastAt: Record<string, number> = {}
-  for (const name of METRIC_NAMES) counters[name] = 0
+  constructor(startedAt = Date.now()) {
+    this.startedAt = startedAt
+    for (const name of METRIC_NAMES) this.counters[name] = 0
+  }
 
-  return {
-    inc: function (name: MetricName, by = 1): void {
-      counters[name] = (counters[name] ?? 0) + by
-      lastAt[name] = Date.now()
-    },
-    snapshot: function (): MetricsSnapshot {
-      return {
-        counters: { ...counters },
-        lastAt: { ...lastAt },
-        uptimeMs: Date.now() - startedAt
-      }
+  inc(name: MetricName, by = 1): void {
+    this.counters[name] = (this.counters[name] ?? 0) + by
+    this.lastAt[name] = Date.now()
+  }
+
+  snapshot(): MetricsSnapshot {
+    return {
+      counters: { ...this.counters },
+      lastAt: { ...this.lastAt },
+      uptimeMs: Date.now() - this.startedAt
     }
   }
 }
 
-function createObservability(): Observability {
-  const metrics = createMetrics()
-  return {
-    metrics,
-    event: function (name: string, fields?: LogFields): void {
-      // JSON.stringify 自己会处理 undefined（丢掉该键），所以调用方不必清理
-      console.log(`AGENTD_EVENT ${JSON.stringify({ event: name, at: new Date().toISOString(), ...fields })}`)
-    }
+/** 观测面：计数器 + 结构化事件行（`AGENTD_EVENT {...}`，由客户端日志采集解析） */
+class Observability {
+  readonly metrics: Metrics
+
+  constructor() {
+    this.metrics = new Metrics()
+  }
+
+  event(name: string, fields?: LogFields): void {
+    // JSON.stringify 自己会处理 undefined（丢掉该键），所以调用方不必清理
+    console.log(
+      `AGENTD_EVENT ${JSON.stringify({ event: name, at: new Date().toISOString(), ...fields })}`
+    )
   }
 }
 
-export { METRIC_NAMES, createMetrics, createObservability }
-export type { LogFields, MetricName, Metrics, MetricsSnapshot, Observability }
+export { METRIC_NAMES, Metrics, Observability }
+export type { LogFields, MetricName, MetricsSnapshot }

@@ -5,21 +5,23 @@
  * 不做「先探测空闲端口再传进来」那种有 TOCTOU 的方案。
  */
 
-import { createAgentServer } from './agent-server'
-import { createApprovalHub } from './approvals'
-import { createSqliteSaver } from './checkpointer'
+import { assembleAgentServer } from './agent-server'
+import { Lifecycle } from './bootstrap/lifecycle'
+import { ApprovalHub } from './approvals'
+import { SqliteSaver } from './checkpointer'
 import { readConfig } from './config'
 import { openDb } from './db'
-import { createElicitationHub } from './elicitations'
-import { createEventHub } from './events'
-import { createRunEventStore } from './event-store'
-import { createGateStore } from './gate-store'
-import { createGooseGraph } from './graph'
-import { createGooseSupervisor } from './goose/supervisor'
-import { createObservability } from './observability'
-import { SERVICE_NAME, createApp } from './server'
+import { ElicitationHub } from './elicitations'
+import { EventHub } from './events'
+import { RunEventStore } from './event-store'
+import { GateStore } from './gate-store'
+import { compileGooseGraph } from './graph'
+import { GoalStore } from './goal-store'
+import { GooseSupervisor } from './goose/supervisor'
+import { Observability } from './observability'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
-import { createSessionRegistry } from './session-registry'
+import { SessionRegistry } from './session-registry'
 
 const STARTED_AT = Date.now()
 const SHUTDOWN_TIMEOUT_MS = 5_000
@@ -111,32 +113,39 @@ async function bootstrap(): Promise<void> {
   }
 
   const db = openDb(config.dbPath)
+  // 关停顺序：登记顺序的反序（db 最早登记 → 最后关），规则见 `bootstrap/lifecycle`
+  const lifecycle = new Lifecycle()
+  lifecycle.register('db', function () {
+    db.close()
+  })
+  // 目标状态真源：预算 / 已用轮次与 token / 任务 DAG / 决策幂等键
+  const goals = new GoalStore(db)
 
   // 事件日志与 gate 请求都落库：内存只服务实时尾部与当前进程的 waiter
-  const eventStore = createRunEventStore(db)
-  const gateStore = createGateStore(db)
+  const eventStore = new RunEventStore(db)
+  const gateStore = new GateStore(db)
   // 上一进程残留的 pending 一定无人回执（goose 随之退出），启动时统一作废
   const staleGates = gateStore.cancelPending()
 
   // 计数器 + 结构化日志：单进程侧车，自己数一会儿就够了，不引 OTel
-  const observability = createObservability()
+  const observability = new Observability()
 
   // 工具审批闸门：goose 的 `session/request_permission` 挂在这里等用户回执
-  const approvals = createApprovalHub({
+  const approvals = new ApprovalHub({
     store: gateStore,
     onTimeout: function () {
       observability.metrics.inc('approvals.timeout')
     }
   })
   // 结构化追问（`elicitation/create`）：与审批同构，但回执是 `{action, content?}`
-  const elicitations = createElicitationHub({
+  const elicitations = new ElicitationHub({
     store: gateStore,
     onTimeout: function () {
       observability.metrics.inc('elicitations.timeout')
     }
   })
   // 会话事件流：持久日志 + 内存热尾；前端靠它渲染正文与工具卡
-  const events = createEventHub({
+  const events = new EventHub({
     store: eventStore,
     onStoreError: function (error) {
       // 降级为纯内存：继续跑，但明确告警（补发不再完整）
@@ -160,10 +169,10 @@ async function bootstrap(): Promise<void> {
   }, EVENT_PRUNE_INTERVAL_MS)
   pruneTimer.unref()
   // thread → session：首轮取消要在 checkpoint 落盘前拿到 sessionId
-  const sessions = createSessionRegistry()
+  const sessions = new SessionRegistry()
 
   // 内层 goose：没配 GOOSE_PATH_ROOT 就不托管（CI / 单测场景）
-  const supervisor = createGooseSupervisor({
+  const supervisor = new GooseSupervisor({
     binary: config.gooseBinary ?? 'goose',
     pathRoot: config.goosePathRoot,
     baseEnv: process.env,
@@ -182,10 +191,14 @@ async function bootstrap(): Promise<void> {
     await supervisor.start()
   }
 
-  const agentServer = createAgentServer({
-    graph: createGooseGraph({
+  lifecycle.register('supervisor', function () {
+    return supervisor.stop()
+  })
+
+  const agentServer = assembleAgentServer({
+    graph: compileGooseGraph({
       supervisor,
-      checkpointer: createSqliteSaver(db),
+      checkpointer: new SqliteSaver(db),
       approvals,
       elicitations,
       events,
@@ -201,6 +214,7 @@ async function bootstrap(): Promise<void> {
     elicitations,
     events,
     sessions,
+    goals,
     validation: {
       allowedRoots: config.allowedRoots,
       mcpAllowedCommands: config.mcpAllowedCommands,
@@ -232,6 +246,10 @@ async function bootstrap(): Promise<void> {
     }
   })
 
+  lifecycle.register('agent-server', function () {
+    return agentServer.stop()
+  })
+
   const status = function (): AgentdStatus {
     const goose = supervisor.snapshot()
     return {
@@ -246,25 +264,13 @@ async function bootstrap(): Promise<void> {
   }
 
   async function disposeAll(exitCode = 0): Promise<void> {
-    // 先把待审批/待追问全部结掉，免得有请求挂在半空
+    // 先把待审批/待追问全部结掉，免得有请求挂在半空（闸门在 supervisor 之后关，所以先收票据）
     approvals.cancelAll()
     elicitations.cancelAll()
     clearInterval(pruneTimer)
-    try {
-      await supervisor.stop()
-    } catch {
-      // 关 goose 失败不该盖住正常退出
-    }
-    try {
-      await agentServer.stop()
-    } catch {
-      // 关协议运行时失败同理
-    }
-    try {
-      db.close()
-    } catch {
-      // 关库失败不该盖住正常退出
-    }
+    // 逆序关停：http → 图/轮次 → supervisor → db；失败只记标签，不阻断
+    const failures = await lifecycle.disposeAll()
+    if (failures.length > 0) log('AGENTD_DISPOSE_FAILED', { failed: failures.join(',') })
     process.exit(exitCode)
   }
 
@@ -291,7 +297,7 @@ async function bootstrap(): Promise<void> {
     }, 200).unref()
   }
 
-  const app = createApp({
+  const app = httpApp({
     token: config.token,
     status,
     onShutdown: function () {

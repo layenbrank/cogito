@@ -92,4 +92,47 @@ describe('openDb', function () {
     })
     expect(stale).toEqual([])
   })
+
+  /**
+   * 只查表名存在是不够的：仓库约定「不写升级迁移，改完直接重置」，
+   * 于是加一列的改动在旧库上表现为「表都在、列少一个」，只看对象名会放行，
+   * 之后每条 INSERT 都撞 `no such column`。
+   */
+  it('旧库缺列（对象名齐全）时同样隔离重建', function () {
+    const dir = makeDir()
+    const file = join(dir, 'agentd.db')
+
+    const old = new DatabaseSync(file)
+    old.exec('CREATE TABLE _migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);')
+    old.exec("INSERT INTO _migrations (version, applied_at) VALUES (1, '2026-01-01T00:00:00.000Z');")
+    // 除 run_events 少 run_id 外，其余对象按当前脚本建（简化：只要对象名在就算「表齐」）
+    old.exec(
+      'CREATE TABLE run_events (thread_id TEXT NOT NULL, epoch TEXT NOT NULL,' +
+        ' seq INTEGER NOT NULL, kind TEXT NOT NULL, payload TEXT, created_at INTEGER NOT NULL,' +
+        ' PRIMARY KEY (thread_id, epoch, seq));'
+    )
+    old.exec(
+      'INSERT INTO run_events VALUES (\'t-old\', \'e\', 1, \'update\', \'{}\', 1);'
+    )
+    old.close()
+
+    const db = openDb(file)
+    try {
+      const columns = db
+        .all<{ name: string }>('PRAGMA table_info(run_events)')
+        .map(function (row) {
+          return row.name
+        })
+      expect(columns).toContain('run_id')
+      // 隔离而不是就地兼容：旧行不该留下
+      expect(db.get('SELECT COUNT(*) AS n FROM run_events')).toEqual({ n: 0 })
+      expect(
+        readdirSync(dir).filter(function (name) {
+          return name.includes('.stale-')
+        }).length
+      ).toBeGreaterThan(0)
+    } finally {
+      db.close()
+    }
+  })
 })

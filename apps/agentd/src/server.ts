@@ -15,6 +15,11 @@ import { timingSafeEqual } from 'node:crypto'
 
 import express from 'express'
 import type { Express, NextFunction, Request, Response } from 'express'
+import type { Logger } from 'pino'
+
+import { sendError } from './http/errors'
+import { errorHandler } from './http/middleware/error-handler'
+import { childLogger } from './infrastructure/observability/logger'
 
 const SERVICE_NAME = 'cogito-agentd'
 
@@ -40,6 +45,8 @@ interface ServerDeps {
   metrics?: () => unknown
   /** 管理面之后挂 Agent Protocol 路由（skeinRouter 等） */
   mount?: (app: Express) => void
+  /** 兜底错误中间件用的日志器；不传时用默认配置的 `http` 子日志器 */
+  logger?: Logger | null
 }
 
 function sameSecret(actual: string, expected: string): boolean {
@@ -98,14 +105,14 @@ function bearerAuth(token: string) {
   return function (req: Request, res: Response, next: NextFunction): void {
     const header = req.get('authorization') ?? ''
     if (!sameSecret(header, expected)) {
-      res.status(401).json({ error: 'unauthorized' })
+      sendError(res, 'unauthorized', 'token 不对')
       return
     }
     next()
   }
 }
 
-function createApp(deps: ServerDeps): Express {
+function httpApp(deps: ServerDeps): Express {
   const app = express()
   app.disable('x-powered-by')
   // CORS 必须在鉴权**之前**：预检请求不带 token
@@ -155,11 +162,15 @@ function createApp(deps: ServerDeps): Express {
   deps.mount?.(app)
 
   app.use(function (_req: Request, res: Response) {
-    res.status(404).json({ error: 'not_found' })
+    sendError(res, 'not_found', '没有这个路径')
   })
+
+  // 兜底：任何没被路由自己接住的异常都在这里变成 JSON，而不是 Express 默认的 HTML 堆栈。
+  // 必须注册在最后（Express 只往**出错点之后**找错误中间件）。
+  app.use(errorHandler(deps.logger ?? childLogger({ module: 'http' })))
 
   return app
 }
 
-export { SERVICE_NAME, bearerAuth, cors, createApp, sameSecret }
+export { SERVICE_NAME, bearerAuth, cors, httpApp, sameSecret }
 export type { AgentdStatus, GooseState, ServerDeps }

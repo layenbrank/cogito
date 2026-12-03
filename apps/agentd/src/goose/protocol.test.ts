@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { createLineSplitter, isIncomingRequest, parseMessage } from './protocol'
+import { LineSplitter, isIncomingRequest, parseMessage } from './protocol'
 
-describe('createLineSplitter', function () {
+describe('new LineSplitter', function () {
   it('按 \\n 切分，丢弃空行，并容忍 CRLF', function () {
-    const splitter = createLineSplitter()
+    const splitter = new LineSplitter()
     expect(splitter.push('{"a":1}\n\n{"b":2}\r\n')).toEqual(['{"a":1}', '{"b":2}'])
   })
 
   it('半行留到下一段（stdio 的 chunk 与行边界无关）', function () {
-    const splitter = createLineSplitter()
+    const splitter = new LineSplitter()
     expect(splitter.push('{"partial')).toEqual([])
     expect(splitter.pending()).toBe('{"partial')
     expect(splitter.push('":true}\n')).toEqual(['{"partial":true}'])
@@ -17,7 +17,7 @@ describe('createLineSplitter', function () {
   })
 
   it('一个 chunk 里多行一次吐出', function () {
-    const splitter = createLineSplitter()
+    const splitter = new LineSplitter()
     expect(splitter.push('1\n2\n3\n')).toEqual(['1', '2', '3'])
   })
 })

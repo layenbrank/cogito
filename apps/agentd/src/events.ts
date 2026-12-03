@@ -33,7 +33,7 @@ interface RunEvent {
   /**
    * `update` = goose 的 session/update；`replay` = 补历史时 `session/load` 重放的那批 update
    * （形状与 `update` 相同，但客户端要**替换**而不是追加）；`approval`/`elicitation` = 等人；
-   * `*_settled` = 票据结案（广播给所有客户端）；`status` = 回合级状态
+   * `*_settled` = 票据结案（广播给所有客户端）；`status` = 回合级状态；`goal` = 目标状态变更
    */
   kind:
     | 'update'
@@ -43,6 +43,7 @@ interface RunEvent {
     | 'approval_settled'
     | 'elicitation_settled'
     | 'status'
+    | 'goal'
   payload?: unknown
   /** 归属哪一轮（approval/status 尽量带上，便于按 run 结案） */
   runID?: string
@@ -60,54 +61,62 @@ interface ReplayResult {
   minSeq: number | null
   /** 请求的位置已被淘汰：正文有缺段，客户端应重建 */
   truncated: boolean
+  /**
+   * 持久化已降级（写库失败后落回内存）。
+   *
+   * 与 `truncated` 的区别决定客户端的动作：淘汰可以靠 `/replay` 从 goose 侧补历史，
+   * 而坏库补历史也没用（新事件同样存不下来）—— 前者重连，后者要提示用户重启。
+   */
+  degraded: boolean
   /** 请求的 epoch 与服务端不同：客户端必须丢弃旧游标 */
   reset: boolean
 }
 
+/**
+ * 补发需要的最小持久化能力：`RunEventStore` 满足它，单测也能只实现这几个方法
+ * （class 带私有字段，直接拿 `RunEventStore` 当 mock 类型会逼测试伪造 `db`）。
+ */
+type EventStorePort = Pick<
+  RunEventStore,
+  'insert' | 'replay' | 'minSeq' | 'clearThread' | 'clearAll' | 'prune' | 'count'
+>
+
 interface EventHubOptions {
   /** 持久化存储；不传则退化为纯内存（单测 / CI） */
-  store?: RunEventStore | null
+  store?: EventStorePort | null
   /** 进程启动标识 */
   epoch?: string
   /** 写库失败时回调一次；调用方据此打日志/告警 */
   onStoreError?: (error: unknown) => void
 }
 
-interface EventHub {
-  emit(threadID: string, kind: RunEvent['kind'], payload?: unknown, runID?: string): RunEvent
-  /** 取 `afterSeq` 之后的事件（不含）；不传则返回缓冲里的全部。仅内存（单测用） */
-  since(threadID: string, afterSeq?: number): RunEvent[]
-  /** 补发：优先持久日志；返回 gap/epoch 语义 */
-  replay(threadID: string, afterSeq?: number, epoch?: string): ReplayResult
-  subscribe(threadID: string, listener: RunEventListener): () => void
-  /** 线程结束时丢掉缓冲（`/threads` 本身由 agent-server 管，这里只清事件） */
-  clear(threadID: string): void
-  clearAll(): void
-  epoch(): string
-  /** 当前事件是否确实落库（写失败后会变 false） */
-  durable(): boolean
-  prune(beforeMs: number): number
-}
+/**
+ * 事件中枢：内存环形缓冲（实时尾部）+ 可选持久日志（补发）。
+ *
+ * `emit` 是**先落库再广播**：顺序反过来会出现「已广播但没落库」，断线后补发不到。
+ */
+class EventHub {
+  private readonly buffers = new Map<string, RunEvent[]>()
+  private readonly listeners = new Map<string, Set<RunEventListener>>()
+  private readonly store: EventStorePort | null
+  private readonly epochID: string
+  private readonly onStoreError?: (error: unknown) => void
+  private seq = 0
+  private durableStore: boolean
+  private storeErrorReported = false
 
-function createEventHub(options: EventHubOptions = {}): EventHub {
-  const buffers = new Map<string, RunEvent[]>()
-  const listeners = new Map<string, Set<RunEventListener>>()
-  const store = options.store ?? null
-  const epoch = options.epoch ?? randomUUID()
-  let seq = 0
-  let durable = Boolean(store)
-  let storeErrorReported = false
+  constructor(options: EventHubOptions = {}) {
+    this.store = options.store ?? null
+    this.epochID = options.epoch ?? randomUUID()
+    this.onStoreError = options.onStoreError
+    this.durableStore = Boolean(this.store)
+  }
 
-  function emit(
-    threadID: string,
-    kind: RunEvent['kind'],
-    payload?: unknown,
-    runID?: string
-  ): RunEvent {
-    seq += 1
+  emit(threadID: string, kind: RunEvent['kind'], payload?: unknown, runID?: string): RunEvent {
+    this.seq += 1
     const event: RunEvent = {
-      epoch,
-      seq,
+      epoch: this.epochID,
+      seq: this.seq,
       threadID,
       kind,
       payload,
@@ -116,24 +125,24 @@ function createEventHub(options: EventHubOptions = {}): EventHub {
     }
 
     // 先落库再广播：顺序反过来会出现「已广播但没落库」，断线后补发不到
-    if (store && durable) {
+    if (this.store && this.durableStore) {
       try {
-        store.insert(event)
+        this.store.insert(event)
       } catch (error) {
-        durable = false
-        if (!storeErrorReported) {
-          storeErrorReported = true
-          options.onStoreError?.(error)
+        this.durableStore = false
+        if (!this.storeErrorReported) {
+          this.storeErrorReported = true
+          this.onStoreError?.(error)
         }
       }
     }
 
-    const buffer = buffers.get(threadID) ?? []
+    const buffer = this.buffers.get(threadID) ?? []
     buffer.push(event)
     if (buffer.length > BUFFER_LIMIT) buffer.splice(0, buffer.length - BUFFER_LIMIT)
-    buffers.set(threadID, buffer)
+    this.buffers.set(threadID, buffer)
 
-    const set = listeners.get(threadID)
+    const set = this.listeners.get(threadID)
     if (set) {
       for (const listener of set) {
         try {
@@ -146,82 +155,93 @@ function createEventHub(options: EventHubOptions = {}): EventHub {
     return event
   }
 
-  function since(threadID: string, afterSeq?: number): RunEvent[] {
-    const buffer = buffers.get(threadID) ?? []
+  /** 取 `afterSeq` 之后的事件（不含）；不传则返回缓冲里的全部。仅内存（单测用） */
+  since(threadID: string, afterSeq?: number): RunEvent[] {
+    const buffer = this.buffers.get(threadID) ?? []
     if (afterSeq === undefined) return [...buffer]
     return buffer.filter(function (event) {
       return event.seq > afterSeq
     })
   }
 
-  function replay(threadID: string, afterSeq?: number, requestedEpoch?: string): ReplayResult {
+  /** 补发：优先持久日志；返回 gap/epoch 语义 */
+  replay(threadID: string, afterSeq?: number, requestedEpoch?: string): ReplayResult {
     // 请求的是上一个进程的游标：不比较 seq，直接让客户端重置
-    if (requestedEpoch !== undefined && requestedEpoch !== epoch) {
-      return { events: [], epoch, minSeq: null, truncated: false, reset: true }
+    if (requestedEpoch !== undefined && requestedEpoch !== this.epochID) {
+      return {
+        events: [],
+        epoch: this.epochID,
+        minSeq: null,
+        truncated: false,
+        degraded: false,
+        reset: true
+      }
     }
 
     const from = afterSeq ?? 0
-    if (store && durable) {
-      const result = store.replay(threadID, epoch, from)
+    if (this.store && this.durableStore) {
+      const result = this.store.replay(threadID, this.epochID, from)
       return {
         events: result.events,
-        epoch,
+        epoch: this.epochID,
         minSeq: result.minSeq,
         truncated: from > 0 && result.minSeq !== null && from < result.minSeq - 1,
+        degraded: false,
         reset: false
       }
     }
 
-    const events = since(threadID, from)
-    const minSeq = (buffers.get(threadID) ?? [])[0]?.seq ?? null
+    // 有 store 但写失败了 → 只能从内存缓冲补：覆盖范围只到本进程，不能声称「连续」。
+    // 旧实现这里报 `truncated=false`，客户端会以为「已是最新」而不去补历史。
+    const degraded = Boolean(this.store)
+    const events = this.since(threadID, from)
+    const minSeq = (this.buffers.get(threadID) ?? [])[0]?.seq ?? null
     return {
       events,
-      epoch,
+      epoch: this.epochID,
       minSeq,
-      truncated: from > 0 && minSeq !== null && from < minSeq - 1,
+      truncated: degraded || (from > 0 && minSeq !== null && from < minSeq - 1),
+      degraded,
       reset: false
     }
   }
 
-  function subscribe(threadID: string, listener: RunEventListener): () => void {
-    const set = listeners.get(threadID) ?? new Set<RunEventListener>()
+  subscribe(threadID: string, listener: RunEventListener): () => void {
+    const set = this.listeners.get(threadID) ?? new Set<RunEventListener>()
     set.add(listener)
-    listeners.set(threadID, set)
+    this.listeners.set(threadID, set)
+    const all = this.listeners
     return function () {
       set.delete(listener)
-      if (set.size === 0) listeners.delete(threadID)
+      if (set.size === 0) all.delete(threadID)
     }
   }
 
-  function clear(threadID: string): void {
-    buffers.delete(threadID)
-    store?.clearThread(threadID)
+  /** 线程结束时丢掉缓冲（`/threads` 本身由 agent-server 管，这里只清事件） */
+  clear(threadID: string): void {
+    this.buffers.delete(threadID)
+    this.store?.clearThread(threadID)
   }
 
-  function clearAll(): void {
-    buffers.clear()
-    store?.clearAll()
+  clearAll(): void {
+    this.buffers.clear()
+    this.store?.clearAll()
   }
 
-  return {
-    emit,
-    since,
-    replay,
-    subscribe,
-    clear,
-    clearAll,
-    epoch: function () {
-      return epoch
-    },
-    durable: function () {
-      return durable
-    },
-    prune: function (beforeMs: number): number {
-      return store ? store.prune(beforeMs) : 0
-    }
+  epoch(): string {
+    return this.epochID
+  }
+
+  /** 当前事件是否确实落库（写失败后会变 false） */
+  durable(): boolean {
+    return this.durableStore
+  }
+
+  prune(beforeMs: number): number {
+    return this.store ? this.store.prune(beforeMs) : 0
   }
 }
 
-export { BUFFER_LIMIT, createEventHub }
-export type { EventHub, EventHubOptions, ReplayResult, RunEvent, RunEventListener }
+export { BUFFER_LIMIT, EventHub }
+export type { EventHubOptions, ReplayResult, RunEvent, RunEventListener }
 

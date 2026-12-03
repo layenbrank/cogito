@@ -24,59 +24,59 @@ interface GateInsert {
   expiresAt: number
 }
 
-interface GateStore {
-  insert: (input: GateInsert) => void
-  /** 只允许 pending → 目标状态；返回是否真的改了（重复 settle 返回 false） */
-  settle: (requestId: string, state: Exclude<GateState, 'pending'>, decision?: string | null) => boolean
-  /** 进程启动时调用：上一进程残留的 pending 一律作废 */
-  cancelPending: () => number
-  countPending: () => number
-}
+class GateStore {
+  private readonly db: AgentdDb
 
-function createGateStore(db: AgentdDb): GateStore {
-  return {
-    insert: function (input: GateInsert): void {
-      db.run(
-        `INSERT OR REPLACE INTO gate_requests
-           (request_id, kind, thread_id, session_id, payload, state, decision, created_at, expires_at, settled_at)
-         VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?, ?, NULL)`,
-        input.requestId,
-        input.kind,
-        input.threadID,
-        input.sessionId,
-        JSON.stringify(input.payload),
-        input.createdAt,
-        input.expiresAt
-      )
-    },
-    settle: function (requestId, state, decision): boolean {
-      const changed = db.runChanges(
-        `UPDATE gate_requests
-            SET state = ?, decision = ?, settled_at = ?
-          WHERE request_id = ? AND state = 'pending'`,
-        state,
-        decision ?? null,
-        Date.now(),
-        requestId
-      )
-      return changed > 0
-    },
-    cancelPending: function (): number {
-      return db.runChanges(
-        `UPDATE gate_requests
-            SET state = 'cancelled', settled_at = ?
-          WHERE state = 'pending'`,
-        Date.now()
-      )
-    },
-    countPending: function (): number {
-      const row = db.get<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM gate_requests WHERE state = 'pending'"
-      )
-      return Number(row?.n ?? 0)
-    }
+  constructor(db: AgentdDb) {
+    this.db = db
+  }
+
+  insert(input: GateInsert): void {
+    this.db.run(
+      `INSERT OR REPLACE INTO gate_requests
+         (request_id, kind, thread_id, session_id, payload, state, decision, created_at, expires_at, settled_at)
+       VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?, ?, NULL)`,
+      input.requestId,
+      input.kind,
+      input.threadID,
+      input.sessionId,
+      JSON.stringify(input.payload),
+      input.createdAt,
+      input.expiresAt
+    )
+  }
+
+  /** 只允许 pending → 目标状态；返回是否真的改了（重复 settle 返回 false） */
+  settle(requestId: string, state: Exclude<GateState, 'pending'>, decision?: string | null): boolean {
+    const changed = this.db.runChanges(
+      `UPDATE gate_requests
+          SET state = ?, decision = ?, settled_at = ?
+        WHERE request_id = ? AND state = 'pending'`,
+      state,
+      decision ?? null,
+      Date.now(),
+      requestId
+    )
+    return changed > 0
+  }
+
+  /** 进程启动时调用：上一进程残留的 pending 一律作废 */
+  cancelPending(): number {
+    return this.db.runChanges(
+      `UPDATE gate_requests
+          SET state = 'cancelled', settled_at = ?
+        WHERE state = 'pending'`,
+      Date.now()
+    )
+  }
+
+  countPending(): number {
+    const row = this.db.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM gate_requests WHERE state = 'pending'"
+    )
+    return Number(row?.n ?? 0)
   }
 }
 
-export { createGateStore }
-export type { GateInsert, GateKind, GateState, GateStore }
+export { GateStore }
+export type { GateInsert, GateKind, GateState }

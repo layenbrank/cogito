@@ -10,9 +10,9 @@ import type { Server } from 'node:http'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createAgentServer } from './agent-server'
+import { assembleAgentServer } from './agent-server'
 import { ALLOWED_GOOSE_METHODS, isAllowedGooseMethod } from './goose/allowlist'
-import { SERVICE_NAME, createApp } from './server'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -47,8 +47,8 @@ interface Call {
 
 function startServer(): Promise<{ base: string; calls: Call[] }> {
   const calls: Call[] = []
-  const agentServer = createAgentServer({
-    graph: stubGraph as never,
+  const agentServer = assembleAgentServer({
+    graph: stubGraph,
     goose: {
       request: function (method: string, params?: unknown) {
         calls.push({ method, params })
@@ -59,7 +59,7 @@ function startServer(): Promise<{ base: string; calls: Call[] }> {
       }
     }
   })
-  const app = createApp({
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: function () {},

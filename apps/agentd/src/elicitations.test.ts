@@ -9,12 +9,12 @@ import type { Server } from 'node:http'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createAgentServer } from './agent-server'
-import { createApprovalHub } from './approvals'
-import { createElicitationHub, ELICITATION_TIMEOUT_MS } from './elicitations'
+import { assembleAgentServer } from './agent-server'
+import { ApprovalHub } from './approvals'
+import { ElicitationHub, ELICITATION_TIMEOUT_MS } from './elicitations'
 import type { ElicitationEvent } from './elicitations'
-import { createEventHub } from './events'
-import { SERVICE_NAME, createApp } from './server'
+import { EventHub } from './events'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -53,15 +53,15 @@ const stubGraph = {
 }
 
 function startServer(options?: {
-  elicitations?: ReturnType<typeof createElicitationHub>
+  elicitations?: ElicitationHub
 }): Promise<string> {
-  const agentServer = createAgentServer({
-    graph: stubGraph as never,
-    approvals: createApprovalHub(),
-    elicitations: options?.elicitations ?? createElicitationHub(),
-    events: createEventHub()
+  const agentServer = assembleAgentServer({
+    graph: stubGraph,
+    approvals: new ApprovalHub(),
+    elicitations: options?.elicitations ?? new ElicitationHub(),
+    events: new EventHub()
   })
-  const app = createApp({
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: function () {},
@@ -99,7 +99,7 @@ afterEach(async function () {
 
 describe('追问闸门', function () {
   it('accept 会把 content 原样交给调用方', async function () {
-    const hub = createElicitationHub()
+    const hub = new ElicitationHub()
     const events: ElicitationEvent[] = []
     hub.subscribe(function (event) {
       events.push(event)
@@ -119,7 +119,7 @@ describe('追问闸门', function () {
   })
 
   it('decline / cancel 都不带 content（形状必须与 ACP 一致）', async function () {
-    const hub = createElicitationHub()
+    const hub = new ElicitationHub()
     const declined = hub.ask({ threadID: 't1', sessionId: 's1', ...FORM })
     hub.settle(hub.pending()[0].requestId, { action: 'decline' })
     expect(await declined).toEqual({ action: 'decline' })
@@ -130,7 +130,7 @@ describe('追问闸门', function () {
   })
 
   it('线程结束会把等待者结案，不留永久挂起', async function () {
-    const hub = createElicitationHub()
+    const hub = new ElicitationHub()
     const first = hub.ask({ threadID: 't1', sessionId: 's1', ...FORM })
     const second = hub.ask({ threadID: 't2', sessionId: 's2', ...FORM })
 
@@ -145,7 +145,7 @@ describe('追问闸门', function () {
   })
 
   it('重复结案返回 false', async function () {
-    const hub = createElicitationHub()
+    const hub = new ElicitationHub()
     const pending = hub.ask({ threadID: 't1', sessionId: 's1', ...FORM })
     const requestId = hub.pending()[0].requestId
     expect(hub.settle(requestId, { action: 'accept' })).toBe(true)
@@ -154,7 +154,7 @@ describe('追问闸门', function () {
   })
 
   it('没人回执时超时按 cancel 结案', async function () {
-    const hub = createElicitationHub()
+    const hub = new ElicitationHub()
     vi.useFakeTimers()
     try {
       const pending = hub.ask({ threadID: 't1', sessionId: 's1', ...FORM })
@@ -168,7 +168,7 @@ describe('追问闸门', function () {
 })
 
 describe('追问 HTTP 面', function () {
-  async function createThread(base: string): Promise<string> {
+  async function postThread(base: string): Promise<string> {
     const response = await fetch(`${base}/threads`, {
       method: 'POST',
       headers: authHeaders(),
@@ -179,9 +179,9 @@ describe('追问 HTTP 面', function () {
   }
 
   it('列出待追问 → 回执 accept → 列表清空', async function () {
-    const hub = createElicitationHub()
+    const hub = new ElicitationHub()
     const base = await startServer({ elicitations: hub })
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
 
     const pending = hub.ask({ threadID, sessionId: 's1', ...FORM })
     const list = await fetch(`${base}/threads/${threadID}/elicitations`, {
@@ -208,7 +208,7 @@ describe('追问 HTTP 面', function () {
 
   it('未知 requestId 返回 404（已结案的不重复 resolve）', async function () {
     const base = await startServer()
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
     const reply = await fetch(`${base}/threads/${threadID}/elicitations/nope`, {
       method: 'POST',
       headers: authHeaders(),
@@ -218,9 +218,9 @@ describe('追问 HTTP 面', function () {
   })
 
   it('无法识别的 action 一律按 decline（fail-closed）', async function () {
-    const hub = createElicitationHub()
+    const hub = new ElicitationHub()
     const base = await startServer({ elicitations: hub })
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
     const pending = hub.ask({ threadID, sessionId: 's1', ...FORM })
     const requestId = hub.pending()[0].requestId
 

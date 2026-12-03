@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import { openDb } from './db'
-import { createGateStore } from './gate-store'
+import { GateStore } from './gate-store'
 
 describe('gate store', function () {
   it('pending → settled 只成功一次', function () {
     const db = openDb(':memory:')
     try {
-      const store = createGateStore(db)
+      const store = new GateStore(db)
       store.insert({
         requestId: 'r1',
         kind: 'approval',
@@ -29,7 +29,7 @@ describe('gate store', function () {
   it('启动时把残留 pending 全部作废', function () {
     const db = openDb(':memory:')
     try {
-      const store = createGateStore(db)
+      const store = new GateStore(db)
       store.insert({
         requestId: 'r1',
         kind: 'elicitation',

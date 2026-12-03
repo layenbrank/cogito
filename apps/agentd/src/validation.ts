@@ -12,6 +12,8 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
+import type { ErrorCode } from './domain/errors'
+
 /** 会话 id 上限：再长就只可能是拼错或恶意输入，没必要让它进 SQLite 主键 */
 const MAX_THREAD_ID_LENGTH = 200
 const MAX_CWD_LENGTH = 4096
@@ -25,8 +27,21 @@ const ALLOWED_SESSION_CONFIG_IDS: ReadonlySet<string> = new Set(['mode', 'thinki
 
 interface ValidationFailure {
   ok: false
-  code: string
+  code: ErrorCode
   message: string
+}
+
+/**
+ * 信任边界配置：工作区根与 MCP 命令白名单。
+ *
+ * 所有字段都可缺：缺省时只校验「存在性与绝对路径」，不限制具体目录/命令
+ * （开发期的宽松态）。生产由容器从配置里填满。
+ */
+interface ValidationLimits {
+  allowedRoots: readonly string[]
+  mcpAllowedCommands: readonly string[]
+  allowBareMcpCommand: boolean
+  allowArbitraryMcpCommand: boolean
 }
 
 type ValidationResult<T> = { ok: true; value: T } | ValidationFailure
@@ -50,7 +65,7 @@ interface McpValidationOptions {
 /** 产品自带的两个 MCP server（可带 triple 后缀 / `.exe`） */
 const PRODUCT_MCP_COMMAND = /^(?:corex-mcp|cogito-mcp)(?:[-.].*)?$/i
 
-function fail(code: string, message: string): ValidationFailure {
+function fail(code: ErrorCode, message: string): ValidationFailure {
   return { ok: false, code, message }
 }
 
@@ -287,4 +302,4 @@ export {
   validateMcpServers,
   validateThreadID
 }
-export type { McpServerInput, McpValidationOptions, ValidationFailure, ValidationResult }
+export type { McpServerInput, McpValidationOptions, ValidationFailure, ValidationLimits, ValidationResult }

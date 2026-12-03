@@ -8,8 +8,8 @@ import { Annotation, END, MemorySaver, START, StateGraph } from '@langchain/lang
 import { Client } from '@langchain/langgraph-sdk'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createAgentServer } from './agent-server'
-import { SERVICE_NAME, createApp } from './server'
+import { assembleAgentServer } from './agent-server'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -58,8 +58,8 @@ function buildStatus(): AgentdStatus {
 }
 
 async function start(): Promise<{ base: string }> {
-  const agentServer = createAgentServer({ graph: buildEchoGraph() })
-  const app = createApp({
+  const agentServer = assembleAgentServer({ graph: buildEchoGraph() })
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: function () {},

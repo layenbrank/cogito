@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 
-import { createLineSplitter, isIncomingRequest, parseMessage } from './protocol'
+import { LineSplitter, isIncomingRequest, parseMessage } from './protocol'
 import type { JsonRpcId, JsonRpcRequest } from './protocol'
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
@@ -144,7 +144,7 @@ type ElicitationRequestHandler = (prompt: ElicitationPrompt) => Promise<Elicitat
 interface PendingRequest {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
-  timer: NodeJS.Timeout
+  timer: NodeJS.Timeout | null
   /** 请求方法（超时错误要能说清是哪一步超时） */
   method: string
   /** 该请求的空闲计时器由哪个 session 的活动续期（目前只有 `session/prompt`） */
@@ -153,6 +153,12 @@ interface PendingRequest {
   cancelling?: boolean
   /** 重新开始计时（session/update 到达时调） */
   touch?: () => void
+}
+
+/** 清掉计时器并置空：`timer` 可空，避免 `undefined as unknown as Timeout` 这类断言 */
+function disarm(waiter: PendingRequest): void {
+  if (waiter.timer !== null) clearTimeout(waiter.timer)
+  waiter.timer = null
 }
 
 function sessionIdOf(params: unknown): string | null {
@@ -179,7 +185,7 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
 
   const pending = new Map<JsonRpcId, PendingRequest>()
   const updateListeners = new Set<(sessionId: string, update: unknown) => void>()
-  const splitter = createLineSplitter()
+  const splitter = new LineSplitter()
   let permissionHandler: PermissionRequestHandler | null = null
   let elicitationHandler: ElicitationRequestHandler | null = null
   let nextId = 1
@@ -189,7 +195,7 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
 
   function rejectPending(error: Error): void {
     for (const waiter of pending.values()) {
-      clearTimeout(waiter.timer)
+      disarm(waiter)
       waiter.reject(error)
     }
     pending.clear()
@@ -398,7 +404,7 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
       const waiter = pending.get(message.id)
       if (!waiter) continue
       pending.delete(message.id)
-      clearTimeout(waiter.timer)
+      disarm(waiter)
       if (waiter.cancelling) {
         // 空闲超时后我们发过 cancel：goose 现在回包了，说明回合确实已收尾（没有孤儿轮），
         // 但这一轮本身仍应报超时，而不是“成功结束”。
@@ -455,18 +461,19 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
       const waiter: PendingRequest = {
         resolve,
         reject,
-        timer: undefined as unknown as NodeJS.Timeout,
+        timer: null,
         method,
         ...(idleSessionId ? { idleSessionId } : {})
       }
       function arm(ms: number): void {
-        waiter.timer = setTimeout(fire, ms)
-        waiter.timer.unref()
+        const timer = setTimeout(fire, ms)
+        timer.unref()
+        waiter.timer = timer
       }
       waiter.touch = function () {
         // 已经在取消流程里：不再续期（否则永远等不到宽限期）
         if (waiter.cancelling) return
-        clearTimeout(waiter.timer)
+        disarm(waiter)
         arm(baseTimeout)
       }
       function fire(): void {
@@ -474,14 +481,13 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
           // 空闲超时：先真停 goose 回合，再给宽限期等回包
           waiter.cancelling = true
           notify('session/cancel', { sessionId: waiter.idleSessionId })
-          clearTimeout(waiter.timer)
-          waiter.timer = setTimeout(function () {
+          disarm(waiter)
+          const grace = setTimeout(function () {
             pending.delete(id)
-            reject(
-              new AcpTimeoutError(method, waiter.idleSessionId ?? null, true)
-            )
+            reject(new AcpTimeoutError(method, waiter.idleSessionId ?? null, true))
           }, cancelGraceMs)
-          waiter.timer.unref()
+          grace.unref()
+          waiter.timer = grace
           return
         }
         pending.delete(id)
@@ -491,7 +497,7 @@ function spawnGooseAcp(options: GooseAcpOptions): GooseAcpClient {
       arm(baseTimeout)
       if (!safeWrite(payload)) {
         pending.delete(id)
-        clearTimeout(waiter.timer)
+        disarm(waiter)
         reject(new Error('goose acp 未运行'))
       }
     })

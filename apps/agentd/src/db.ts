@@ -112,6 +112,43 @@ const MIGRATIONS: readonly Migration[] = [
       );
       CREATE INDEX IF NOT EXISTS gate_requests_by_thread
         ON gate_requests(thread_id, state);
+      -- 目标状态真源（见 goal-store.ts）：objective / 预算 / 已用轮次与 token / 6 态
+      CREATE TABLE IF NOT EXISTS goal_runs (
+        thread_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        objective TEXT NOT NULL,
+        status TEXT NOT NULL,
+        turn_budget INTEGER,
+        token_budget INTEGER,
+        turns_used INTEGER NOT NULL DEFAULT 0,
+        tokens_used INTEGER NOT NULL DEFAULT 0,
+        termination_reason TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      -- planner 产出的任务 DAG；deferred 是一等终态（Copilot/Codex 同款语义）
+      CREATE TABLE IF NOT EXISTS goal_tasks (
+        thread_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        prompt TEXT,
+        depends_on TEXT NOT NULL DEFAULT '[]',
+        parallelizable INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (thread_id, run_id, task_id)
+      );
+      -- 决策日志的幂等键：真正的审计行在客户端 SQLite（agentd.db 可整份重置）
+      CREATE TABLE IF NOT EXISTS goal_decision_keys (
+        decision_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS goal_decision_keys_by_thread
+        ON goal_decision_keys(thread_id);
     `
   }
 ]
@@ -196,9 +233,98 @@ function findPresentObjects(db: DatabaseSync): Set<string> {
 
 function findMissingObjects(db: DatabaseSync): string[] {
   const present = findPresentObjects(db)
-  return findExpectedObjects().filter(function (name) {
+  const missing = findExpectedObjects().filter(function (name) {
     return !present.has(name)
   })
+  return missing.concat(findMissingColumns(db))
+}
+
+/** 表级约束的开头关键词：这些段不是列定义 */
+const TABLE_CONSTRAINTS = new Set(['PRIMARY', 'UNIQUE', 'CHECK', 'FOREIGN', 'CONSTRAINT'])
+
+/** 从 `(` 开始按括号深度扫出内部体（含嵌套括号，如 `CHECK(…)`） */
+function readParenBody(sql: string, openIndex: number): string | null {
+  let depth = 0
+  for (let index = openIndex; index < sql.length; index += 1) {
+    const char = sql[index]
+    if (char === '(') depth += 1
+    else if (char === ')') {
+      depth -= 1
+      if (depth === 0) return sql.slice(openIndex + 1, index)
+    }
+  }
+  return null
+}
+
+/** 把表体按**顶层**逗号切开（`PRIMARY KEY (a, b)` 里的逗号不能算） */
+function splitColumns(body: string): string[] {
+  const segments: string[] = []
+  let depth = 0
+  let current = ''
+  for (const char of body) {
+    if (char === '(') depth += 1
+    if (char === ')') depth -= 1
+    if (char === ',' && depth === 0) {
+      segments.push(current)
+      current = ''
+      continue
+    }
+    current += char
+  }
+  segments.push(current)
+  return segments
+}
+
+/**
+ * 建库脚本承诺的「表 → 列」。
+ *
+ * 与对象名一样从 SQL 里解析：仓库约定不写升级迁移、改完直接重置库，
+ * 所以「旧库 + 新脚本」只能靠自检抓到 —— 只看表名存在会漏掉**加列**这种改动。
+ */
+function findExpectedColumns(): Map<string, string[]> {
+  const tables = new Map<string, string[]>()
+  const pattern = /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)\s*\(/gi
+  for (const migration of MIGRATIONS) {
+    for (const match of migration.sql.matchAll(pattern)) {
+      const name = match[1]
+      const openIndex = (match.index ?? 0) + match[0].length - 1
+      const body = readParenBody(migration.sql, openIndex)
+      if (body === null) continue
+      const columns: string[] = []
+      for (const segment of splitColumns(body)) {
+        const trimmed = segment.trim()
+        if (!trimmed) continue
+        const first = trimmed.split(/\s+/)[0]
+        if (!first) continue
+        if (TABLE_CONSTRAINTS.has(first.toUpperCase())) continue
+        columns.push(first.replace(/["'`]/g, ''))
+      }
+      tables.set(name, columns)
+    }
+  }
+  return tables
+}
+
+/** 库里实际缺的列（返回 `column <表>.<列>` 形式的描述，直接进日志） */
+function findMissingColumns(db: DatabaseSync): string[] {
+  const missing: string[] = []
+  for (const [table, columns] of findExpectedColumns()) {
+    const exists = db
+      .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table)
+    // 整张表都不在时由对象自检负责，这里不再给每一列都造一条噪音
+    if (!exists) continue
+    const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>
+    const present = new Set(
+      rows.map(function (row) {
+        return String(row.name)
+      })
+    )
+    for (const column of columns) {
+      if (!present.has(column)) missing.push(`column ${table}.${column}`)
+    }
+  }
+  return missing
 }
 
 /** 打开 + 迁移 + 自检；把 `db` 交回调用方决定是留还是隔离 */

@@ -11,10 +11,11 @@ import { Annotation, END, START, StateGraph, interrupt } from '@langchain/langgr
 import { Client } from '@langchain/langgraph-sdk'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createAgentServer } from './agent-server'
-import { createSqliteSaver } from './checkpointer'
+import { assembleAgentServer } from './agent-server'
+import type { CompiledGraphLike } from './agent-server'
+import { SqliteSaver } from './checkpointer'
 import { openDb } from './db'
-import { SERVICE_NAME, createApp } from './server'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -40,7 +41,7 @@ const GateState = Annotation.Root({
   })
 })
 
-function buildGateGraph(checkpointer: ReturnType<typeof createSqliteSaver>) {
+function buildGateGraph(checkpointer: SqliteSaver) {
   async function gateNode(state: typeof GateState.State) {
     const reply = await interrupt({ question: state.question })
     return { answer: String(reply) }
@@ -64,9 +65,9 @@ function buildStatus(): AgentdStatus {
   }
 }
 
-function startServer(graph: unknown): Promise<{ base: string }> {
-  const agentServer = createAgentServer({ graph: graph as never })
-  const app = createApp({
+function startServer(graph: CompiledGraphLike): Promise<{ base: string }> {
+  const agentServer = assembleAgentServer({ graph: graph })
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: function () {},
@@ -117,7 +118,7 @@ describe('SqliteSaver + interrupt/resume', function () {
   it('run 停在 interrupt，resume 后跑完，且状态写进了 sqlite', async function () {
     const dbPath = tempDbPath()
     const db = openDb(dbPath)
-    const saver = createSqliteSaver(db)
+    const saver = new SqliteSaver(db)
     const { base } = await startServer(buildGateGraph(saver))
     const client = new Client({
       apiUrl: base,
@@ -147,7 +148,7 @@ describe('SqliteSaver + interrupt/resume', function () {
     // 跨「连接」持久化：换一个 db 句柄 + saver 读同一文件
     db.close()
     const db2 = openDb(dbPath)
-    const saver2 = createSqliteSaver(db2)
+    const saver2 = new SqliteSaver(db2)
     const tuple = await saver2.getTuple({ configurable: { thread_id: thread.thread_id } })
     const values = (tuple?.checkpoint.channel_values ?? {}) as Record<string, unknown>
     expect(values.answer).toBe('yes')
@@ -161,7 +162,7 @@ describe('SqliteSaver + interrupt/resume', function () {
    */
   it('超出保留上限的旧 checkpoint 会被裁掉（连带 writes）', async function () {
     const db = openDb(tempDbPath())
-    const saver = createSqliteSaver(db)
+    const saver = new SqliteSaver(db)
     const threadID = 'prune-thread'
     const config = { configurable: { thread_id: threadID, checkpoint_ns: '' } }
 

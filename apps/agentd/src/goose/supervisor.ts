@@ -31,14 +31,6 @@ interface GooseSnapshot {
   error?: string
 }
 
-interface GooseSupervisor {
-  start(): Promise<void>
-  stop(): Promise<void>
-  restart(): Promise<void>
-  client(): GooseAcpClient | null
-  snapshot(): GooseSnapshot
-}
-
 function readGooseEnv(pathRoot: string, baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return {
     ...baseEnv,
@@ -48,111 +40,118 @@ function readGooseEnv(pathRoot: string, baseEnv: NodeJS.ProcessEnv): NodeJS.Proc
   }
 }
 
-function createGooseSupervisor(options: GooseSupervisorOptions): GooseSupervisor {
-  let client: GooseAcpClient | null = null
-  let state: GooseState = options.binary && options.pathRoot ? 'starting' : 'disabled'
-  let restarts = 0
-  let lastError: string | undefined
-  let agentInfo: string | undefined
-  /**
-   * 启动/停止/重启必须串行：`/admin/goose/restart` 连点两下时，
-   * 并发执行会互相 `dispose()` 掉对方刚建好的 client。
-   */
-  let queue: Promise<void> = Promise.resolve()
+/**
+ * goose ACP 子进程的宿主：启动 / 停止 / 重启。
+ *
+ * 三个动作必须**串行**（`queue`）：`/admin/goose/restart` 连点两下时，
+ * 并发执行会互相 `dispose()` 掉对方刚建好的 client。
+ */
+class GooseSupervisor {
+  private readonly options: GooseSupervisorOptions
+  private activeClient: GooseAcpClient | null = null
+  private state: GooseState
+  private restarts = 0
+  private lastError: string | undefined
+  private agentInfo: string | undefined
+  private queue: Promise<void> = Promise.resolve()
 
-  function enqueue(task: () => Promise<void>): Promise<void> {
-    const next = queue.then(task, task)
-    queue = next.catch(function () {
+  constructor(options: GooseSupervisorOptions) {
+    this.options = options
+    this.state = options.binary && options.pathRoot ? 'starting' : 'disabled'
+  }
+
+  start(): Promise<void> {
+    return this.enqueue(this.startInner.bind(this))
+  }
+
+  stop(): Promise<void> {
+    return this.enqueue(
+      async function (this: GooseSupervisor) {
+        this.dispose()
+        if (this.state !== 'disabled') this.state = 'failed'
+      }.bind(this)
+    )
+  }
+
+  restart(): Promise<void> {
+    return this.enqueue(
+      async function (this: GooseSupervisor) {
+        this.restarts += 1
+        await this.startInner()
+      }.bind(this)
+    )
+  }
+
+  client(): GooseAcpClient | null {
+    return this.activeClient
+  }
+
+  snapshot(): GooseSnapshot {
+    const value: GooseSnapshot = { state: this.state, restarts: this.restarts }
+    if (this.lastError) value.error = this.lastError
+    if (this.agentInfo) value.agentInfo = this.agentInfo
+    if (this.activeClient?.pid !== undefined) value.pid = this.activeClient.pid
+    return value
+  }
+
+  private enqueue(task: () => Promise<void>): Promise<void> {
+    const next = this.queue.then(task, task)
+    this.queue = next.catch(function () {
       // 队列不因单次失败而断掉；失败已由 state/lastError 记录
     })
     return next
   }
 
-  function snapshot(): GooseSnapshot {
-    const value: GooseSnapshot = { state, restarts }
-    if (lastError) value.error = lastError
-    if (agentInfo) value.agentInfo = agentInfo
-    if (client?.pid !== undefined) value.pid = client.pid
-    return value
-  }
-
-  function dispose(): void {
-    if (!client) return
+  private dispose(): void {
+    if (!this.activeClient) return
     try {
-      client.close()
+      this.activeClient.close()
     } catch {
       // 进程已经没了
     }
-    client = null
+    this.activeClient = null
   }
 
-  async function startInner(): Promise<void> {
+  private async startInner(): Promise<void> {
+    const options = this.options
     if (!options.binary || !options.pathRoot) {
-      state = 'disabled'
+      this.state = 'disabled'
       return
     }
-    dispose()
-    state = 'starting'
-    lastError = undefined
-    agentInfo = undefined
+    this.dispose()
+    this.state = 'starting'
+    this.lastError = undefined
+    this.agentInfo = undefined
 
     const next = spawnGooseAcp({
       binary: options.binary,
       cwd: options.cwd,
       env: readGooseEnv(options.pathRoot, options.baseEnv ?? process.env),
       onStderr: options.onStderr,
-      onExit: function (code, reason) {
+      onExit: function (this: GooseSupervisor, code: number | null, reason?: string) {
         // 非主动停止时进 failed；state 已 ready 说明是运行中崩了
-        if (state === 'ready' || state === 'starting') {
-          state = 'failed'
-          lastError = reason ?? `goose acp 退出（code=${code ?? 'null'}）`
+        if (this.state === 'ready' || this.state === 'starting') {
+          this.state = 'failed'
+          this.lastError = reason ?? `goose acp 退出（code=${code ?? 'null'}）`
         }
         options.onExit?.({ code, ...(reason ? { reason } : {}) })
-      }
+      }.bind(this)
     })
-    client = next
+    this.activeClient = next
 
     try {
       const info: InitializeResult = await next.initialize()
-      agentInfo = info.agentInfo
+      this.agentInfo = info.agentInfo
         ? `${info.agentInfo.name ?? 'goose'} ${info.agentInfo.version ?? ''}`.trim()
         : undefined
-      state = 'ready'
+      this.state = 'ready'
     } catch (error) {
-      state = 'failed'
-      lastError = error instanceof Error ? error.message : String(error)
-      dispose()
+      this.state = 'failed'
+      this.lastError = error instanceof Error ? error.message : String(error)
+      this.dispose()
     }
-  }
-
-  async function start(): Promise<void> {
-    return enqueue(startInner)
-  }
-
-  async function stop(): Promise<void> {
-    return enqueue(async function () {
-      dispose()
-      if (state !== 'disabled') state = 'failed'
-    })
-  }
-
-  async function restart(): Promise<void> {
-    return enqueue(async function () {
-      restarts += 1
-      await startInner()
-    })
-  }
-
-  return {
-    start,
-    stop,
-    restart,
-    client: function (): GooseAcpClient | null {
-      return client
-    },
-    snapshot
   }
 }
 
-export { createGooseSupervisor, readGooseEnv }
-export type { GooseSnapshot, GooseState, GooseSupervisor, GooseSupervisorOptions }
+export { GooseSupervisor, readGooseEnv }
+export type { GooseSnapshot, GooseState, GooseSupervisorOptions }

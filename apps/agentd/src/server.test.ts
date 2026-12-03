@@ -2,7 +2,7 @@ import type { Server } from 'node:http'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SERVICE_NAME, createApp } from './server'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -21,7 +21,7 @@ function buildStatus(): AgentdStatus {
 }
 
 function start(onShutdown?: () => void): Promise<{ base: string }> {
-  const app = createApp({
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: onShutdown ?? function () {}

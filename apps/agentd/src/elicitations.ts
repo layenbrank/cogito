@@ -1,17 +1,17 @@
 /**
  * 结构化追问闸门（agentd 侧）：goose 的 `elicitation/create` 在这里挂住，等前端回执。
  *
- * ## 为什么和 `approvals.ts` 分开而不是合并
+ * ## 与审批的关系
  *
- * 两者机制同构（挂住 ACP 回包、按 requestId 回执、有超时、线程结束兜底），但**语义不同**：
+ * 两者机制同构（挂住 ACP 回包、按 requestId 回执、有超时、线程结束兜底），差异只在**语义**：
  *
  * | | 审批 | 追问 |
  * | --- | --- | --- |
- * | 默认结局（fail-closed） | `cancelled`（不执行那个工具） | `decline`（放弃这次追问，让模型自己想办法） |
- * | 回执形状 | `{ outcome: { outcome, optionId } }` | `{ action, content? }` |
+ * | 默认结局（fail-closed） | `cancelled`（不执行那个工具） | `cancel`（放弃这次追问，让模型自己想办法） |
+ * | 回执形状 | `{ optionId }` / `null` | `{ action, content? }` |
  *
- * 合并会把「两种默认值」塞进同一个 `settle(id, …)` 签名里，每个调用点都要先想「这是哪种」。
- * 重复的只是 60 行 waiters 样板，不是业务判断 —— 所以宁可重复。
+ * 所以样板（waiters / 定时器 / 越权校验 / 广播）抽到 `application/gates/gate-table`，
+ * 两个 hub 各自只描述「自己那种回执」。这样修一次 bug 两边都受益。
  *
  * ## 与审批一致的约定
  *
@@ -20,9 +20,11 @@
  * - 进程退出 / 线程结束必须把等待者全部结掉，否则 `session/prompt` 永不返回。
  */
 
-import { randomUUID } from 'node:crypto'
-
 import type { GateStore } from './gate-store'
+import { GateTable } from './application/gates/gate-table'
+
+/** 追问只需要「写票据 + 结案」；窄接口让单测不必伪造 GateStore 的 db */
+type GateStorePort = Pick<GateStore, 'insert' | 'settle'>
 
 /** 追问最多等 5 分钟：与审批票据同值，超过就没人会回来填表了 */
 export const ELICITATION_TIMEOUT_MS = 300_000
@@ -61,34 +63,96 @@ interface ElicitationEvent {
   decision?: ElicitationDecision
 }
 
-interface ElicitationHub {
-  ask(input: ElicitationAskInput): Promise<ElicitationDecision>
-  settle(requestId: string, decision: ElicitationDecision): boolean
+/**
+ * 追问与审批的公共核在 `application/gates/gate-table`：挂住 ACP 回包、超时按取消结案、
+ * 越权一律不结案。这里只描述「追问特有的部分」。
+ */
+class ElicitationHub {
+  private readonly table: GateTable<ElicitationRequest, ElicitationDecision>
+  private readonly listeners = new Set<(event: ElicitationEvent) => void>()
+
+  constructor(options?: { onTimeout?: () => void; store?: GateStorePort | null }) {
+    this.table = new GateTable<ElicitationRequest, ElicitationDecision>({
+      kind: 'elicitation',
+      timeoutMs: ELICITATION_TIMEOUT_MS,
+      // 无人回执按 cancel 结案：与 UI 里点「取消」同义，goose 会当作「用户不填」
+      toFallbackChoice: function (): ElicitationDecision {
+        return { action: 'cancel' }
+      },
+      toStoreDecision: function (decision: ElicitationDecision): string | null {
+        return decision.action
+      },
+      toStorePayload: function (request: ElicitationRequest): unknown {
+        return {
+          mode: request.mode,
+          message: request.message,
+          requestedSchema: request.requestedSchema,
+          ...(request.url ? { url: request.url } : {})
+        }
+      },
+      ...(options?.store ? { store: options.store } : {}),
+      ...(options?.onTimeout ? { onTimeout: options.onTimeout } : {})
+    })
+
+    this.table.onOpened(
+      function (this: ElicitationHub, request: ElicitationRequest): void {
+        this.publish({ type: 'elicitation_requested', elicitation: request })
+      }.bind(this)
+    )
+    this.table.onSettled(
+      function (this: ElicitationHub, request: ElicitationRequest, decision: ElicitationDecision) {
+        this.publish({ type: 'elicitation_settled', elicitation: request, decision })
+      }.bind(this)
+    )
+  }
+
+  ask(input: ElicitationAskInput): Promise<ElicitationDecision> {
+    return this.table.open(function (base) {
+      return {
+        requestId: base.requestId,
+        threadID: input.threadID,
+        sessionId: input.sessionId,
+        mode: input.mode,
+        message: input.message,
+        requestedSchema: input.requestedSchema,
+        ...(input.url ? { url: input.url } : {}),
+        createdAt: base.createdAt
+      }
+    })
+  }
+
+  settle(requestId: string, decision: ElicitationDecision): boolean {
+    return this.table.settle(requestId, decision)
+  }
+
   /** HTTP 回执专用：票据必须属于该 thread */
-  settleFor(threadID: string, requestId: string, decision: ElicitationDecision): boolean
-  pending(threadID?: string): ElicitationRequest[]
-  subscribe(listener: (event: ElicitationEvent) => void): () => void
+  settleFor(threadID: string, requestId: string, decision: ElicitationDecision): boolean {
+    return this.table.settleFor(threadID, requestId, decision) === 'ok'
+  }
+
+  pending(threadID?: string): ElicitationRequest[] {
+    return this.table.pending(threadID)
+  }
+
+  subscribe(listener: (event: ElicitationEvent) => void): () => void {
+    this.listeners.add(listener)
+    const listeners = this.listeners
+    return function () {
+      listeners.delete(listener)
+    }
+  }
+
   /** 线程被取消/结束时兜底 */
-  cancelThread(threadID: string): void
-  cancelAll(): void
-}
+  cancelThread(threadID: string): void {
+    this.table.cancelThread(threadID)
+  }
 
-interface Waiter {
-  request: ElicitationRequest
-  resolve: (decision: ElicitationDecision) => void
-  timer: ReturnType<typeof setTimeout>
-}
+  cancelAll(): void {
+    this.table.cancelAll()
+  }
 
-function createElicitationHub(options?: {
-  onTimeout?: () => void
-  store?: GateStore | null
-}): ElicitationHub {
-  const waiters = new Map<string, Waiter>()
-  const listeners = new Set<(event: ElicitationEvent) => void>()
-  const store = options?.store ?? null
-
-  function publish(event: ElicitationEvent): void {
-    for (const listener of listeners) {
+  private publish(event: ElicitationEvent): void {
+    for (const listener of this.listeners) {
       try {
         listener(event)
       } catch {
@@ -96,126 +160,13 @@ function createElicitationHub(options?: {
       }
     }
   }
-
-  function persist(request: ElicitationRequest): void {
-    try {
-      store?.insert({
-        requestId: request.requestId,
-        kind: 'elicitation',
-        threadID: request.threadID,
-        sessionId: request.sessionId,
-        payload: {
-          mode: request.mode,
-          message: request.message,
-          requestedSchema: request.requestedSchema,
-          ...(request.url ? { url: request.url } : {})
-        },
-        createdAt: request.createdAt,
-        expiresAt: request.createdAt + ELICITATION_TIMEOUT_MS
-      })
-    } catch {
-      // 持久化失败不影响当前进程的追问
-    }
-  }
-
-  function finish(
-    requestId: string,
-    decision: ElicitationDecision,
-    state: 'settled' | 'expired' | 'cancelled'
-  ): boolean {
-    const waiter = waiters.get(requestId)
-    if (!waiter) return false
-    waiters.delete(requestId)
-    clearTimeout(waiter.timer)
-    try {
-      store?.settle(requestId, state, decision.action)
-    } catch {
-      // 同上：以内存为准
-    }
-    publish({ type: 'elicitation_settled', elicitation: waiter.request, decision })
-    waiter.resolve(decision)
-    return true
-  }
-
-  function settle(requestId: string, decision: ElicitationDecision): boolean {
-    return finish(requestId, decision, 'settled')
-  }
-
-  function settleFor(
-    threadID: string,
-    requestId: string,
-    decision: ElicitationDecision
-  ): boolean {
-    const waiter = waiters.get(requestId)
-    if (!waiter || waiter.request.threadID !== threadID) return false
-    return finish(requestId, decision, 'settled')
-  }
-
-  function ask(input: ElicitationAskInput): Promise<ElicitationDecision> {
-    const request: ElicitationRequest = {
-      requestId: randomUUID(),
-      threadID: input.threadID,
-      sessionId: input.sessionId,
-      mode: input.mode,
-      message: input.message,
-      requestedSchema: input.requestedSchema,
-      ...(input.url ? { url: input.url } : {}),
-      createdAt: Date.now()
-    }
-    return new Promise<ElicitationDecision>(function (resolve) {
-      const timer = setTimeout(function () {
-        // 先告诉外部「这是超时」再结案：`cancel` 本身分不出「用户点取消」与「没人理」
-        options?.onTimeout?.()
-        // 无人回执时按 cancel 结案：与 UI 里点「取消」同义，goose 会当作「用户不填」
-        finish(request.requestId, { action: 'cancel' }, 'expired')
-      }, ELICITATION_TIMEOUT_MS)
-      timer.unref?.()
-      waiters.set(request.requestId, { request, resolve, timer })
-      persist(request)
-      publish({ type: 'elicitation_requested', elicitation: request })
-    })
-  }
-
-  function pending(threadID?: string): ElicitationRequest[] {
-    const all: ElicitationRequest[] = []
-    for (const waiter of waiters.values()) {
-      if (threadID === undefined || waiter.request.threadID === threadID) {
-        all.push(waiter.request)
-      }
-    }
-    return all.sort(function (a, b) {
-      return a.createdAt - b.createdAt
-    })
-  }
-
-  function cancelThread(threadID: string): void {
-    for (const request of pending(threadID)) {
-      finish(request.requestId, { action: 'cancel' }, 'cancelled')
-    }
-  }
-
-  function cancelAll(): void {
-    for (const request of pending()) {
-      finish(request.requestId, { action: 'cancel' }, 'cancelled')
-    }
-  }
-
-  function subscribe(listener: (event: ElicitationEvent) => void): () => void {
-    listeners.add(listener)
-    return function () {
-      listeners.delete(listener)
-    }
-  }
-
-  return { ask, settle, settleFor, pending, subscribe, cancelThread, cancelAll }
 }
 
-export { createElicitationHub }
+export { ElicitationHub }
 export type {
   ElicitationAskInput,
   ElicitationDecision,
   ElicitationEvent,
-  ElicitationHub,
   ElicitationPayload,
   ElicitationRequest
 }

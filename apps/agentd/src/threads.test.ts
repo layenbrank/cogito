@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createAgentServer } from './agent-server'
-import { createEventHub } from './events'
+import { assembleAgentServer } from './agent-server'
+import type { CompiledGraphLike } from './agent-server'
+import { EventHub } from './events'
 import type { RunEvent } from './events'
-import { SERVICE_NAME, createApp } from './server'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -36,7 +37,7 @@ function buildStatus(): AgentdStatus {
 }
 
 /** 慢图：给「抢占 / 取消」留出时间窗口。 */
-function slowGraph(delayMs: number, sessionId = 'session-test'): Record<string, unknown> {
+function slowGraph(delayMs: number, sessionId = 'session-test'): CompiledGraphLike {
   return {
     stream: function () {
       return Promise.resolve(
@@ -61,12 +62,12 @@ interface Harness {
   cancelled: string[]
 }
 
-async function startServer(graph: Record<string, unknown>): Promise<Harness> {
-  const hub = createEventHub()
+async function startServer(graph: CompiledGraphLike): Promise<Harness> {
+  const hub = new EventHub()
   const collected: RunEvent[] = []
   const cancelled: string[] = []
-  const agentServer = createAgentServer({
-    graph: graph as never,
+  const agentServer = assembleAgentServer({
+    graph: graph,
     events: hub,
     goose: {
       request: function () {
@@ -78,7 +79,7 @@ async function startServer(graph: Record<string, unknown>): Promise<Harness> {
       }
     }
   })
-  const app = createApp({
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: function () {},
@@ -154,8 +155,8 @@ describe('线程创建', function () {
       body: JSON.stringify({ thread_id: 'bad id/../../x' })
     })
     expect(response.status).toBe(400)
-    const body = (await response.json()) as { error: string }
-    expect(body.error).toBe('thread_id_invalid')
+    const body = (await response.json()) as { error: { code: string } }
+    expect(body.error.code).toBe('thread_id_invalid')
   })
 
   it('带 thread_id 时是幂等 upsert（重启后仍能对上 checkpoint 主键）', async function () {
@@ -283,6 +284,40 @@ describe('流式端点断连', function () {
 })
 
 describe('同线程单飞', function () {
+  /**
+   * TOCTOU 护栏：两个请求**同时**到达且属于不同客户端时，只能有一个开跑。
+   *
+   * 旧实现里「检查租约」与「登记 activeRuns」之间隔着 `normalizeRunInput` 的 `await`（fs 调用），
+   * 两个并发请求都能通过检查、最后互相覆盖 —— 同一 thread 上跑起两条图。
+   * 现在判定 + 登记在 `RunRegistry.claim()` 里同步完成，这条用例会失败。
+   */
+  it('并发两个 run（不同客户端）只放行一个，另一个 409 writer_lease_held', async function () {
+    const { base } = await startServer(slowGraph(1500))
+    await fetch(`${base}/threads`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ thread_id: 't-toctou' })
+    })
+
+    const send = function (clientID: string, prompt: string) {
+      return fetch(`${base}/threads/t-toctou/runs`, {
+        method: 'POST',
+        headers: { ...headers(), 'x-cogito-client': clientID },
+        body: JSON.stringify({ input: { prompt, cwd: CWD } })
+      })
+    }
+    const [a, b] = await Promise.all([send('win-a', 'first'), send('win-b', 'second')])
+    expect([a.status, b.status].sort()).toEqual([202, 409])
+
+    const rejected = a.status === 409 ? a : b
+    const body = (await rejected.json()) as {
+      error: { code: string; details?: { holder?: { runID: string } } }
+    }
+    expect(body.error.code).toBe('writer_lease_held')
+    // 409 必须带持有者信息：UI 据此提示「另一个窗口在跑」
+    expect(body.error.details?.holder?.runID).toBeTruthy()
+  })
+
   it('第二轮会抢占第一轮：两个 run 都结案，不会交错挂着', async function () {
     const harness = await startServer(slowGraph(2000))
     const base = harness.base
@@ -375,12 +410,11 @@ describe('写者租约', function () {
     const second = await startRun(base, 't-lease', 'client-b')
     expect(second.status).toBe(409)
     const body = (await second.json()) as {
-      error: string
-      holder: { clientID: string; runID: string; revision: number }
+      error: { code: string; details?: { holder: { clientID: string; runID: string; revision: number } } }
     }
-    expect(body.error).toBe('writer_lease_held')
-    expect(body.holder.clientID).toBe('client-a')
-    expect(body.holder.runID).toBe(firstBody.run_id)
+    expect(body.error.code).toBe('writer_lease_held')
+    expect(body.error.details?.holder.clientID).toBe('client-a')
+    expect(body.error.details?.holder.runID).toBe(firstBody.run_id)
     // 被拦下的请求不能取消别人的一轮
     expect(harness.cancelled).toEqual([])
   })

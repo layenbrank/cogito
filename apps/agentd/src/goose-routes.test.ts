@@ -12,8 +12,8 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createAgentServer } from './agent-server'
-import { SERVICE_NAME, createApp } from './server'
+import { assembleAgentServer } from './agent-server'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -63,8 +63,8 @@ function startServer(options: {
         }
       }
     : null
-  const agentServer = createAgentServer({ graph: stubGraph as never, goose })
-  const app = createApp({
+  const agentServer = assembleAgentServer({ graph: stubGraph, goose })
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: function () {},
@@ -105,8 +105,8 @@ describe('goose 查询面', function () {
     const { base } = await startServer({ goose: null })
     const response = await fetch(`${base}/goose/providers`, { headers: authHeaders() })
     expect(response.status).toBe(503)
-    const body = (await response.json()) as { error: string }
-    expect(body.error).toBe('goose_unavailable')
+    const body = (await response.json()) as { error: { code: string } }
+    expect(body.error.code).toBe('goose_unavailable')
   })
 
   it('把路径映射到 ACP 方法名并原样回包', async function () {
@@ -189,8 +189,8 @@ describe('goose 查询面', function () {
       body: JSON.stringify({ input: { prompt: 'hi', cwd: 'C:/definitely-missing-agentd-dir' } })
     })
     expect(response.status).toBe(400)
-    const body = (await response.json()) as { error: string }
-    expect(body.error).toBe('cwd_not_found')
+    const body = (await response.json()) as { error: { code: string } }
+    expect(body.error.code).toBe('cwd_not_found')
   })
 
   it('MCP command 必须是绝对路径且存在', async function () {
@@ -209,8 +209,8 @@ describe('goose 查询面', function () {
         })
       })
       expect(bare.status).toBe(400)
-      const body = (await bare.json()) as { error: string }
-      expect(body.error).toBe('mcp_command_not_absolute')
+      const body = (await bare.json()) as { error: { code: string } }
+      expect(body.error.code).toBe('mcp_command_not_absolute')
       expect(calls).toHaveLength(0)
 
       const missing = await fetch(`${base}/goose/sessions`, {

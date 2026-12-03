@@ -34,17 +34,7 @@ interface EventReplay {
   minSeq: number | null
 }
 
-interface RunEventStore {
-  insert: (event: StoredRunEvent) => void
-  replay: (threadID: string, epoch: string, afterSeq?: number) => EventReplay
-  minSeq: (threadID: string, epoch: string) => number | null
-  clearThread: (threadID: string) => void
-  clearAll: () => void
-  /** 删除 `createdAt < beforeMs` 的事件；返回删除条数 */
-  prune: (beforeMs: number) => number
-  count: () => number
-}
-
+/** 数据库行形状：`run_events` 的列名是线格式，不随类型重命名 */
 interface EventRow {
   epoch: string
   seq: number
@@ -54,9 +44,15 @@ interface EventRow {
   created_at: number
 }
 
-function createRunEventStore(db: AgentdDb): RunEventStore {
-  function insert(event: StoredRunEvent): void {
-    db.run(
+class RunEventStore {
+  private readonly db: AgentdDb
+
+  constructor(db: AgentdDb) {
+    this.db = db
+  }
+
+  insert(event: StoredRunEvent): void {
+    this.db.run(
       `INSERT OR REPLACE INTO run_events
          (thread_id, epoch, seq, kind, payload, run_id, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -70,8 +66,8 @@ function createRunEventStore(db: AgentdDb): RunEventStore {
     )
   }
 
-  function minSeq(threadID: string, epoch: string): number | null {
-    const row = db.get<{ minSeq: number | null }>(
+  minSeq(threadID: string, epoch: string): number | null {
+    const row = this.db.get<{ minSeq: number | null }>(
       'SELECT MIN(seq) AS minSeq FROM run_events WHERE thread_id = ? AND epoch = ?',
       threadID,
       epoch
@@ -80,8 +76,8 @@ function createRunEventStore(db: AgentdDb): RunEventStore {
     return typeof value === 'number' ? value : null
   }
 
-  function replay(threadID: string, epoch: string, afterSeq?: number): EventReplay {
-    const rows = db.all<EventRow>(
+  replay(threadID: string, epoch: string, afterSeq?: number): EventReplay {
+    const rows = this.db.all<EventRow>(
       `SELECT epoch, seq, kind, payload, run_id, created_at
          FROM run_events
         WHERE thread_id = ? AND epoch = ? AND seq > ?
@@ -111,28 +107,27 @@ function createRunEventStore(db: AgentdDb): RunEventStore {
         ...(row.run_id ? { runID: row.run_id } : {})
       })
     }
-    return { events, minSeq: minSeq(threadID, epoch) }
+    return { events, minSeq: this.minSeq(threadID, epoch) }
   }
 
-  return {
-    insert,
-    replay,
-    minSeq,
-    clearThread: function (threadID: string): void {
-      db.run('DELETE FROM run_events WHERE thread_id = ?', threadID)
-    },
-    clearAll: function (): void {
-      db.run('DELETE FROM run_events')
-    },
-    prune: function (beforeMs: number): number {
-      return db.runChanges('DELETE FROM run_events WHERE created_at < ?', beforeMs)
-    },
-    count: function (): number {
-      const row = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM run_events')
-      return Number(row?.n ?? 0)
-    }
+  clearThread(threadID: string): void {
+    this.db.run('DELETE FROM run_events WHERE thread_id = ?', threadID)
+  }
+
+  clearAll(): void {
+    this.db.run('DELETE FROM run_events')
+  }
+
+  /** 删除 `createdAt < beforeMs` 的事件；返回删除条数 */
+  prune(beforeMs: number): number {
+    return this.db.runChanges('DELETE FROM run_events WHERE created_at < ?', beforeMs)
+  }
+
+  count(): number {
+    const row = this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM run_events')
+    return Number(row?.n ?? 0)
   }
 }
 
-export { createRunEventStore }
-export type { EventReplay, RunEventStore, StoredRunEvent }
+export { RunEventStore }
+export type { EventReplay, StoredRunEvent }

@@ -11,9 +11,9 @@
 import { MemorySaver } from '@langchain/langgraph-checkpoint'
 import { describe, expect, it } from 'vitest'
 
-import { createGooseGraph } from './graph'
+import { compileGooseGraph } from './graph'
+import type { GooseSupervisorPort } from './graph'
 import type { GooseAcpClient } from './goose/client'
-import type { GooseSupervisor } from './goose/supervisor'
 
 /** goose 会话里实际挂着的工具（含该禁的和不该禁的） */
 const SESSION_TOOLS = [
@@ -31,7 +31,7 @@ interface Call {
 }
 
 function buildFakeGoose(options?: { staleSecondSession?: boolean }): {
-  supervisor: GooseSupervisor
+  supervisor: GooseSupervisorPort
   calls: Call[]
 } {
   const calls: Call[] = []
@@ -68,8 +68,10 @@ function buildFakeGoose(options?: { staleSecondSession?: boolean }): {
     onSessionUpdate: function () {
       return function () {}
     },
+    onPermissionRequest: function () {},
+    onElicitationRequest: function () {},
     close: function () {}
-  } as unknown as GooseAcpClient
+  } satisfies GooseAcpClient
 
   const supervisor = {
     start: function () {
@@ -87,7 +89,7 @@ function buildFakeGoose(options?: { staleSecondSession?: boolean }): {
     snapshot: function () {
       return { state: 'ready' as const, restarts: 0 }
     }
-  } satisfies GooseSupervisor
+  } satisfies GooseSupervisorPort
 
   return { supervisor, calls }
 }
@@ -109,7 +111,7 @@ function permissionSets(calls: Call[]) {
 describe('会话建立时的硬禁用同步', function () {
   it('新会话写一次 never_allow，只包含黑盒 shell 与原厂写工具', async function () {
     const fake = buildFakeGoose()
-    const graph = createGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
 
     await graph.invoke({ prompt: 'hi', cwd: '/w', mode: 'auto' }, { configurable: { thread_id: 't1' } })
 
@@ -120,7 +122,7 @@ describe('会话建立时的硬禁用同步', function () {
 
   it('同一会话第二轮不重复写（goose 侧已是幂等，但没必要每次都问一遍工具面）', async function () {
     const fake = buildFakeGoose()
-    const graph = createGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
     const config = { configurable: { thread_id: 't2' } }
 
     await graph.invoke({ prompt: 'first', cwd: '/w', mode: 'auto' }, config)
@@ -131,19 +133,18 @@ describe('会话建立时的硬禁用同步', function () {
 
   it('旧会话失效后重开的新会话会重新同步', async function () {
     const fake = buildFakeGoose()
-    const graph = createGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
+    const graph = compileGooseGraph({ supervisor: fake.supervisor, checkpointer: new MemorySaver() })
     const config = { configurable: { thread_id: 't3' } }
 
     await graph.invoke({ prompt: 'first', cwd: '/w', mode: 'auto' }, config)
 
     // 第一轮之后让 session-1 失效，第二轮会 session/new 出 session-2
-    const client = fake.supervisor.client() as unknown as {
-      prompt: (sessionId: string) => Promise<unknown>
-    }
-    const original = client.prompt
-    client.prompt = function (sessionId: string) {
+    const client = fake.supervisor.client()
+    if (!client) throw new Error('fake ACP client 未创建')
+    const original = client.prompt.bind(client)
+    client.prompt = function (sessionId: string, text: string) {
       if (sessionId === 'session-1') return Promise.reject(new Error('session not found: -32002'))
-      return original(sessionId)
+      return original(sessionId, text)
     }
 
     await graph.invoke({ prompt: 'second', cwd: '/w', mode: 'auto' }, config)

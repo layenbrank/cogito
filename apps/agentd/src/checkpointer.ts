@@ -301,8 +301,4 @@ class SqliteSaver extends BaseCheckpointSaver {
   }
 }
 
-function createSqliteSaver(db: AgentdDb): SqliteSaver {
-  return new SqliteSaver(db)
-}
-
-export { SqliteSaver, createSqliteSaver }
+export { SqliteSaver }

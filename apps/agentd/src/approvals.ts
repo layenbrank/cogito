@@ -22,10 +22,12 @@
  * - 进程退出时会把所有等待者拒掉，避免 HTTP 侧永远挂起。
  */
 
-import { randomUUID } from 'node:crypto'
-
 import type { GateStore } from './gate-store'
 import type { PermissionChoice, PermissionDecision } from './goose/client'
+import { GateTable } from './application/gates/gate-table'
+
+/** 审批只需要「写票据 + 结案」；窄接口让单测不必伪造 GateStore 的 db */
+type GateStorePort = Pick<GateStore, 'insert' | 'settle'>
 
 /** 与旧渲染侧 `TICKET_TIMEOUT_MS` 对齐：审批最多等 5 分钟 */
 export const APPROVAL_TIMEOUT_MS = 300_000
@@ -53,10 +55,75 @@ interface ApprovalAskInput {
   options: PermissionChoice[]
 }
 
-interface ApprovalHub {
-  ask(input: ApprovalAskInput): Promise<PermissionDecision>
+/**
+ * 审批与追问的公共核在 `application/gates/gate-table`：挂住 ACP 回包、超时按取消结案、
+ * 越权一律 `not_found`。这里只描述「审批特有的部分」。
+ *
+ * 额外的事件广播（`approval_requested` / `approval_settled`）挂表格的 opened/settled 回调上，
+ * 这样「结案」只有一条路径，不会出现「表格结了但 UI 没收到」。
+ */
+class ApprovalHub {
+  private readonly table: GateTable<ApprovalRequest, string | null>
+  private readonly listeners = new Set<(event: ApprovalEvent) => void>()
+
+  constructor(options?: { onTimeout?: () => void; store?: GateStorePort | null }) {
+    this.table = new GateTable<ApprovalRequest, string | null>({
+      kind: 'approval',
+      timeoutMs: APPROVAL_TIMEOUT_MS,
+      toFallbackChoice: function (): string | null {
+        return null
+      },
+      toStoreDecision: function (choice: string | null): string | null {
+        return choice
+      },
+      toStorePayload: function (request: ApprovalRequest): unknown {
+        return { toolCall: request.toolCall, options: request.options }
+      },
+      isAllowedChoice: function (request: ApprovalRequest, choice: string | null): boolean {
+        if (choice === null) return true
+        return request.options.some(function (option) {
+          return option.optionId === choice
+        })
+      },
+      ...(options?.store ? { store: options.store } : {}),
+      ...(options?.onTimeout ? { onTimeout: options.onTimeout } : {})
+    })
+
+    this.table.onOpened(
+      function (this: ApprovalHub, request: ApprovalRequest): void {
+        this.publish({ type: 'approval_requested', approval: request })
+      }.bind(this)
+    )
+    this.table.onSettled(
+      function (this: ApprovalHub, request: ApprovalRequest, choice: string | null): void {
+        this.publish({ type: 'approval_settled', approval: request, optionId: choice })
+      }.bind(this)
+    )
+  }
+
+  ask(input: ApprovalAskInput): Promise<PermissionDecision> {
+    return this.table
+      .open(function (base) {
+        return {
+          requestId: base.requestId,
+          threadID: input.threadID,
+          sessionId: input.sessionId,
+          toolCall: input.toolCall,
+          options: input.options,
+          createdAt: base.createdAt
+        }
+      })
+      .then(function (choice) {
+        // null = 取消/超时：ACP 侧按「拒绝」处理（fail-closed）
+        return choice === null ? null : { optionId: choice }
+      })
+  }
+
   /** 用户回执；`optionId=null` 表示拒绝/取消。返回 false 表示这条已经结案或不存在。 */
-  settle(requestId: string, optionId: string | null): boolean
+  settle(requestId: string, optionId: string | null): boolean {
+    return this.table.settle(requestId, optionId)
+  }
+
   /**
    * HTTP 回执专用：校验票据属于该 thread、optionId 在可选集合内，再幂等结案。
    * 不返回具体原因（防止跨线程探测），只给 ok / not_found / invalid_option。
@@ -65,29 +132,37 @@ interface ApprovalHub {
     threadID: string,
     requestId: string,
     optionId: string | null
-  ): 'ok' | 'not_found' | 'invalid_option'
-  pending(threadID?: string): ApprovalRequest[]
-  pendingOf(sessionId: string): ApprovalRequest | undefined
-  subscribe(listener: (event: ApprovalEvent) => void): () => void
+  ): 'ok' | 'not_found' | 'invalid_option' {
+    return this.table.settleFor(threadID, requestId, optionId)
+  }
+
+  pending(threadID?: string): ApprovalRequest[] {
+    return this.table.pending(threadID)
+  }
+
+  pendingOf(sessionId: string): ApprovalRequest | undefined {
+    return this.table.findOfSession(sessionId)
+  }
+
+  subscribe(listener: (event: ApprovalEvent) => void): () => void {
+    this.listeners.add(listener)
+    const listeners = this.listeners
+    return function () {
+      listeners.delete(listener)
+    }
+  }
+
   /** 线程被取消/结束时兜底：把它的等待者全部按取消结掉 */
-  cancelThread(threadID: string): void
-  cancelAll(): void
-}
+  cancelThread(threadID: string): void {
+    this.table.cancelThread(threadID)
+  }
 
-interface Waiter {
-  request: ApprovalRequest
-  resolve: (decision: PermissionDecision) => void
-  /** 超时兵。结案时必须清掉，否则定时器把人吊住、进程退不了 */
-  timer: ReturnType<typeof setTimeout>
-}
+  cancelAll(): void {
+    this.table.cancelAll()
+  }
 
-function createApprovalHub(options?: { onTimeout?: () => void; store?: GateStore | null }): ApprovalHub {
-  const waiters = new Map<string, Waiter>()
-  const listeners = new Set<(event: ApprovalEvent) => void>()
-  const store = options?.store ?? null
-
-  function publish(event: ApprovalEvent): void {
-    for (const listener of listeners) {
+  private publish(event: ApprovalEvent): void {
+    for (const listener of this.listeners) {
       try {
         listener(event)
       } catch {
@@ -95,142 +170,7 @@ function createApprovalHub(options?: { onTimeout?: () => void; store?: GateStore
       }
     }
   }
-
-  function persist(request: ApprovalRequest): void {
-    try {
-      store?.insert({
-        requestId: request.requestId,
-        kind: 'approval',
-        threadID: request.threadID,
-        sessionId: request.sessionId,
-        payload: { toolCall: request.toolCall, options: request.options },
-        createdAt: request.createdAt,
-        expiresAt: request.createdAt + APPROVAL_TIMEOUT_MS
-      })
-    } catch {
-      // 持久化失败不影响当前进程的审批：内存 waiter 仍是真相
-    }
-  }
-
-  function finish(
-    requestId: string,
-    optionId: string | null,
-    state: 'settled' | 'expired' | 'cancelled'
-  ): boolean {
-    const waiter = waiters.get(requestId)
-    if (!waiter) return false
-    waiters.delete(requestId)
-    clearTimeout(waiter.timer)
-    try {
-      store?.settle(requestId, state, optionId)
-    } catch {
-      // 同上：结案以内存为准
-    }
-    publish({
-      type: 'approval_settled',
-      approval: waiter.request,
-      optionId
-    })
-    waiter.resolve(optionId === null ? null : { optionId })
-    return true
-  }
-
-  function settle(requestId: string, optionId: string | null): boolean {
-    return finish(requestId, optionId, 'settled')
-  }
-
-  function settleFor(
-    threadID: string,
-    requestId: string,
-    optionId: string | null
-  ): 'ok' | 'not_found' | 'invalid_option' {
-    const waiter = waiters.get(requestId)
-    // 票据不属于该 thread 时按 not_found 处理：不回「存在但越权」，避免探测
-    if (!waiter || waiter.request.threadID !== threadID) return 'not_found'
-    if (
-      optionId !== null &&
-      !waiter.request.options.some(function (option) {
-        return option.optionId === optionId
-      })
-    ) {
-      return 'invalid_option'
-    }
-    finish(requestId, optionId, 'settled')
-    return 'ok'
-  }
-
-  function ask(input: ApprovalAskInput): Promise<PermissionDecision> {
-    const request: ApprovalRequest = {
-      requestId: randomUUID(),
-      threadID: input.threadID,
-      sessionId: input.sessionId,
-      toolCall: input.toolCall,
-      options: input.options,
-      createdAt: Date.now()
-    }
-    return new Promise<PermissionDecision>(function (resolve) {
-      const timer = setTimeout(function () {
-        // 先告诉外部「这是超时」再结案：只靠 optionId=null 分不出「用户拒绝」与「没人理」
-        options?.onTimeout?.()
-        finish(request.requestId, null, 'expired')
-      }, APPROVAL_TIMEOUT_MS)
-      // 不让人等死：定时器不该单独把进程撑活
-      timer.unref?.()
-      waiters.set(request.requestId, { request, resolve, timer })
-      persist(request)
-      publish({ type: 'approval_requested', approval: request })
-    })
-  }
-
-  function pending(threadID?: string): ApprovalRequest[] {
-    const all: ApprovalRequest[] = []
-    for (const waiter of waiters.values()) {
-      if (threadID === undefined || waiter.request.threadID === threadID) {
-        all.push(waiter.request)
-      }
-    }
-    return all.sort(function (a, b) {
-      return a.createdAt - b.createdAt
-    })
-  }
-
-  function pendingOf(sessionId: string): ApprovalRequest | undefined {
-    for (const waiter of waiters.values()) {
-      if (waiter.request.sessionId === sessionId) return waiter.request
-    }
-    return undefined
-  }
-
-  function cancelThread(threadID: string): void {
-    for (const request of pending(threadID)) {
-      finish(request.requestId, null, 'cancelled')
-    }
-  }
-
-  function cancelAll(): void {
-    for (const request of pending()) {
-      finish(request.requestId, null, 'cancelled')
-    }
-  }
-
-  function subscribe(listener: (event: ApprovalEvent) => void): () => void {
-    listeners.add(listener)
-    return function () {
-      listeners.delete(listener)
-    }
-  }
-
-  return {
-    ask,
-    settle,
-    settleFor,
-    pending,
-    pendingOf,
-    subscribe,
-    cancelThread,
-    cancelAll
-  }
 }
 
-export { createApprovalHub }
-export type { ApprovalEvent, ApprovalHub, ApprovalRequest, ApprovalAskInput }
+export { ApprovalHub }
+export type { ApprovalAskInput, ApprovalEvent, ApprovalRequest }

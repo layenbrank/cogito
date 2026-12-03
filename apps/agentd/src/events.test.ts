@@ -12,13 +12,13 @@ import type { Server } from 'node:http'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createAgentServer } from './agent-server'
-import { createApprovalHub } from './approvals'
+import { assembleAgentServer } from './agent-server'
+import { ApprovalHub } from './approvals'
 import { openDb } from './db'
-import { createRunEventStore } from './event-store'
-import { BUFFER_LIMIT, createEventHub } from './events'
+import { RunEventStore } from './event-store'
+import { BUFFER_LIMIT, EventHub } from './events'
 import type { RunEvent } from './events'
-import { SERVICE_NAME, createApp } from './server'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -46,14 +46,14 @@ const stubGraph = {
   }
 }
 
-function startServer(hub: ReturnType<typeof createEventHub>, approvalsEnabled = false): Promise<string> {
-  const approvals = approvalsEnabled ? createApprovalHub() : null
-  const agentServer = createAgentServer({
-    graph: stubGraph as never,
+function startServer(hub: EventHub, approvalsEnabled = false): Promise<string> {
+  const approvals = approvalsEnabled ? new ApprovalHub() : null
+  const agentServer = assembleAgentServer({
+    graph: stubGraph,
     events: hub,
     approvals
   })
-  const app = createApp({
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: function () {},
@@ -76,7 +76,7 @@ function authHeaders(): Record<string, string> {
   return { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
 }
 
-async function createThread(base: string): Promise<string> {
+async function postThread(base: string): Promise<string> {
   const response = await fetch(`${base}/threads`, {
     method: 'POST',
     headers: authHeaders(),
@@ -120,7 +120,7 @@ afterEach(async function () {
 
 describe('事件流缓冲', function () {
   it('seq 单调递增，since 是开区间', function () {
-    const hub = createEventHub()
+    const hub = new EventHub()
     const first = hub.emit('t1', 'update', { sessionUpdate: 'agent_message_chunk' })
     const second = hub.emit('t1', 'update', { sessionUpdate: 'tool_call' })
     expect(second.seq).toBeGreaterThan(first.seq)
@@ -136,7 +136,7 @@ describe('事件流缓冲', function () {
   })
 
   it('按线程隔离，不会串线', function () {
-    const hub = createEventHub()
+    const hub = new EventHub()
     hub.emit('t1', 'update', { a: 1 })
     hub.emit('t2', 'update', { b: 2 })
     expect(hub.since('t1')).toHaveLength(1)
@@ -147,7 +147,7 @@ describe('事件流缓冲', function () {
   })
 
   it('超过上限丢最老的，且不影响 seq', function () {
-    const hub = createEventHub()
+    const hub = new EventHub()
     for (let index = 0; index < BUFFER_LIMIT + 5; index += 1) {
       hub.emit('t1', 'update', { index })
     }
@@ -157,7 +157,7 @@ describe('事件流缓冲', function () {
   })
 
   it('订阅者拿到实时事件；退订后不再收', function () {
-    const hub = createEventHub()
+    const hub = new EventHub()
     const seen: RunEvent[] = []
     const unsubscribe = hub.subscribe('t1', function (event) {
       seen.push(event)
@@ -173,8 +173,8 @@ describe('持久事件 replay', function () {
   it('补发位置已被淘汰时报 truncated', function () {
     const db = openDb(':memory:')
     try {
-      const store = createRunEventStore(db)
-      const hub = createEventHub({ store, epoch: 'E' })
+      const store = new RunEventStore(db)
+      const hub = new EventHub({ store, epoch: 'E' })
       const base = { epoch: 'E', threadID: 't1', kind: 'update' as const }
       store.insert({ ...base, seq: 1, createdAt: 1000 })
       store.insert({ ...base, seq: 2, createdAt: 2000 })
@@ -184,6 +184,8 @@ describe('持久事件 replay', function () {
       const replay = hub.replay('t1', 1, 'E')
       expect(replay.minSeq).toBe(3)
       expect(replay.truncated).toBe(true)
+      // 淘汰是「能补」的缺段：不是持久化降级
+      expect(replay.degraded).toBe(false)
       expect(replay.events.map(function (event) { return event.seq })).toEqual([3])
     } finally {
       db.close()
@@ -191,7 +193,7 @@ describe('持久事件 replay', function () {
   })
 
   it('epoch 不匹配时要求 reset，不跨进程比较 seq', function () {
-    const hub = createEventHub({ epoch: 'NEW' })
+    const hub = new EventHub({ epoch: 'NEW' })
     hub.emit('t1', 'update', { n: 1 })
     const replay = hub.replay('t1', 10, 'OLD')
     expect(replay.reset).toBe(true)
@@ -199,23 +201,23 @@ describe('持久事件 replay', function () {
   })
 
   it('写库失败降级为内存，不阻断事件产生', function () {
-    const hub = createEventHub({
+    const hub = new EventHub({
       store: {
-        insert: function () {
+        insert() {
           throw new Error('disk full')
         },
-        replay: function () {
+        replay() {
           return { events: [], minSeq: null }
         },
-        minSeq: function () {
+        minSeq() {
           return null
         },
-        clearThread: function () {},
-        clearAll: function () {},
-        prune: function () {
+        clearThread() {},
+        clearAll() {},
+        prune() {
           return 0
         },
-        count: function () {
+        count() {
           return 0
         }
       }
@@ -223,15 +225,21 @@ describe('持久事件 replay', function () {
     const event = hub.emit('t1', 'update', { n: 1 })
     expect(event.seq).toBe(1)
     expect(hub.durable()).toBe(false)
-    expect(hub.replay('t1', 0).events).toHaveLength(1)
+
+    const replay = hub.replay('t1', 0)
+    expect(replay.events).toHaveLength(1)
+    // 坏库下不能报 truncated=false：否则客户端会以为「已是最新」，永远不补历史。
+    // degraded 让客户端区分「补历史」（淘汰）与「必须重启」（持久化坏了）。
+    expect(replay.degraded).toBe(true)
+    expect(replay.truncated).toBe(true)
   })
 })
 
 describe('事件流 HTTP 面', function () {
   it('连上时先补发缓冲，再推实时事件', async function () {
-    const hub = createEventHub()
+    const hub = new EventHub()
     const base = await startServer(hub)
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
     hub.emit(threadID, 'update', { sessionUpdate: 'agent_message_chunk', text: 'hi' })
 
     const controller = new AbortController()
@@ -250,25 +258,25 @@ describe('事件流 HTTP 面', function () {
   })
 
   it('非法 after 直接 400，不退化成全量补发', async function () {
-    const hub = createEventHub()
+    const hub = new EventHub()
     const base = await startServer(hub)
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
     hub.emit(threadID, 'update', { mark: 'x' })
 
     const response = await fetch(`${base}/threads/${threadID}/events?after=abc`, {
       headers: authHeaders()
     })
     expect(response.status).toBe(400)
-    const body = (await response.json()) as { error: string }
-    expect(body.error).toBe('after_invalid')
+    const body = (await response.json()) as { error: { code: string } }
+    expect(body.error.code).toBe('after_invalid')
   })
 
   it('sync 报 truncated / minSeq 当游标落在淘汰区', async function () {
     const db = openDb(':memory:')
-    const store = createRunEventStore(db)
-    const hub = createEventHub({ store, epoch: 'E' })
+    const store = new RunEventStore(db)
+    const hub = new EventHub({ store, epoch: 'E' })
     const base = await startServer(hub)
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
     store.insert({ epoch: 'E', seq: 1, threadID, kind: 'update', createdAt: 1000 })
     store.insert({ epoch: 'E', seq: 2, threadID, kind: 'update', createdAt: 2000 })
     store.insert({ epoch: 'E', seq: 3, threadID, kind: 'update', createdAt: 3000 })
@@ -283,6 +291,8 @@ describe('事件流 HTTP 面', function () {
       expect(response.status).toBe(200)
       const text = await readUntil(response, 'sync', controller)
       expect(text).toContain('"truncated":true')
+      // 淘汰 ≠ 降级：客户端应按缺口补历史，而不是提示重启
+      expect(text).toContain('"degraded":false')
       expect(text).toContain('"minSeq":3')
     } finally {
       controller.abort()
@@ -290,10 +300,53 @@ describe('事件流 HTTP 面', function () {
     }
   })
 
-  it('带 after 游标时只补发更新的那些', async function () {
-    const hub = createEventHub()
+  it('持久化写失败时 sync 帧报 degraded，客户端才知道要重启', async function () {
+    const hub = new EventHub({
+      store: {
+        insert() {
+          throw new Error('disk full')
+        },
+        replay() {
+          return { events: [], minSeq: null }
+        },
+        minSeq() {
+          return null
+        },
+        clearThread() {},
+        clearAll() {},
+        prune() {
+          return 0
+        },
+        count() {
+          return 0
+        }
+      },
+      epoch: 'E'
+    })
     const base = await startServer(hub)
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
+    // 第一次写就失败 → durable 落下
+    hub.emit(threadID, 'update', { n: 1 })
+
+    const controller = new AbortController()
+    try {
+      const response = await fetch(`${base}/threads/${threadID}/events`, {
+        headers: authHeaders(),
+        signal: controller.signal
+      })
+      expect(response.status).toBe(200)
+      const text = await readUntil(response, 'sync', controller)
+      expect(text).toContain('"degraded":true')
+      expect(text).toContain('"truncated":true')
+    } finally {
+      controller.abort()
+    }
+  })
+
+  it('带 after 游标时只补发更新的那些', async function () {
+    const hub = new EventHub()
+    const base = await startServer(hub)
+    const threadID = await postThread(base)
     const first = hub.emit(threadID, 'update', { mark: 'old' })
     hub.emit(threadID, 'update', { mark: 'new' })
 
@@ -308,9 +361,9 @@ describe('事件流 HTTP 面', function () {
   })
 
   it('游标来自上一个进程（agentd 重启、seq 从头开始）时，新事件照常下发', async function () {
-    const hub = createEventHub()
+    const hub = new EventHub()
     const base = await startServer(hub)
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
 
     // 模拟 agentd 重启：hub 是新的（seq 从 1 起），但前端手里还留着上一个进程的大游标。
     // 旧实现用这个游标初始化 `lastWritten`，于是新进程的每条事件都被判成「已写过」丢掉 ——
@@ -332,10 +385,10 @@ describe('事件流 HTTP 面', function () {
   })
 
   it('审批请求会汇进同一条流（前端只需消费一个通道）', async function () {
-    const hub = createEventHub()
+    const hub = new EventHub()
     const hubWithApprovals = hub
     const base = await startServer(hubWithApprovals, true)
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
 
     const controller = new AbortController()
     const response = await fetch(`${base}/threads/${threadID}/events`, {
@@ -351,8 +404,8 @@ describe('事件流 HTTP 面', function () {
   })
 
   it('未提供事件流时 503', async function () {
-    const agentServer = createAgentServer({ graph: stubGraph as never })
-    const app = createApp({
+    const agentServer = assembleAgentServer({ graph: stubGraph })
+    const app = httpApp({
       token: TOKEN,
       status: buildStatus,
       onShutdown: function () {},
@@ -370,7 +423,7 @@ describe('事件流 HTTP 面', function () {
       server.on('error', reject)
     })
 
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
     const response = await fetch(`${base}/threads/${threadID}/events`, { headers: authHeaders() })
     expect(response.status).toBe(503)
   })

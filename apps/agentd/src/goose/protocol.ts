@@ -53,55 +53,69 @@ interface JsonRpcIncomingRequest {
   params?: unknown
 }
 
-interface LineSplitter {
-  /** 喂一段 utf8 文本，返回**完整的**行（不含空行） */
-  push(chunk: string): string[]
-  /** 残留未成行的尾巴（诊断用） */
-  pending(): string
-}
-
 /**
  * 行分帧器。三条硬要求（Windows 上尤其容易踩）：
  * 1. 只按 `\n` 切，`\r` 靠 trim 掉，不做 CRLF 归一（ACP 一端就是 `\n`）；
  * 2. 半行必须留在缓冲里等下一段（stdio 的 chunk 与行边界无关）；
  * 3. 空行丢弃，不能让 JSON.parse 炸掉整条流。
  */
-function createLineSplitter(): LineSplitter {
-  let buffer = ''
-  return {
-    push: function (chunk: string): string[] {
-      buffer += chunk
-      const lines: string[] = []
-      let index = buffer.indexOf('\n')
-      while (index >= 0) {
-        const line = buffer.slice(0, index).trim()
-        buffer = buffer.slice(index + 1)
-        if (line.length > 0) lines.push(line)
-        index = buffer.indexOf('\n')
-      }
-      return lines
-    },
-    pending: function (): string {
-      return buffer
+class LineSplitter {
+  private buffer = ''
+
+  /** 喂一段 utf8 文本，返回**完整的**行（不含空行） */
+  push(chunk: string): string[] {
+    this.buffer += chunk
+    const lines: string[] = []
+    let index = this.buffer.indexOf('\n')
+    while (index >= 0) {
+      const line = this.buffer.slice(0, index).trim()
+      this.buffer = this.buffer.slice(index + 1)
+      if (line.length > 0) lines.push(line)
+      index = this.buffer.indexOf('\n')
     }
+    return lines
+  }
+
+  /** 残留未成行的尾巴（诊断用） */
+  pending(): string {
+    return this.buffer
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isJsonRpcID(value: unknown): value is JsonRpcId {
+  return typeof value === 'number' || typeof value === 'string'
+}
+
+/**
+ * 唯一的「JSON → 协议类型」收窄点。
+ *
+ * 断言前已用运行时校验确认**判别字段**（`method` 是否存在、`id` 是否合法），
+ * 其余字段的形状由对端（goose）保证。业务代码不得再写 `as unknown as`：
+ * 需要新字段时在这里补校验，而不是在调用点断言。
+ */
+function toReadMessage(value: Record<string, unknown>): JsonRpcResponse | JsonRpcNotification | null {
+  if (typeof value.method === 'string') {
+    // 有 id 的是 server→client 请求，无 id 是通知；两者只差 `id`，
+    // 调用方用 `isIncomingRequest` 做最后一步判别
+    return value as unknown as JsonRpcNotification
+  }
+  if (isJsonRpcID(value.id)) return value as unknown as JsonRpcResponse
+  return null
+}
+
 function parseMessage(line: string): JsonRpcResponse | JsonRpcNotification | null {
+  let value: unknown
   try {
-    const value = JSON.parse(line) as Record<string, unknown>
-    if (typeof value !== 'object' || value === null) return null
-    if (typeof value.method === 'string') {
-      // 有 id = 对方在等回包（server → client request）；无 id 才是通知
-      return value as unknown as JsonRpcNotification | JsonRpcIncomingRequest
-    }
-    if (typeof value.id === 'number' || typeof value.id === 'string') {
-      return value as unknown as JsonRpcResponse
-    }
-    return null
+    value = JSON.parse(line)
   } catch {
     return null
   }
+  if (!isRecord(value)) return null
+  return toReadMessage(value)
 }
 
 /** 是不是 goose 发来的请求（要写回 result）。 */
@@ -113,13 +127,12 @@ function isIncomingRequest(
   return typeof id === 'number' || typeof id === 'string'
 }
 
-export { createLineSplitter, isIncomingRequest, parseMessage }
+export { LineSplitter, isIncomingRequest, parseMessage }
 export type {
   JsonRpcError,
   JsonRpcId,
   JsonRpcIncomingRequest,
   JsonRpcNotification,
   JsonRpcRequest,
-  JsonRpcResponse,
-  LineSplitter
+  JsonRpcResponse
 }

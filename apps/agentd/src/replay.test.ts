@@ -12,10 +12,10 @@ import { tmpdir } from 'node:os'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createAgentServer } from './agent-server'
-import { createEventHub } from './events'
+import { assembleAgentServer } from './agent-server'
+import { EventHub } from './events'
 import type { RunEvent } from './events'
-import { SERVICE_NAME, createApp } from './server'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -58,13 +58,13 @@ interface StubOptions {
 }
 
 async function startServer(options: StubOptions = {}): Promise<Harness> {
-  const hub = createEventHub()
+  const hub = new EventHub()
   const collected: RunEvent[] = []
   const listeners = new Set<(sessionId: string, update: unknown) => void>()
   const stateValues =
     options.stateValues ?? { sessionId: SESSION, cwd: CWD, mcpServers: [] }
 
-  const agentServer = createAgentServer({
+  const agentServer = assembleAgentServer({
     graph: {
       stream: function () {
         return Promise.resolve(
@@ -79,7 +79,7 @@ async function startServer(options: StubOptions = {}): Promise<Harness> {
       getState: function () {
         return Promise.resolve({ values: stateValues })
       }
-    } as never,
+    },
     events: hub,
     goose: {
       request: function (method: string) {
@@ -102,7 +102,7 @@ async function startServer(options: StubOptions = {}): Promise<Harness> {
     }
   })
 
-  const app = createApp({
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: function () {},
@@ -134,7 +134,7 @@ function headers(): Record<string, string> {
   return { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
 }
 
-async function createThread(base: string, threadID: string): Promise<void> {
+async function postThread(base: string, threadID: string): Promise<void> {
   await fetch(`${base}/threads`, {
     method: 'POST',
     headers: headers(),
@@ -169,7 +169,7 @@ describe('补历史：/threads/:id/replay', function () {
         ['other-session', { sessionUpdate: 'agent_message_chunk', messageId: 'b1' }]
       ]
     })
-    await createThread(harness.base, 't-replay')
+    await postThread(harness.base, 't-replay')
 
     const response = await fetch(`${harness.base}/threads/t-replay/replay`, {
       method: 'POST',
@@ -192,7 +192,7 @@ describe('补历史：/threads/:id/replay', function () {
 
   it('没有可补的会话时返回 200 + no_session（不报错）', async function () {
     const harness = await startServer({ stateValues: {} })
-    await createThread(harness.base, 't-nosession')
+    await postThread(harness.base, 't-nosession')
 
     const response = await fetch(`${harness.base}/threads/t-nosession/replay`, {
       method: 'POST',
@@ -206,7 +206,7 @@ describe('补历史：/threads/:id/replay', function () {
 
   it('这一轮还在跑时拒绝：409 run_active（不让 session/load 与 live 流交叉）', async function () {
     const harness = await startServer({ runDelayMs: 500 })
-    await createThread(harness.base, 't-active')
+    await postThread(harness.base, 't-active')
     await fetch(`${harness.base}/threads/t-active/runs`, {
       method: 'POST',
       headers: headers(),
@@ -218,21 +218,21 @@ describe('补历史：/threads/:id/replay', function () {
       headers: headers()
     })
     expect(response.status).toBe(409)
-    const body = (await response.json()) as { error: string }
-    expect(body.error).toBe('run_active')
+    const body = (await response.json()) as { error: { code: string } }
+    expect(body.error.code).toBe('run_active')
   })
 
   it('session/load 失败只回 502，不影响任何事件（旁路）', async function () {
     const harness = await startServer({ loadError: 'goose 未就绪' })
-    await createThread(harness.base, 't-fail')
+    await postThread(harness.base, 't-fail')
 
     const response = await fetch(`${harness.base}/threads/t-fail/replay`, {
       method: 'POST',
       headers: headers()
     })
     expect(response.status).toBe(502)
-    const body = (await response.json()) as { error: string }
-    expect(body.error).toBe('replay_failed')
+    const body = (await response.json()) as { error: { code: string } }
+    expect(body.error.code).toBe('replay_failed')
     expect(
       harness.events.filter(function (event) {
         return event.kind === 'replay'

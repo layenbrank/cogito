@@ -9,11 +9,11 @@ import type { Server } from 'node:http'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { APPROVAL_TIMEOUT_MS, createApprovalHub } from './approvals'
+import { APPROVAL_TIMEOUT_MS, ApprovalHub } from './approvals'
 import type { ApprovalEvent } from './approvals'
-import { createAgentServer } from './agent-server'
-import { createEventHub } from './events'
-import { SERVICE_NAME, createApp } from './server'
+import { assembleAgentServer } from './agent-server'
+import { EventHub } from './events'
+import { SERVICE_NAME, httpApp } from './server'
 import type { AgentdStatus } from './server'
 
 const TOKEN = 'test-token-0123456789'
@@ -41,13 +41,13 @@ const stubGraph = {
   }
 }
 
-function startServer(hub: ReturnType<typeof createApprovalHub>): Promise<string> {
-  const agentServer = createAgentServer({
-    graph: stubGraph as never,
+function startServer(hub: ApprovalHub): Promise<string> {
+  const agentServer = assembleAgentServer({
+    graph: stubGraph,
     approvals: hub,
-    events: createEventHub()
+    events: new EventHub()
   })
-  const app = createApp({
+  const app = httpApp({
     token: TOKEN,
     status: buildStatus,
     onShutdown: function () {},
@@ -70,7 +70,7 @@ function authHeaders(): Record<string, string> {
   return { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
 }
 
-async function createThread(base: string): Promise<string> {
+async function postThread(base: string): Promise<string> {
   const response = await fetch(`${base}/threads`, {
     method: 'POST',
     headers: authHeaders(),
@@ -95,7 +95,7 @@ afterEach(async function () {
 
 describe('审批闸门', function () {
   it('回执被转发成 optionId；结案后列表里不再有它', async function () {
-    const hub = createApprovalHub()
+    const hub = new ApprovalHub()
     const events: ApprovalEvent[] = []
     hub.subscribe(function (event) {
       events.push(event)
@@ -126,7 +126,7 @@ describe('审批闸门', function () {
   })
 
   it('取消结案返回 null（调用方按 cancelled 回写 ACP）', async function () {
-    const hub = createApprovalHub()
+    const hub = new ApprovalHub()
     const pending = hub.ask({
       threadID: 't1',
       sessionId: 's1',
@@ -139,7 +139,7 @@ describe('审批闸门', function () {
   })
 
   it('线程结束会把它的等待者全部结掉，不留下永久挂起的请求', async function () {
-    const hub = createApprovalHub()
+    const hub = new ApprovalHub()
     const first = hub.ask({ threadID: 't1', sessionId: 's1', toolCall: null, options: [] })
     const second = hub.ask({ threadID: 't2', sessionId: 's2', toolCall: null, options: [] })
 
@@ -155,7 +155,7 @@ describe('审批闸门', function () {
   })
 
   it('重复结案返回 false（不重复 resolve）', async function () {
-    const hub = createApprovalHub()
+    const hub = new ApprovalHub()
     const pending = hub.ask({ threadID: 't1', sessionId: 's1', toolCall: null, options: [] })
     const requestId = hub.pending()[0].requestId
     expect(hub.settle(requestId, 'a')).toBe(true)
@@ -164,14 +164,14 @@ describe('审批闸门', function () {
   })
 
   it('按 sessionId 反查待审批（graph 侧只拿得到 sessionId）', function () {
-    const hub = createApprovalHub()
+    const hub = new ApprovalHub()
     void hub.ask({ threadID: 't1', sessionId: 's1', toolCall: null, options: [] })
     expect(hub.pendingOf('s1')?.threadID).toBe('t1')
     expect(hub.pendingOf('nope')).toBeUndefined()
   })
 
   it('没人回执时超时按取消结案（fail-closed，不留永久悬挂）', async function () {
-    const hub = createApprovalHub()
+    const hub = new ApprovalHub()
     // 用假时钟把 5 分钟压缩掉；真 timer 会拖住整轮测试
     vi.useFakeTimers()
     try {
@@ -188,9 +188,9 @@ describe('审批闸门', function () {
 
 describe('审批 HTTP 面', function () {
   it('列表 → 回执 全程可用，404 用于已结案的 requestId', async function () {
-    const hub = createApprovalHub()
+    const hub = new ApprovalHub()
     const base = await startServer(hub)
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
 
     void hub.ask({
       threadID,
@@ -221,9 +221,9 @@ describe('审批 HTTP 面', function () {
   })
 
   it('不在可选集合里的 optionId 被拒绝，且票据仍可回执', async function () {
-    const hub = createApprovalHub()
+    const hub = new ApprovalHub()
     const base = await startServer(hub)
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
     void hub.ask({
       threadID,
       sessionId: 's1',
@@ -249,9 +249,9 @@ describe('审批 HTTP 面', function () {
   })
 
   it('事件流连上时先补发现状（请求可能早于订阅）', async function () {
-    const hub = createApprovalHub()
+    const hub = new ApprovalHub()
     const base = await startServer(hub)
-    const threadID = await createThread(base)
+    const threadID = await postThread(base)
     void hub.ask({ threadID, sessionId: 's1', toolCall: null, options: [] })
 
     const controller = new AbortController()

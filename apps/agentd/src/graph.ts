@@ -21,7 +21,16 @@ import type { ApprovalHub } from './approvals'
 import type { ElicitationHub } from './elicitations'
 import { toErrorExcerpt } from './error-kind'
 import type { EventHub } from './events'
+import { BoundedKeySet, BoundedMap } from './infrastructure/bounded'
 import type { Metrics } from './observability'
+
+/**
+ * 进程内 session 表的上限。
+ *
+ * 单个 thread 会建多个 session（goose 重启、换 cwd 都会重建），再乘上 `MAX_THREADS`，
+ * 取 5000 既盖住正常使用，也不让长时间运行的表无限长。
+ */
+const MAX_TRACKED_SESSIONS = 5_000
 
 const OrchestrationState = Annotation.Root({
   /** 客户端 `agent_session.id` */
@@ -246,9 +255,18 @@ function findToolErrorExcerpt(record: Record<string, unknown>): string | undefin
   return undefined
 }
 
-/** 依赖多了就不该再堆位置参数（`createGooseGraph(a, b, c, d)` 可读性为零）。 */
+/**
+ * 图只需要宿主的这五件事。窄接口（而非 class 本身）让单测可以手写 fake ——
+ * class 带私有字段时，结构化赋值会要求连 `options`/`activeClient` 一起伪造。
+ */
+type GooseSupervisorPort = Pick<
+  GooseSupervisor,
+  'start' | 'stop' | 'restart' | 'client' | 'snapshot'
+>
+
+/** 依赖多了就不该再堆位置参数（`compileGooseGraph(a, b, c, d)` 可读性为零）。 */
 interface GooseGraphOptions {
-  supervisor: GooseSupervisor
+  supervisor: GooseSupervisorPort
   checkpointer?: BaseCheckpointSaver
   approvals?: ApprovalHub
   /** 结构化追问（`elicitation/create`）：与审批同构，但回执形状不同 */
@@ -266,11 +284,15 @@ interface GooseGraphOptions {
   onSession?: (threadID: string, sessionId: string) => void
 }
 
-function createGooseGraph(options: GooseGraphOptions) {
+function compileGooseGraph(options: GooseGraphOptions) {
   const { supervisor, checkpointer, approvals, elicitations, events, logEvent, metrics, onSession } =
     options
-  /** sessionId → threadID：审批请求只带 sessionId，得靠这张表回到线程。 */
-  const sessionThreads = new Map<string, string>()
+  /**
+   * sessionId → threadID：审批请求只带 sessionId，得靠这张表回到线程。
+   *
+   * 有界：goose 重启后旧 session 永远不会再被用到，`thread` 侧也有自己的上限。
+   */
+  const sessionThreads = new BoundedMap<string, string>(MAX_TRACKED_SESSIONS)
 
   /**
    * 每次拿到 client 都重新注册（goose 重启后 client 是新的）。
@@ -420,8 +442,9 @@ function createGooseGraph(options: GooseGraphOptions) {
    * 已同步过硬禁用的 goose 会话。
    *
    * 键是 goose 的 session id：goose 重启后会话消失，重开时 id 会变，缓存自然失效。
+   * 有界：淘汰后只是下一轮再发一次 `never_allow`（幂等），不会丢安全约束。
    */
-  const hardenedSessions = new Set<string>()
+  const hardenedSessions = new BoundedKeySet(MAX_TRACKED_SESSIONS)
 
   /**
    * 把「黑盒 shell / 原厂写工具」写成 `never_allow`，**每个会话一次**。
@@ -553,5 +576,6 @@ function createGooseGraph(options: GooseGraphOptions) {
   return checkpointer ? builder.compile({ checkpointer }) : builder.compile()
 }
 
-export { OrchestrationState, collectText, createGooseGraph, isStaleSession }
+export { OrchestrationState, collectText, compileGooseGraph, isStaleSession }
+export type { GooseSupervisorPort }
 export type { GooseGraphOptions }

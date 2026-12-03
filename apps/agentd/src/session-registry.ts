@@ -11,60 +11,45 @@
  * 读不到再退回 checkpoint。进程重启后内存为空，但那时也没有活跃轮，「首轮取消」不再适用。
  */
 
-interface SessionRegistry {
-  remember: (threadID: string, sessionId: string) => void
-  find: (threadID: string) => string | null
-  forgetThread: (threadID: string) => void
-  forgetSession: (sessionId: string) => void
-  clear: () => void
-  size: () => number
-}
-
 const MAX_ENTRIES = 2_000
 
-function createSessionRegistry(): SessionRegistry {
+class SessionRegistry {
   /** 插入顺序即淘汰顺序：线程长期不用时被新的挤掉，客户端下一次 run 会重新登记 */
-  const byThread = new Map<string, string>()
+  private readonly byThread = new Map<string, string>()
 
-  function remember(threadID: string, sessionId: string): void {
+  remember(threadID: string, sessionId: string): void {
     if (!threadID || !sessionId) return
-    byThread.delete(threadID)
-    byThread.set(threadID, sessionId)
-    if (byThread.size <= MAX_ENTRIES) return
-    const oldest = byThread.keys().next().value
-    if (oldest !== undefined) byThread.delete(oldest)
+    this.byThread.delete(threadID)
+    this.byThread.set(threadID, sessionId)
+    if (this.byThread.size <= MAX_ENTRIES) return
+    const oldest = this.byThread.keys().next().value
+    if (oldest !== undefined) this.byThread.delete(oldest)
   }
 
-  function find(threadID: string): string | null {
-    return byThread.get(threadID) ?? null
+  find(threadID: string): string | null {
+    return this.byThread.get(threadID) ?? null
   }
 
-  function forgetThread(threadID: string): void {
-    byThread.delete(threadID)
+  forgetThread(threadID: string): void {
+    this.byThread.delete(threadID)
   }
 
-  function forgetSession(sessionId: string): void {
-    for (const [threadID, value] of byThread) {
+  forgetSession(sessionId: string): void {
+    for (const [threadID, value] of this.byThread) {
       if (value === sessionId) {
-        byThread.delete(threadID)
+        this.byThread.delete(threadID)
         return
       }
     }
   }
 
-  return {
-    remember,
-    find,
-    forgetThread,
-    forgetSession,
-    clear: function () {
-      byThread.clear()
-    },
-    size: function () {
-      return byThread.size
-    }
+  clear(): void {
+    this.byThread.clear()
+  }
+
+  size(): number {
+    return this.byThread.size
   }
 }
 
-export { MAX_ENTRIES, createSessionRegistry }
-export type { SessionRegistry }
+export { MAX_ENTRIES, SessionRegistry }

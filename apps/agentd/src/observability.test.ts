@@ -7,11 +7,11 @@
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { METRIC_NAMES, createMetrics, createObservability } from './observability'
+import { METRIC_NAMES, Metrics, Observability } from './observability'
 
 describe('计数器', function () {
   it('所有指标初始为 0 且名字已登记', function () {
-    const metrics = createMetrics()
+    const metrics = new Metrics()
     const snapshot = metrics.snapshot()
     expect(Object.keys(snapshot.counters).sort()).toEqual([...METRIC_NAMES].sort())
     for (const name of METRIC_NAMES) {
@@ -20,7 +20,7 @@ describe('计数器', function () {
   })
 
   it('inc 支持累加与步长；snapshot 记录最后一次观测时间', function () {
-    const metrics = createMetrics()
+    const metrics = new Metrics()
     metrics.inc('runs.started')
     metrics.inc('runs.started')
     metrics.inc('events.cursor.replays', 3)
@@ -33,7 +33,7 @@ describe('计数器', function () {
   })
 
   it('snapshot 是拷贝：之后 inc 不会改已取出的对象', function () {
-    const metrics = createMetrics()
+    const metrics = new Metrics()
     const before = metrics.snapshot()
     metrics.inc('runs.started')
     expect(before.counters['runs.started']).toBe(0)
@@ -45,7 +45,7 @@ describe('结构化日志', function () {
   it('一行一条 JSON，带 event / at 与平铺字段', function () {
     const spy = vi.spyOn(console, 'log').mockImplementation(function () {})
     try {
-      const observability = createObservability()
+      const observability = new Observability()
       observability.event('run.settled', {
         threadID: 't1',
         runID: 'r1',
