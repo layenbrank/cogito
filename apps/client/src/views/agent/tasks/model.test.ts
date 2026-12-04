@@ -40,6 +40,9 @@ function task(patch: Partial<Automation>): Automation {
     planThenGoal: false,
     planFilePath: null,
     thinking: 'medium',
+    maxWallClockMs: 1_800_000,
+    maxAttempts: 2,
+    allowShell: false,
     schedule: '0 9 * * *',
     timezone: 'Asia/Shanghai',
     enabled: true,
@@ -69,6 +72,11 @@ function run(patch: Partial<AutomationRun>): AutomationRun {
     startedAt: 1_000,
     finishedAt: 2_500,
     status: RUN_STATUS.SUCCEEDED,
+    errorKind: null,
+    attempt: 1,
+    deadlineAt: null,
+    cancelRequestedAt: null,
+    changedFiles: null,
     sessionId: null,
     phase: null,
     output: null,
@@ -171,13 +179,14 @@ describe('耗时与汇总', function () {
     expect(formatDuration(125_000)).toBe('2 分 5 秒')
   })
 
-  it('汇总统计失败数与最近一次时间', function () {
+  it('汇总统计没跑完的条数与最近一次时间', function () {
     const summary = summarizeRuns([
       run({ id: 'a', status: RUN_STATUS.FAILED, startedAt: 1_000 }),
       run({ id: 'b', status: RUN_STATUS.SUCCEEDED, startedAt: 9_000 }),
       run({ id: 'c', startedAt: null, createdAt: 5_000 })
     ])
-    expect(summary).toEqual({ total: 3, failed: 1, lastAt: 9_000 })
+    // 失败计数只数真失败；「没跑完」把超时/取消/跳过一起算 —— 两者含义不同，不能合并
+    expect(summary).toEqual({ total: 3, failed: 1, unfinished: 1, lastAt: 9_000 })
   })
 })
 

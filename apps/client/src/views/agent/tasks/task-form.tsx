@@ -43,9 +43,11 @@ import { useDictStore } from '@/stores/dict'
 import { useSpacesStore } from '@/stores/spaces'
 import { useProviderStore } from '@/stores/provider'
 import {
+  MAX_ATTEMPTS_OPTIONS,
   MODE_OPTIONS,
   OWNER,
   SESSION_MODE_OPTIONS,
+  WALL_CLOCK_OPTIONS,
   findDraftProblem,
   findOwnerHint,
   parseSessionMode,
@@ -871,6 +873,77 @@ function TaskForm(props: TaskFormProps) {
                   {findThinkingHint(draft.thinking)}；只影响这次执行，不改变你对该模型的默认设置
                 </p>
               </div>
+
+              {/* 运行边界：无人值守时没人能中途叫停，墙钟与重试必须显式可配 */}
+              <div className={styles.fieldGroup}>
+                <span className={styles.fieldLabel}>单次最长用时</span>
+                <div
+                  className={styles.segmented}
+                  role="group"
+                  aria-label="单次最长用时">
+                  {WALL_CLOCK_OPTIONS.map(function (option) {
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={draft.maxWallClockMs === option.value}
+                        className={styles.segment}
+                        onClick={function () {
+                          patch({ maxWallClockMs: option.value })
+                        }}>
+                        {option.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className={styles.fieldHint}>
+                  到点会中止本轮并记为「已超时」；不设上限的话，一条卡住的执行会一直占着队列
+                </p>
+              </div>
+
+              <div className={styles.fieldGroup}>
+                <span className={styles.fieldLabel}>失败重试</span>
+                <div
+                  className={styles.segmented}
+                  role="group"
+                  aria-label="失败重试">
+                  {MAX_ATTEMPTS_OPTIONS.map(function (option) {
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={draft.maxAttempts === option.value}
+                        className={styles.segment}
+                        onClick={function () {
+                          patch({ maxAttempts: option.value })
+                        }}>
+                        {option.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className={styles.fieldHint}>
+                  只重试模型没就绪、连接中断这类瞬时错误；执行过工具的那一轮不会重跑
+                </p>
+              </div>
+
+              {draft.approval === 'auto' ? (
+                <div className={styles.fieldGroup}>
+                  <span className={styles.fieldLabel}>执行命令</span>
+                  <div className="flex h-9 items-center gap-2">
+                    <Switch
+                      checked={draft.allowShell}
+                      aria-label="允许执行命令"
+                      onCheckedChange={function (checked) {
+                        patch({ allowShell: checked })
+                      }}
+                    />
+                    <span className={styles.fieldHint}>
+                      默认关。命令里的绝对路径无法静态检查，开启后只保证工作目录固定
+                    </span>
+                  </div>
+                </div>
+              ) : null}
             </>
           ) : null}
 

@@ -194,6 +194,9 @@ function AsideTasks() {
   const runNow = useAutomationStore(function (state) {
     return state.runNow
   })
+  const cancelRun = useAutomationStore(function (state) {
+    return state.cancelRun
+  })
   const openRuns = useAutomationStore(function (state) {
     return state.openRuns
   })
@@ -858,6 +861,9 @@ function AsideTasks() {
                 onRerun={function (id) {
                   void runNow(id)
                 }}
+                onCancel={function (runId) {
+                  void cancelRun(runId)
+                }}
                 onOpenSession={function (sessionId) {
                   void openSession(sessionId)
                 }}
@@ -924,6 +930,9 @@ function AsideTasks() {
             running={running}
             onRerun={function (id) {
               void runNow(id)
+            }}
+            onCancel={function (runId) {
+              void cancelRun(runId)
             }}
             onOpenSession={function (sessionId) {
               void openSession(sessionId)

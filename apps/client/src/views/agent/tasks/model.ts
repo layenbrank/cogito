@@ -26,9 +26,13 @@ const OWNER = {
 }
 
 const RUN_STATUS = {
+  PENDING: DICT_VALUE_BY_KEY[DICT_KEY.RUN_PENDING],
   RUNNING: DICT_VALUE_BY_KEY[DICT_KEY.RUN_RUNNING],
   SUCCEEDED: DICT_VALUE_BY_KEY[DICT_KEY.RUN_SUCCEEDED],
-  FAILED: DICT_VALUE_BY_KEY[DICT_KEY.RUN_FAILED]
+  FAILED: DICT_VALUE_BY_KEY[DICT_KEY.RUN_FAILED],
+  CANCELLED: DICT_VALUE_BY_KEY[DICT_KEY.RUN_CANCELLED],
+  TIMEOUT: DICT_VALUE_BY_KEY[DICT_KEY.RUN_TIMEOUT],
+  SKIPPED: DICT_VALUE_BY_KEY[DICT_KEY.RUN_SKIPPED]
 }
 
 const RUN_AS = {
@@ -70,7 +74,7 @@ interface TaskGroup {
   items: Automation[]
 }
 
-type RunFilter = 'all' | 'succeeded' | 'failed' | 'running'
+type RunFilter = 'all' | 'succeeded' | 'failed' | 'running' | 'unfinished'
 
 /** 任务表单草稿：与服务端 `AutomationInput` 一一对应，只多一个 `id`（null = 新建） */
 interface TaskDraft {
@@ -98,9 +102,57 @@ interface TaskDraft {
   knowledgeSpaceId: string | null
   /** 执行时的思考强度（默认「标准」）：只作用于本任务起的会话，不动用户自己的模型偏好 */
   thinking: ThinkingLevel
+  /** 单次运行墙钟上限（毫秒）：无人值守的硬边界 */
+  maxWallClockMs: number
+  /** 同一槽最多尝试几次（含首次） */
+  maxAttempts: number
+  /** 是否允许模型执行 shell（`auto` 档下默认禁止） */
+  allowShell: boolean
   /** 执行身份（服务端任务才有意义）：`null` = 未知，保存时不传 */
   runAsKind: string | null
   enabled: boolean
+}
+
+/** 墙钟上限可选档（分钟）：给的是「这个任务大概要多久」的直观选择 */
+const WALL_CLOCK_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 5 * 60 * 1000, label: '5 分钟' },
+  { value: 15 * 60 * 1000, label: '15 分钟' },
+  { value: 30 * 60 * 1000, label: '30 分钟' },
+  { value: 60 * 60 * 1000, label: '1 小时' },
+  { value: 3 * 60 * 60 * 1000, label: '3 小时' }
+]
+
+const DEFAULT_WALL_CLOCK_MS = 30 * 60 * 1000
+const DEFAULT_MAX_ATTEMPTS = 2
+const MAX_ATTEMPTS_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 1, label: '不重试' },
+  { value: 2, label: '重试 1 次' },
+  { value: 3, label: '重试 2 次' }
+]
+
+/** 历史记录里「没跑完」的终态：徽标/筛选都按它分类 */
+const UNFINISHED_STATUSES: readonly string[] = [
+  RUN_STATUS.FAILED,
+  RUN_STATUS.TIMEOUT,
+  RUN_STATUS.CANCELLED,
+  RUN_STATUS.SKIPPED
+]
+
+function parseWallClock(value: number | null | undefined): number {
+  const ms = Number(value)
+  if (!Number.isFinite(ms)) return DEFAULT_WALL_CLOCK_MS
+  const matched = WALL_CLOCK_OPTIONS.find(function (item) {
+    return item.value === ms
+  })
+  // 老任务或未知值：保留它能跑的事实，回落到默认档而不是拒存
+  return matched ? matched.value : DEFAULT_WALL_CLOCK_MS
+}
+
+function parseMaxAttempts(value: number | null | undefined): number {
+  const attempts = Math.trunc(Number(value))
+  return Number.isFinite(attempts) && attempts >= 1 && attempts <= 5
+    ? attempts
+    : DEFAULT_MAX_ATTEMPTS
 }
 
 const MODE_OPTIONS: ReadonlyArray<{ value: AutomationMode; label: string }> = [
@@ -199,12 +251,23 @@ function findTaskBadge(
   if (!item.enabled) return { tone: 'off', label: '已停用' }
   if (item.lastStatus === RUN_STATUS.SUCCEEDED) return { tone: 'ok', label: '成功' }
   if (item.lastStatus === RUN_STATUS.FAILED) return { tone: 'fail', label: '失败' }
-  if (item.lastStatus === RUN_STATUS.RUNNING) return { tone: 'running', label: '执行中' }
+  if (item.lastStatus === RUN_STATUS.TIMEOUT) return { tone: 'fail', label: '已超时' }
+  // 取消 / 跳过后没跑完，但不是故障：不画成红叉（用户会以为任务坏了）
+  if (item.lastStatus === RUN_STATUS.CANCELLED) return { tone: 'off', label: '已取消' }
+  if (item.lastStatus === RUN_STATUS.SKIPPED) return { tone: 'off', label: '已跳过' }
+  if (item.lastStatus === RUN_STATUS.RUNNING || item.lastStatus === RUN_STATUS.PENDING) {
+    return { tone: 'running', label: '执行中' }
+  }
   return { tone: 'idle', label: '未执行' }
 }
 
 function filterRuns(runs: AutomationRun[], filter: RunFilter): AutomationRun[] {
   if (filter === 'all') return runs
+  if (filter === 'unfinished') {
+    return runs.filter(function (run) {
+      return UNFINISHED_STATUSES.includes(run.status)
+    })
+  }
   const wanted =
     filter === 'succeeded'
       ? RUN_STATUS.SUCCEEDED
@@ -277,20 +340,23 @@ function formatDuration(ms: number | null): string {
   return rest === 0 ? `${minutes} 分` : `${minutes} 分 ${rest} 秒`
 }
 
-/** 记录汇总：条数 / 失败数 / 最近一次时间 */
+/** 记录汇总：条数 / 没跑完的数 / 最近一次时间 */
 function summarizeRuns(runs: AutomationRun[]): {
   total: number
   failed: number
+  unfinished: number
   lastAt: number | null
 } {
   let lastAt: number | null = null
   let failed = 0
+  let unfinished = 0
   for (const run of runs) {
     if (run.status === RUN_STATUS.FAILED) failed += 1
+    if (UNFINISHED_STATUSES.includes(run.status)) unfinished += 1
     const at = run.startedAt ?? run.createdAt
     if (lastAt === null || at > lastAt) lastAt = at
   }
-  return { total: runs.length, failed, lastAt }
+  return { total: runs.length, failed, unfinished, lastAt }
 }
 
 function toDraft(item: Automation): TaskDraft {
@@ -314,6 +380,10 @@ function toDraft(item: Automation): TaskDraft {
     planFilePath: item.planFilePath ?? null,
     knowledgeSpaceId: item.knowledgeSpaceId ?? null,
     thinking: parseAutomationThinking(item.thinking),
+    maxWallClockMs: parseWallClock(item.maxWallClockMs),
+    maxAttempts: parseMaxAttempts(item.maxAttempts),
+    // 只读档下 shell 开关无意义：读回来统一按关展示，避免「勾了但不生效」
+    allowShell: item.allowShell === true && item.approval === 'auto',
     // 原值带上：编辑服务端任务时要把「以谁的身份跑」原样回写
     runAsKind: item.runAsKind?.trim() || null,
     enabled: item.enabled
@@ -341,6 +411,9 @@ function createDraft(owner: string): TaskDraft {
     planFilePath: null,
     knowledgeSpaceId: null,
     thinking: 'medium',
+    maxWallClockMs: DEFAULT_WALL_CLOCK_MS,
+    maxAttempts: DEFAULT_MAX_ATTEMPTS,
+    allowShell: false,
     runAsKind: null,
     enabled: true
   }
@@ -387,6 +460,16 @@ function findDraftProblem(draft: TaskDraft): string | null {
   if (!GOAL_BUDGET_OPTIONS.includes(draft.goalBudget)) {
     return '目标轮次只能是 3 / 6 / 12'
   }
+  // shell 能绕过目录守卫：只允许在「指定了具体目录的自动执行」上开启
+  if (draft.allowShell && draft.approval !== 'auto') {
+    return '只有「自动执行」档才能允许执行命令'
+  }
+  if (draft.allowShell && !draft.workspacePath?.trim()) {
+    return '允许执行命令时必须指定具体目录（把 cwd 钉在一个目录里）'
+  }
+  if (draft.maxAttempts < 1 || draft.maxAttempts > 5) {
+    return '重试次数只能是 1 到 5'
+  }
   return null
 }
 
@@ -422,6 +505,10 @@ function toSaveInput(draft: TaskDraft): AutomationSave {
     planFilePath: draft.planFilePath,
     knowledgeSpaceId: draft.knowledgeSpaceId,
     thinking: draft.thinking,
+    maxWallClockMs: draft.maxWallClockMs,
+    maxAttempts: draft.maxAttempts,
+    // 只读档下不发 shell 开关：服务端也会把它归零，但入参先保持诚实
+    allowShell: draft.approval === 'auto' ? draft.allowShell : false,
     // 认不出来就不传：让服务端保留原值，而不是被改成本人
     runAsKind: toRunAsKind(draft.runAsKind),
     enabled: draft.enabled
@@ -477,7 +564,10 @@ function findTaskModeTag(item: TaskModeFields): string {
 }
 
 export {
+  DEFAULT_MAX_ATTEMPTS,
   DEFAULT_TIMEZONE,
+  DEFAULT_WALL_CLOCK_MS,
+  MAX_ATTEMPTS_OPTIONS,
   MODE_OPTIONS,
   OWNER,
   OWNER_HINT,
@@ -485,6 +575,7 @@ export {
   RUN_AS,
   RUN_STATUS,
   SESSION_MODE_OPTIONS,
+  WALL_CLOCK_OPTIONS,
   buildTaskGroups,
   canRunNow,
   compareTasks,

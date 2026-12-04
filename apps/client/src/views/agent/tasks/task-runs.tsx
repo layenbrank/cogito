@@ -36,20 +36,37 @@ interface TaskRunsProps {
   onOpenSession?: (sessionId: string) => void
   /** 正在跑的任务 id 集合：按钮显示「执行中」 */
   running?: Record<string, boolean>
+  /** 停止一次还没结束的执行（排队中 / 执行中） */
+  onCancel?: (runId: string) => void
 }
 
 const FILTERS: readonly { key: RunFilter; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'succeeded', label: '成功' },
   { key: 'failed', label: '失败' },
+  { key: 'unfinished', label: '未跑完' },
   { key: 'running', label: '执行中' }
 ]
 
 function findStatusTone(status: string): 'ok' | 'fail' | 'running' | 'idle' {
   if (status === RUN_STATUS.SUCCEEDED) return 'ok'
-  if (status === RUN_STATUS.FAILED) return 'fail'
-  if (status === RUN_STATUS.RUNNING) return 'running'
+  if (status === RUN_STATUS.FAILED || status === RUN_STATUS.TIMEOUT) return 'fail'
+  if (status === RUN_STATUS.RUNNING || status === RUN_STATUS.PENDING) return 'running'
+  // 已取消 / 已跳过：没跑完但不是故障，不用红色
   return 'idle'
+}
+
+/** 产物文件数：`changedFiles` 存的是 JSON 数组字符串，坏数据一律当作没有 */
+function countChangedFiles(value: string | null | undefined): number {
+  const raw = value?.trim()
+  if (!raw) return 0
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.length : 0
+  } catch (error) {
+    console.warn('[automation] 改动文件清单不是合法 JSON，按空处理:', error)
+    return 0
+  }
 }
 
 /** 行内文字按钮：统一一档字号与色阶（hover 才提亮） */
@@ -78,12 +95,23 @@ function TaskRuns(props: TaskRunsProps) {
         all: props.runs.length,
         succeeded: 0,
         failed: 0,
+        unfinished: 0,
         running: 0
       }
       for (const run of props.runs) {
         if (run.status === RUN_STATUS.SUCCEEDED) result.succeeded += 1
         else if (run.status === RUN_STATUS.FAILED) result.failed += 1
-        else if (run.status === RUN_STATUS.RUNNING) result.running += 1
+        else if (run.status === RUN_STATUS.RUNNING || run.status === RUN_STATUS.PENDING) {
+          result.running += 1
+        }
+        if (
+          run.status === RUN_STATUS.FAILED ||
+          run.status === RUN_STATUS.TIMEOUT ||
+          run.status === RUN_STATUS.CANCELLED ||
+          run.status === RUN_STATUS.SKIPPED
+        ) {
+          result.unfinished += 1
+        }
       }
       return result
     },
@@ -148,6 +176,10 @@ function TaskRuns(props: TaskRunsProps) {
             const taskName = nameByID[run.automationId]
             const canRerun = Boolean(props.onRerun) && !props.running?.[run.automationId]
             const phase = findPhaseLabel(run.phase)
+            const inFlight =
+              run.status === RUN_STATUS.RUNNING || run.status === RUN_STATUS.PENDING
+            const attemptNote = run.attempt > 1 ? ` · 第 ${run.attempt} 次尝试` : ''
+            const changedCount = countChangedFiles(run.changedFiles)
             return (
               <div
                 key={run.id}
@@ -168,6 +200,8 @@ function TaskRuns(props: TaskRunsProps) {
                     {taskName ? `${taskName} · ` : ''}
                     {findLabel(DICT_TYPE.AUTOMATION_TRIGGER_KIND, run.triggerKind)} · 耗时{' '}
                     {duration}
+                    {attemptNote}
+                    {changedCount > 0 ? ` · 改动 ${changedCount} 个文件` : ''}
                   </span>
                 </div>
 
@@ -187,8 +221,23 @@ function TaskRuns(props: TaskRunsProps) {
                   </p>
                 ) : null}
 
-                {run.output || props.onRerun || run.sessionId ? (
+                {run.output || props.onRerun || run.sessionId || (inFlight && props.onCancel) ? (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+                    {inFlight && props.onCancel ? (
+                      <button
+                        type="button"
+                        className={LINK_BUTTON}
+                        title="停止这次执行（已跑的内容会保留）"
+                        onClick={function () {
+                          props.onCancel?.(run.id)
+                        }}>
+                        <Icon
+                          icon="lucide:square"
+                          className="size-3"
+                        />
+                        停止
+                      </button>
+                    ) : null}
                     {run.output ? (
                       <button
                         type="button"

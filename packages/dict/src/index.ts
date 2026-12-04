@@ -40,6 +40,9 @@ const DICT_KEY = {
   RUN_RUNNING: 'RUN_RUNNING',
   RUN_SUCCEEDED: 'RUN_SUCCEEDED',
   RUN_FAILED: 'RUN_FAILED',
+  RUN_CANCELLED: 'RUN_CANCELLED',
+  RUN_TIMEOUT: 'RUN_TIMEOUT',
+  RUN_SKIPPED: 'RUN_SKIPPED',
   TRIGGER_SCHEDULE: 'TRIGGER_SCHEDULE',
   TRIGGER_MANUAL: 'TRIGGER_MANUAL',
   TRIGGER_CATCHUP: 'TRIGGER_CATCHUP',
@@ -97,7 +100,7 @@ const DICT_POOL = [
   },
   { value: '012', key: DICT_KEY.SCOPE_USER, label: '个人', sort: 10, meta: null },
   { value: '013', key: DICT_KEY.SCOPE_TENANT, label: '租户', sort: 20, meta: null },
-  { value: '014', key: DICT_KEY.RUN_PENDING, label: '等待', sort: 10, meta: null },
+  { value: '014', key: DICT_KEY.RUN_PENDING, label: '排队中', sort: 10, meta: null },
   { value: '015', key: DICT_KEY.RUN_RUNNING, label: '执行中', sort: 20, meta: null },
   { value: '016', key: DICT_KEY.RUN_SUCCEEDED, label: '成功', sort: 30, meta: null },
   { value: '017', key: DICT_KEY.RUN_FAILED, label: '失败', sort: 40, meta: null },
@@ -113,7 +116,17 @@ const DICT_POOL = [
   { value: '027', key: DICT_KEY.DRAFT_SAVED, label: '已保存', sort: 20, meta: null },
   { value: '028', key: DICT_KEY.DRAFT_DISCARDED, label: '已丢弃', sort: 30, meta: null },
   { value: '029', key: DICT_KEY.ACTIVE, label: '正常', sort: 10, meta: null },
-  { value: '030', key: DICT_KEY.ARCHIVED, label: '已归档', sort: 90, meta: null }
+  { value: '030', key: DICT_KEY.ARCHIVED, label: '已归档', sort: 90, meta: null },
+  // 取消 / 超时 / 跳过：三个「没跑完但不是故障」的终态，混进失败会掉真实原因
+  { value: '031', key: DICT_KEY.RUN_CANCELLED, label: '已取消', sort: 50, meta: null },
+  {
+    value: '032',
+    key: DICT_KEY.RUN_TIMEOUT,
+    label: '已超时',
+    sort: 60,
+    meta: '{"tone":"amber"}'
+  },
+  { value: '033', key: DICT_KEY.RUN_SKIPPED, label: '已跳过', sort: 70, meta: null }
 ] as const satisfies ReadonlyArray<DictPoolItem>
 
 /** key → 全局 value（字面量，索引已知 key 不必 `!`） */
