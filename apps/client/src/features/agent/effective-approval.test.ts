@@ -30,7 +30,7 @@ describe('有效审批档', function () {
     await writeAgentMode('plan')
     expect(findRunGooseMode('t-eff')).toBe('approve')
     await writeAgentMode('agent')
-    expect(findRunGooseMode('t-eff')).toBe('smart_approve')
+    expect(findRunGooseMode('t-eff')).toBe('approve')
   })
 
   it('执行模式用会话审批偏好', async function () {
@@ -41,10 +41,12 @@ describe('有效审批档', function () {
 
   it('本轮模式（消息快照）压过会话当前模式（F-013）', async function () {
     // 用户在计划档里重跑一条「执行」模式的老消息：提示词要它动手，
-    // 会话档就不能再是 approve（否则每个写工具都要弹审批、写完还被拒）
+    // 会话档就不能再被锁成只读（否则每个写工具都要弹审批、写完还被拒）。
+    // 用 `auto` 档做区分：它才可能算出 `auto`，`ask`/`readonly` 一律是 `approve`。
+    writeApprovalModeFor('t-eff', 'auto')
     await writeAgentMode('plan')
     expect(findRunGooseMode('t-eff')).toBe('approve')
-    expect(findRunGooseMode('t-eff', 'agent')).toBe('smart_approve')
+    expect(findRunGooseMode('t-eff', 'agent')).toBe('auto')
     expect(isReadOnlySession('t-eff', 'agent')).toBe(false)
     // 反向：快照是计划 —— 即使现在切回执行，也必须先问我们
     await writeAgentMode('agent')

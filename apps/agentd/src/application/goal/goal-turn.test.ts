@@ -31,7 +31,7 @@ function toHarness(options: { reply?: unknown; failWith?: string } = {}) {
 }
 
 describe('new GoalTurn', function () {
-  it('跑一轮：payload 带 threadID / prompt / smart_approve 档位', async function () {
+  it('跑一轮：payload 带 threadID / prompt / approve 档位', async function () {
     const { turn, executed } = toHarness()
 
     const result = await turn.run({
@@ -43,7 +43,7 @@ describe('new GoalTurn', function () {
 
     expect(result).toEqual({ status: 'success' })
     expect(executed[0]).toEqual({
-      input: { threadID: 't1', prompt: '继续', systemText: '规则', mode: 'smart_approve' }
+        input: { threadID: 't1', prompt: '继续', systemText: '规则', mode: 'approve' }
     })
   })
 

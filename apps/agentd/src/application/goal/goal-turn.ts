@@ -15,10 +15,16 @@
  * 拿不到租约时返回的错误文案必须命中 `classifyRunFailure` 的**取消**分支：
  * 这是「等一下」，目标侧会落 `paused` 等用户轮结束后再拉起，而不是判成阻塞。
  *
- * ## 为什么档位是 `smart_approve`
+ * ## 为什么档位是 `approve`
  *
- * 不用 `auto`：无人值守时 `auto` 把所有写操作直接放行，一次误判就改了工作区；
- * 也不用 `approve`：目标模式每步都等审批等于没人推进。
+ * 旧值 `smart_approve` 看着很合适（不问 = 不打扰），但它的判定权在**模型**手里：
+ * goose 让模型判「这个调用要不要问」，模型判成不用问就直接执行 —— 目标轮因此能越权写盘。
+ * `auto` 更不行（全部直接放行）。
+ *
+ * 改成 `approve` 后每个工具都先发审批，由前端的 `decideApproval` 按用户档位决定：
+ * - `auto` 档 + 目标进行中 → 直接放行（无人值守的本意）；
+ * - `ask` 档 → 弹卡；没人应答则票据超时 → 拒绝 → 目标落 `blocked`。
+ * 这正是「无人值守 ≠ 无授权」：要真的不打扰，就把档位切到自动审批。
  */
 
 import { randomUUID } from 'node:crypto'
@@ -27,8 +33,8 @@ import type { GoalTurnInput, GoalTurnResult } from '../../goal/runner'
 import type { RunLease, RunRegistry } from '../runs/run-registry'
 import type { RunOutcome } from '../runs/run-service'
 
-/** 目标循环里的 goose 档位 */
-const GOAL_TURN_MODE = 'smart_approve'
+/** 目标循环里的 goose 档位：让 goose 每个工具都问，由前端确定性判定 */
+const GOAL_TURN_MODE = 'approve'
 
 /** 目标轮次的写者身份（见文件头） */
 const GOAL_TURN_CLIENT = 'goal-runner'

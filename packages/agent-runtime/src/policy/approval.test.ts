@@ -208,6 +208,28 @@ describe('默认分支', function () {
     expect(decideApproval(input({}))).toEqual({ kind: 'ask' })
   })
 
+  it('询问档下只读工具自动放行（否则每读一个文件都要点一次）', function () {
+    expect(
+      decideApproval(
+        input({
+          toolName: 'local__cogito_workspace_read',
+          readOnly: true
+        })
+      )
+    ).toEqual({ kind: 'allow', optionId: 'allow_once' })
+  })
+
+  it('询问档下命令工具必定推卡，即使没有 effect 声明', function () {
+    expect(
+      decideApproval(
+        input({
+          toolName: 'local__cogito_terminal_run',
+          readOnly: false
+        })
+      )
+    ).toEqual({ kind: 'ask' })
+  })
+
   it('auto 档下 cogito 自己的工具直接放行（goose 不会发请求，这里只是防御）', function () {
     // auto 档 goose 不发审批请求；真发来了也不该拦本地工具
     expect(decideApproval(input({ approvalMode: 'auto' })).kind).toBe('ask')

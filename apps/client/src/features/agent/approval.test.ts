@@ -49,8 +49,10 @@ describe('工具效果分类', function () {
 })
 
 describe('审批策略 → goose 会话 mode', function () {
-  it('询问审批 → smart_approve（否则默认 auto 会跳过 permission.yaml）', function () {
-    expect(findGooseMode('ask')).toBe('smart_approve')
+  it('询问审批 → approve：要不要问由前端判，不交给 goose 的模型判定', function () {
+    // smart_approve 会先让模型判「这个调用要不要问」；模型判成不用问就静默执行。
+    // 实测撞过：选了询问审批，cogito_workspace_write 一声不问就写完了。
+    expect(findGooseMode('ask')).toBe('approve')
   })
 
   it('只读 → approve：写工具不押在模型的只读判定上', function () {

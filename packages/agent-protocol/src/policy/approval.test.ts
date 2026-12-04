@@ -12,12 +12,12 @@ import {
 } from './approval'
 
 describe('findGooseMode', function () {
-  it('auto 直通；ask 靠 smart_approve 启审批通道', function () {
+  it('只有 auto 直通；询问与只读都走 approve', function () {
     expect(findGooseMode('auto')).toBe('auto')
-    expect(findGooseMode('ask')).toBe('smart_approve')
-  })
-
-  it('readonly 走 approve：写工具不该押在模特的只读判定上', function () {
+    // 「要不要问」必须由前端按确定性规则判（`decideApproval`），不能交给 goose 的
+    // smart_approve 让模型判 —— 模型判「不用问」时写工具会直接执行，且在里层新增
+    // 工具时不会报错，只表现为「选了询问却没问」。
+    expect(findGooseMode('ask')).toBe('approve')
     expect(findGooseMode('readonly')).toBe('approve')
   })
 })

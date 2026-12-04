@@ -25,17 +25,25 @@ type ToolPermissionLevel = 'always_allow' | 'ask_before' | 'never_allow'
  *
  * - `auto` → `auto`：goose 无条件放行，**硬禁用靠 permission.yaml 拦**，这是全仓唯一
  *   一个「不写 yaml 就拦不住」的档，所以 agentd 每个会话都必须先同步一次硬禁用。
- * - `ask` → `smart_approve`：goose 把带 `read_only_hint` 的工具分类，写工具必定要走审批；
- *   前端在收到审批后不再额外判断（用户就是想被问）。
- * - `readonly` → `approve`：**不用 smart_approve**。smart_approve 对没有 annotation
- *   的工具会请模型自己判「这个调用是不是只读的」，而 readonly 档的承诺是「写工具一定
- *   不执行」—— 不能把这条承诺押在模型判断上。`approve` 下所有工具都先问，前端再把
- *   只读的自动放行、写的直接拒（见 `decideApproval`），既有确定性又不打扰用户。
+ * - `ask` → `approve`：**刻意不用 `smart_approve`**。
+ *
+ *   `smart_approve` 的判定链是「`user` 段 → 只读 annotation → `smart_approve` 段 →
+ *   默认问」，而 `smart_approve` 段是 goose 让**模型**判「这个调用要不要问」。只要模型
+ *   判成不需要问，工具就直接执行 —— 我们实测撞过：选了「询问审批」，
+ *   `cogito_workspace_write` / `cogito_terminal_run` 却一声不问就执行了，卡根本没弹。
+ *
+ *   `approve` 下 goose 对**每个**工具都先发 `session/request_permission`，由
+ *   `decideApproval` 用确定性规则（工具声明的 effect + 硬禁用 + 只读能力面）决定
+ *   放行 / 询问 / 拒绝。只读工具自动 `allow_once`，用户无感；写工具才弹卡。
+ *   这与 Claude Code 的 `default`、Codex 的 `on-request`、Copilot 的 `Default` 同构：
+ *   **权限判定不能交给被监管的那一方**。
+ *
+ *   代价是每个只读工具多一次本地 IPC 往返 —— 比「静默写盘」便宜得多。
+ * - `readonly` → `approve`：同上；写工具在前端直接拒。
  */
 function findGooseMode(mode: ApprovalMode): GooseMode {
   if (mode === 'auto') return 'auto'
-  if (mode === 'readonly') return 'approve'
-  return 'smart_approve'
+  return 'approve'
 }
 
 /** 本地工具（cogito-mcp）：用 lock 表的成员表判定，不靠名字里的 `cogito_` 子串 */

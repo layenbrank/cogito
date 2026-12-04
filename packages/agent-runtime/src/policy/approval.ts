@@ -131,7 +131,23 @@ function decideApproval(input: ApprovalDecisionInput): ApprovalOutcome {
     return optionId ? { kind: 'allow', optionId } : { kind: 'ask' }
   }
 
-  // 3. 目标推进：这一线程不是「问一次动一下」，但**只在用户当前就是自动审批**时才放行
+  // 3. 询问档：只读工具自动放行，**写工具与命令一律推卡**。
+  //
+  //    这一档现在走 goose 的 `approve`（见 `findGooseMode`）：goose 会把每个工具都推过来，
+  //    如果这里不把只读的拦下来自动放行，用户每读一个文件都要点一次确认 —— 那会逼他
+  //    关掉这个档，反而更不安全。判断依据仍是「工具声明的 effect 优先于名字分词」。
+  if (input.approvalMode === 'ask') {
+    const declared = input.readOnly
+    const isWrite =
+      declared === true ? false : declared === false ? true : isWriteTool(input.toolName)
+    if (!isWrite && !isCommandTool(input.toolName)) {
+      const optionId = pickOnce(input.options, 'allow_once')
+      if (optionId) return { kind: 'allow', optionId }
+    }
+    return { kind: 'ask' }
+  }
+
+  // 4. 目标推进：这一线程不是「问一次动一下」，但**只在用户当前就是自动审批**时才放行
   if (input.goalActive && input.approvalMode === 'auto') {
     const optionId = pickOnce(input.options, 'allow_once')
     return optionId
