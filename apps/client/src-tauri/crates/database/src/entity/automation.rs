@@ -57,6 +57,18 @@ pub struct Model {
     /// 与 goose 全局键 `GOOSE_THINKING_EFFORT` 同枚举；只作用于本任务起的会话，
     /// 不改用户在 composer / 右栏里给同一模型选的档位。
     pub thinking: String,
+    /// 单次运行墙钟上限（毫秒）。无人值守的硬边界：到点必须 abort 并落 timeout，
+    /// 否则一条 hung 的运行会把全局串行队列一直占着。
+    #[sea_orm(column_name = "maxWallClockMs")]
+    pub max_wall_clock_ms: i64,
+    /// 同一槽最多尝试几次（含首次）：只对瞬时错误重试，工具副作用不重试
+    #[sea_orm(column_name = "maxAttempts")]
+    pub max_attempts: i32,
+    /// 1 = 允许模型执行 shell 命令（`auto` 档下默认禁止）
+    ///
+    /// 路径守卫无法静态判断命令串会写到哪；默认关闭，任务显式打开才放行。
+    #[sea_orm(column_name = "allowShell")]
+    pub allow_shell: bool,
     /// cron 表达式（`0 9 * * *`），按 `timezone` 解释
     pub schedule: String,
     pub timezone: String,

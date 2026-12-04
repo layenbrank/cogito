@@ -64,10 +64,17 @@ pub mod knowledge_space_scope {
 
 pub mod automation_run_status {
     pub const TYPE: &str = "automation_run_status";
+    /// 已认领、还没真正开跑（前端串行队列里等待 / 事件丢了等重投）
     pub const PENDING: &str = "014";
     pub const RUNNING: &str = "015";
     pub const SUCCEEDED: &str = "016";
     pub const FAILED: &str = "017";
+    /// 用户停止 / 应用退出前主动取消
+    pub const CANCELLED: &str = "031";
+    /// 墙钟上限到点
+    pub const TIMEOUT: &str = "032";
+    /// 被新一次同槽执行取代 / 前置条件不满足
+    pub const SKIPPED: &str = "033";
 }
 
 pub mod automation_trigger_kind {

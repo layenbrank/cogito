@@ -120,6 +120,17 @@ pub async fn automation_finish_run(
     Service::toFinish(state.connection(), input).await
 }
 
+/// 取消一次执行（记录层）。真正的 abort 由前端对内存中的运行发起，
+/// 这里落库是为了「重启后也不会被重投拉起来」。
+#[tauri::command(rename = "automation:cancelRun")]
+pub async fn automation_cancel_run(
+    state: State<'_, Storage>,
+    runId: String,
+    reason: Option<String>,
+) -> CommandResult<RunModel> {
+    Service::toCancelRun(state.connection(), runId, reason).await
+}
+
 #[tauri::command(rename = "automation:patchRun")]
 pub async fn automation_patch_run(
     state: State<'_, Storage>,

@@ -60,9 +60,50 @@ pub const THINKING_DEFAULT: &str = "medium";
 const GOAL_BUDGET_OPTIONS: [i32; 3] = [3, 6, 12];
 const DEFAULT_GOAL_BUDGET: i32 = 6;
 
+/// 单次运行墙钟上限的默认值与允许区间。
+///
+/// 无人值守的硬边界：到点必须 abort 并落 `timeout`，否则一条 hung 的运行会一直占着
+/// 全局串行队列，后面的任务全排队，而 `nextRunAt` 已推进 —— 表现成「永久跳过」。
+pub const DEFAULT_MAX_WALL_CLOCK_MS: i64 = 30 * 60 * 1000;
+const MIN_MAX_WALL_CLOCK_MS: i64 = 60 * 1000;
+const MAX_MAX_WALL_CLOCK_MS: i64 = 6 * 60 * 60 * 1000;
+
+/// 同一槽最多尝试几次（含首次）。只对瞬时错误重试：工具副作用不可幂等。
+pub const DEFAULT_MAX_ATTEMPTS: i32 = 2;
+const MAX_ATTEMPTS_LIMIT: i32 = 5;
+
+/// 重投宽限：`queued` 记录超过这么久还没开跑，就再发一次（前端按 runId 去重）。
+/// 事件丢在 WebView 重载那一瞬是现实，但不能等到 30 分钟收尸才发现。
+pub const REPUBLISH_GRACE_MS: i64 = 90 * 1000;
+
+/// 非成功终态的细分原因（写进 `automation_run.errorKind`）。
+///
+/// 不进字典：这是诊断细分，UI 不提供选择，也不该随文案变化。
+pub mod run_error_kind {
+    pub const ABORTED: &str = "aborted";
+    pub const CANCELLED: &str = "cancelled";
+    pub const DEADLINE: &str = "deadline";
+    pub const PROVIDER: &str = "provider";
+    pub const WORKSPACE: &str = "workspace";
+    pub const TOOL_DENIED: &str = "tool_denied";
+    pub const LOST: &str = "lost";
+    pub const RETRY_EXHAUSTED: &str = "retry_exhausted";
+}
+
+/// 允许由调用方主动写入的终态（成功/失败以外的三种是「没跑完但不是故障」）
+const FINAL_STATUSES: [&str; 5] = [
+    automation_run_status::SUCCEEDED,
+    automation_run_status::FAILED,
+    automation_run_status::CANCELLED,
+    automation_run_status::TIMEOUT,
+    automation_run_status::SKIPPED,
+];
+
 /// 回写输出/错误的截断长度
 const OUTPUT_LIMIT: usize = 4_000;
 const ERROR_LIMIT: usize = 1_000;
+/// 改动文件清单（JSON 数组）的截断长度：只用于展示与回查，不需要无上限
+const CHANGED_FILES_LIMIT: usize = 4_000;
 
 /// 新建或修改任务
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,6 +139,12 @@ pub struct AutomationInput {
     pub planFilePath: Option<String>,
     /// 执行时的思考强度：off | low | medium（缺省）| high | max
     pub thinking: Option<String>,
+    /// 单次运行墙钟上限（毫秒）；缺省 30 分钟，允许 1 分钟 ~ 6 小时
+    pub maxWallClockMs: Option<i64>,
+    /// 同一槽最多尝试几次（含首次）；缺省 2，上限 5
+    pub maxAttempts: Option<i32>,
+    /// 是否允许 shell 工具（`auto` 档下默认禁止）
+    pub allowShell: Option<bool>,
     /// 5 段 crontab（分 时 日 月 周）；带秒的 6–7 段也接受
     pub schedule: String,
     pub timezone: Option<String>,
@@ -110,13 +157,24 @@ pub struct AutomationInput {
     pub tenantId: Option<String>,
 }
 
-/// 回写一次执行结果；`error` 非空即视为失败
+/// 回写一次执行结果。
+///
+/// `status` 缺省时按 `error` 是否存在推断（旧调用方行为不变）；显式传 `cancelled` /
+/// `timeout` / `skipped` 时不再需要塞一个假 `error` 才能表达「没跑完」。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinishInput {
     pub runId: String,
+    /// succeeded | failed | cancelled | timeout | skipped
+    pub status: Option<String>,
     pub output: Option<String>,
     pub error: Option<String>,
+    /// `run_error_kind` 之一
+    pub errorKind: Option<String>,
+    /// 第几次尝试（1 起）；缺省沿用记录里的值
+    pub attempt: Option<i32>,
+    /// 本次改动的文件（JSON 数组）；auto 档跑完用 git 状态生成
+    pub changedFiles: Option<String>,
 }
 
 /// 执行过程中补写会话回链与阶段（前端开会话 / 切流水线阶段时调用）
@@ -300,6 +358,27 @@ impl Service {
                 "不支持的目标轮次：{goal_budget}（只有 3 / 6 / 12）"
             )));
         }
+        let max_wall_clock_ms = input.maxWallClockMs.unwrap_or(DEFAULT_MAX_WALL_CLOCK_MS);
+        if !(MIN_MAX_WALL_CLOCK_MS..=MAX_MAX_WALL_CLOCK_MS).contains(&max_wall_clock_ms) {
+            return Err(Exception::Validation(format!(
+                "单次最长用时必须在 1 分钟到 6 小时之间（收到 {max_wall_clock_ms} ms）"
+            )));
+        }
+        let max_attempts = input.maxAttempts.unwrap_or(DEFAULT_MAX_ATTEMPTS);
+        if !(1..=MAX_ATTEMPTS_LIMIT).contains(&max_attempts) {
+            return Err(Exception::Validation(format!(
+                "重试次数必须在 1 到 {MAX_ATTEMPTS_LIMIT} 之间（收到 {max_attempts}）"
+            )));
+        }
+        // 只读档下 shell 开关无意义：存成 true 会让「以后切到 auto」时静默获得命令执行权
+        let want_shell = input.allowShell.unwrap_or(false);
+        let allow_shell = want_shell && approval == APPROVAL_AUTO;
+        // shell 能绕过目录守卫（命令串无法静态解析）：没有工作目录时一律不给
+        if allow_shell && workspace_path.is_none() {
+            return Err(Exception::Validation(
+                "允许执行命令时必须指定具体目录（把 cwd 钉在一个目录里）".to_string(),
+            ));
+        }
         let mut plan_then_goal = input.planThenGoal.unwrap_or(false);
         let provider_id = input
             .providerId
@@ -359,6 +438,9 @@ impl Service {
             active.plan_then_goal = Set(plan_then_goal);
             active.plan_file_path = Set(plan_file_path);
             active.thinking = Set(thinking);
+            active.max_wall_clock_ms = Set(max_wall_clock_ms);
+            active.max_attempts = Set(max_attempts);
+            active.allow_shell = Set(allow_shell);
             active.schedule = Set(schedule);
             active.timezone = Set(timezone);
             active.enabled = Set(enabled);
@@ -388,6 +470,9 @@ impl Service {
             plan_then_goal: plan_then_goal,
             plan_file_path: plan_file_path,
             thinking,
+            max_wall_clock_ms,
+            max_attempts,
+            allow_shell,
             schedule,
             timezone,
             enabled,
@@ -542,7 +627,10 @@ impl Service {
         Ok(claimed)
     }
 
-    /// 手动执行一次（不看 enabled，也不改 next_run_at）
+    /// 手动执行一次（不看 enabled，也不改 next_run_at）。
+    ///
+    /// 同一任务已有未结束的执行时直接拒绝：手动与定时前后脚各跑一次会把同一个目录
+    /// 写两遍（唯一索引只盖 `scheduledFor`，两者天然不同槽）。
     pub async fn toRunNow<C: ConnectionTrait + TransactionTrait>(
         db: &C,
         id: String,
@@ -551,6 +639,19 @@ impl Service {
             .one(db)
             .await?
             .ok_or_else(|| Exception::NotFound(format!("任务不存在：{id}")))?;
+        let busy = run_schema::Entity::find()
+            .filter(run_schema::Column::AutomationId.eq(id.clone()))
+            .filter(run_schema::Column::Status.is_in([
+                automation_run_status::PENDING,
+                automation_run_status::RUNNING,
+            ]))
+            .one(db)
+            .await?;
+        if busy.is_some() {
+            return Err(Exception::Validation(
+                "这个任务还有一次执行没结束，等它跑完再手动执行".to_string(),
+            ));
+        }
         let now = Utc::now().timestamp_millis();
         let run = Self::insert_run(db, &automation, now, automation_trigger_kind::MANUAL, now)
             .await?
@@ -560,7 +661,47 @@ impl Service {
         Ok(DueRun { automation, run })
     }
 
-    /// 回写执行结果（前端跑完/失败后调用）
+    /// 已认领但从未开跑、且超过宽限期的记录（至少一次投递的补救）。
+    ///
+    /// 事件丢在 WebView 重载那一瞬是现实：只靠 30 分钟收尸，用户看到的是「任务没跑，
+    /// 记录还挂着」。这里把它们找回来重发，由前端按 runId 去重。
+    /// **不改** `nextRunAt`（已推进过），也不改 `scheduledFor`（同一槽仍然只跑一次）。
+    /// 被用户取消过的（`cancelRequestedAt` 有值）不再重投。
+    pub async fn toPickPendingRepublish<C: ConnectionTrait + TransactionTrait>(
+        db: &C,
+        now_ms: i64,
+        grace_ms: i64,
+        limit: u64,
+    ) -> Result<Vec<DueRun>, Exception> {
+        let cutoff = now_ms - grace_ms;
+        let rows = run_schema::Entity::find()
+            .filter(run_schema::Column::Status.eq(automation_run_status::PENDING))
+            .filter(run_schema::Column::StartedAt.is_null())
+            .filter(run_schema::Column::CancelRequestedAt.is_null())
+            .filter(run_schema::Column::ScheduledFor.lt(cutoff))
+            .order_by_asc(run_schema::Column::ScheduledFor)
+            .limit(limit)
+            .all(db)
+            .await?;
+        let mut picked = Vec::new();
+        for run in rows {
+            if let Some(automation) = schema::Entity::find_by_id(run.automation_id.clone())
+                .one(db)
+                .await?
+            {
+                if automation.owner == automation_owner::CLIENT && automation.enabled {
+                    picked.push(DueRun { automation, run });
+                }
+            }
+        }
+        Ok(picked)
+    }
+
+    /// 回写执行结果。`status` 缺省时按 `error` 推断（旧调用方语义不变）。
+    ///
+    /// 已经是终态的记录不再改写：成功与失败互相覆盖会让记录和真实结果都不可信。
+    /// 取消 / 超时 / 跳过是**独立的终态**，不再用「塞一个 error 假装失败」表达 ——
+    /// 否则记录页无法区分「用户停了」与「真的坏了」。
     pub async fn toFinish<C: ConnectionTrait + TransactionTrait>(
         db: &C,
         input: FinishInput,
@@ -569,27 +710,59 @@ impl Service {
             .one(db)
             .await?
             .ok_or_else(|| Exception::NotFound(format!("执行记录不存在：{}", input.runId)))?;
-        // 已经被回收（30 分钟没回写）的记录不再改写：成功与失败互相覆盖会让记录和真实结果都不可信
-        if existing.status != automation_run_status::RUNNING {
+        if !matches!(
+            existing.status.as_str(),
+            automation_run_status::PENDING | automation_run_status::RUNNING
+        ) {
             return Ok(existing);
         }
 
-        let failed = input
+        let has_error = input
             .error
             .as_deref()
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false);
-        let status = if failed {
-            automation_run_status::FAILED
-        } else {
-            automation_run_status::SUCCEEDED
+        let status = match input
+            .status
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(value) => {
+                if !FINAL_STATUSES.contains(&value) {
+                    return Err(Exception::Validation(format!(
+                        "不支持的终态：{value}（只有成功 / 失败 / 已取消 / 已超时 / 已跳过）"
+                    )));
+                }
+                value.to_string()
+            }
+            None if has_error => automation_run_status::FAILED.to_string(),
+            None => automation_run_status::SUCCEEDED.to_string(),
         };
         let now = Utc::now().timestamp_millis();
 
         let mut active: run_schema::ActiveModel = existing.clone().into();
-        active.status = Set(status.to_string());
+        active.status = Set(status.clone());
         active.output = Set(input.output.map(|value| truncate(&value, OUTPUT_LIMIT)));
         active.error = Set(input.error.map(|value| truncate(&value, ERROR_LIMIT)));
+        // 成功不留 errorKind：重试过的记录若最终成功，不能还挂着上一次的 provider
+        active.error_kind = Set(if status == automation_run_status::SUCCEEDED {
+            None
+        } else {
+            input
+                .errorKind
+                .map(|value| truncate(value.trim(), 64))
+                .filter(|value| !value.is_empty())
+        });
+        if let Some(attempt) = input.attempt {
+            active.attempt = Set(attempt.clamp(1, MAX_ATTEMPTS_LIMIT));
+        }
+        if let Some(files) = input.changedFiles {
+            let trimmed = files.trim().to_string();
+            if !trimmed.is_empty() {
+                active.changed_files = Set(Some(truncate(&trimmed, CHANGED_FILES_LIMIT)));
+            }
+        }
         active.finished_at = Set(Some(now));
         let run = active.update(db).await?;
 
@@ -598,7 +771,54 @@ impl Service {
             .await?
         {
             let mut active: schema::ActiveModel = automation.into();
-            active.last_status = Set(Some(status.to_string()));
+            active.last_status = Set(Some(status));
+            active.last_error = Set(run.error.clone());
+            active.last_run_at = Set(run.started_at.or(Some(now)));
+            active.updated_at = Set(now);
+            active.update(db).await?;
+        }
+        Ok(run)
+    }
+
+    /// 用户主动停止一次执行（记录层）。
+    ///
+    /// 真正打断会话由前端对内存里的运行发起；落库的意义是**跟重启可见** ——
+    /// WebView 重载后重投逻辑看到 `cancelRequestedAt` 就不会把这条再拉起来。
+    pub async fn toCancelRun<C: ConnectionTrait + TransactionTrait>(
+        db: &C,
+        run_id: String,
+        reason: Option<String>,
+    ) -> Result<run_schema::Model, Exception> {
+        let existing = run_schema::Entity::find_by_id(run_id.clone())
+            .one(db)
+            .await?
+            .ok_or_else(|| Exception::NotFound(format!("执行记录不存在：{run_id}")))?;
+        if !matches!(
+            existing.status.as_str(),
+            automation_run_status::PENDING | automation_run_status::RUNNING
+        ) {
+            return Ok(existing);
+        }
+        let now = Utc::now().timestamp_millis();
+        let message = reason
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "已取消".to_string());
+
+        let mut active: run_schema::ActiveModel = existing.clone().into();
+        active.status = Set(automation_run_status::CANCELLED.to_string());
+        active.error_kind = Set(Some(run_error_kind::CANCELLED.to_string()));
+        active.error = Set(Some(truncate(&message, ERROR_LIMIT)));
+        active.cancel_requested_at = Set(Some(now));
+        active.finished_at = Set(Some(now));
+        let run = active.update(db).await?;
+
+        if let Some(automation) = schema::Entity::find_by_id(existing.automation_id.clone())
+            .one(db)
+            .await?
+        {
+            let mut active: schema::ActiveModel = automation.into();
+            active.last_status = Set(Some(automation_run_status::CANCELLED.to_string()));
             active.last_error = Set(run.error.clone());
             active.last_run_at = Set(run.started_at.or(Some(now)));
             active.updated_at = Set(now);
@@ -619,12 +839,15 @@ impl Service {
             .one(db)
             .await?
             .ok_or_else(|| Exception::NotFound(format!("执行记录不存在：{run_id}")))?;
-        if existing.status != automation_run_status::RUNNING {
+        if existing.status != automation_run_status::RUNNING
+            && existing.status != automation_run_status::PENDING
+        {
             return Err(Exception::Validation(
                 "这条执行记录已经结束，不能再开跑".to_string(),
             ));
         }
         let mut active: run_schema::ActiveModel = existing.into();
+        active.status = Set(automation_run_status::RUNNING.to_string());
         active.started_at = Set(Some(Utc::now().timestamp_millis()));
         Ok(active.update(db).await?)
     }
@@ -654,7 +877,9 @@ impl Service {
                     "不支持的执行阶段：{trimmed}"
                 )));
             }
-            if existing.status != automation_run_status::RUNNING {
+            if existing.status != automation_run_status::RUNNING
+                && existing.status != automation_run_status::PENDING
+            {
                 return Err(Exception::Validation(
                     "这条执行记录已经结束，不能再改阶段".to_string(),
                 ));
@@ -678,7 +903,10 @@ impl Service {
     ) -> Result<u64, Exception> {
         let cutoff = now_ms - stale_ms;
         let stale = run_schema::Entity::find()
-            .filter(run_schema::Column::Status.eq(automation_run_status::RUNNING))
+            .filter(run_schema::Column::Status.is_in([
+                automation_run_status::PENDING,
+                automation_run_status::RUNNING,
+            ]))
             .filter(
                 sea_orm::Condition::any()
                     .add(run_schema::Column::StartedAt.lt(cutoff))
@@ -692,13 +920,25 @@ impl Service {
             .await?;
         let mut reaped = 0;
         for run in stale {
-            let mut active: run_schema::ActiveModel = run.clone().into();
-            active.status = Set(automation_run_status::FAILED.to_string());
-            active.error = Set(Some(if run.started_at.is_none() {
-                "任务没有被执行（应用没在跑或页面正在重载），已标记失败".to_string()
+            // 有 `startedAt` = 真开跑过却没回写：绝大多数是卡在工具/模型上超时；
+            // 没有 = 认领了但从没开跑：事件丢了，属于「丢失」而不是「跑超时」。
+            let (status, error_kind, message) = if run.started_at.is_none() {
+                (
+                    automation_run_status::FAILED,
+                    run_error_kind::LOST,
+                    "任务没有被执行（应用没在跑或页面正在重载），已标记失败",
+                )
             } else {
-                "执行没有回写结果（应用退出或会话中断）".to_string()
-            }));
+                (
+                    automation_run_status::TIMEOUT,
+                    run_error_kind::DEADLINE,
+                    "执行超过最长用时仍未回写结果（应用退出或会话中断），已标记超时",
+                )
+            };
+            let mut active: run_schema::ActiveModel = run.clone().into();
+            active.status = Set(status.to_string());
+            active.error_kind = Set(Some(error_kind.to_string()));
+            active.error = Set(Some(message.to_string()));
             active.finished_at = Set(Some(now_ms));
             active.update(db).await?;
             if let Some(automation) = schema::Entity::find_by_id(run.automation_id.clone())
@@ -706,8 +946,8 @@ impl Service {
                 .await?
             {
                 let mut active: schema::ActiveModel = automation.into();
-                active.last_status = Set(Some(automation_run_status::FAILED.to_string()));
-                active.last_error = Set(Some("执行没有回写结果（应用退出或会话中断）".to_string()));
+                active.last_status = Set(Some(status.to_string()));
+                active.last_error = Set(Some(message.to_string()));
                 active.updated_at = Set(now_ms);
                 active.update(db).await?;
             }
@@ -763,7 +1003,15 @@ impl Service {
             // （见 `toReapStale` 的两条分支）。
             started_at: None,
             finished_at: None,
-            status: automation_run_status::RUNNING.to_string(),
+            // 认领 ≠ 开跑：先落 014 排队，前端就绪后才 `toTouchRun` 转 015 并补 `startedAt`。
+            // 记录页因此不会把「排队中」显示成「执行中」，重投也有明确的目标行。
+            status: automation_run_status::PENDING.to_string(),
+            error_kind: None,
+            attempt: 1,
+            // 墙钟截止在这里就算好：前端拿到 due 事件时直接按它起超时，不用再猜
+            deadline_at: Some(now_ms.saturating_add(automation.max_wall_clock_ms)),
+            cancel_requested_at: None,
+            changed_files: None,
             session_id: None,
             // 流水线 / 单模式的首阶段由前端开会话后写；这里先按任务定义给个起点
             phase: Some(if automation.plan_then_goal {
@@ -969,6 +1217,9 @@ mod tests {
             planThenGoal: None,
             planFilePath: None,
             thinking: None,
+            maxWallClockMs: None,
+            maxAttempts: None,
+            allowShell: None,
             schedule: schedule.to_string(),
             timezone: Some("Asia/Shanghai".to_string()),
             enabled: Some(true),
@@ -1106,7 +1357,12 @@ mod tests {
             claimed[0].run.trigger_kind,
             automation_trigger_kind::SCHEDULE
         );
-        assert_eq!(claimed[0].run.status, automation_run_status::RUNNING);
+        // 认领 ≠ 开跑：先落 014 排队，等前端 `toTouchRun` 转 015
+        assert_eq!(claimed[0].run.status, automation_run_status::PENDING);
+        assert!(
+            claimed[0].run.deadline_at.is_some(),
+            "认领时就要算出墙钟截止，前端才能据此超时"
+        );
         assert_eq!(claimed[0].run.scheduled_for, due_at);
         assert!(
             claimed[0].automation.next_run_at.unwrap() > due_at,
@@ -1156,8 +1412,12 @@ mod tests {
             db.as_ref(),
             FinishInput {
                 runId: run.id.clone(),
+                status: None,
                 output: Some("整理完成".to_string()),
                 error: None,
+                errorKind: None,
+                attempt: None,
+                changedFiles: None,
             },
         )
         .await
@@ -1227,7 +1487,12 @@ mod tests {
         let runs = Service::toListRuns(db.as_ref(), Some(saved.id.clone()), None)
             .await
             .expect("列出记录");
-        assert_eq!(runs[0].status, automation_run_status::FAILED);
+        // 跑过却没回写 = 超时，不是「失败」：两者的处置完全不同
+        assert_eq!(runs[0].status, automation_run_status::TIMEOUT);
+        assert_eq!(
+            runs[0].error_kind.as_deref(),
+            Some(run_error_kind::DEADLINE)
+        );
         assert!(runs[0].error.is_some());
     }
 
@@ -1286,6 +1551,162 @@ mod tests {
         let mut asking = input("0 9 * * *");
         asking.approval = Some("ask".to_string());
         assert!(Service::toSave(db.as_ref(), asking).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn allow_shell_needs_auto_approval_and_a_concrete_directory() {
+        let db = fresh_db().await;
+        // 只读档下 shell 开关无意义：静默存成 false，避免「以后切 auto」时突然获得命令执行权
+        let mut readonly_shell = input("0 9 * * *");
+        readonly_shell.allowShell = Some(true);
+        let saved = Service::toSave(db.as_ref(), readonly_shell)
+            .await
+            .expect("保存成功");
+        assert!(!saved.allow_shell);
+
+        // 自动批准但没指定具体目录：命令的 cwd 无从钉住，直接拒存
+        let mut auto_no_dir = input("0 9 * * *");
+        auto_no_dir.approval = Some(APPROVAL_AUTO.to_string());
+        auto_no_dir.workspaceId = Some("ws-1".to_string());
+        auto_no_dir.allowShell = Some(true);
+        assert!(Service::toSave(db.as_ref(), auto_no_dir).await.is_err());
+
+        // 自动批准 + 指定目录：允许
+        let mut auto_with_dir = input("0 9 * * *");
+        auto_with_dir.approval = Some(APPROVAL_AUTO.to_string());
+        auto_with_dir.workspaceId = Some("ws-1".to_string());
+        auto_with_dir.workspacePath = Some("D:/work/project".to_string());
+        auto_with_dir.allowShell = Some(true);
+        let saved = Service::toSave(db.as_ref(), auto_with_dir)
+            .await
+            .expect("保存成功");
+        assert!(saved.allow_shell);
+    }
+
+    #[tokio::test]
+    async fn wall_clock_and_attempts_are_validated() {
+        let db = fresh_db().await;
+        let mut too_short = input("0 9 * * *");
+        too_short.maxWallClockMs = Some(1_000);
+        assert!(Service::toSave(db.as_ref(), too_short).await.is_err());
+
+        let mut too_many = input("0 9 * * *");
+        too_many.maxAttempts = Some(9);
+        assert!(Service::toSave(db.as_ref(), too_many).await.is_err());
+
+        // 缺省值：30 分钟 / 2 次
+        let saved = Service::toSave(db.as_ref(), input("0 9 * * *"))
+            .await
+            .expect("保存成功");
+        assert_eq!(saved.max_wall_clock_ms, DEFAULT_MAX_WALL_CLOCK_MS);
+        assert_eq!(saved.max_attempts, DEFAULT_MAX_ATTEMPTS);
+        assert!(!saved.allow_shell);
+    }
+
+    #[tokio::test]
+    async fn cancel_marks_run_cancelled_and_blocks_republish() {
+        let db = fresh_db().await;
+        let saved = Service::toSave(db.as_ref(), input("0 9 * * *"))
+            .await
+            .expect("保存成功");
+        let claimed = Service::toClaimDue(db.as_ref(), saved.next_run_at.unwrap())
+            .await
+            .expect("claim 成功");
+        let run = claimed[0].run.clone();
+
+        let cancelled = Service::toCancelRun(db.as_ref(), run.id.clone(), Some("用户停了".into()))
+            .await
+            .expect("取消成功");
+        assert_eq!(cancelled.status, automation_run_status::CANCELLED);
+        assert_eq!(
+            cancelled.error_kind.as_deref(),
+            Some(run_error_kind::CANCELLED)
+        );
+        assert!(cancelled.cancel_requested_at.is_some());
+        assert!(cancelled.finished_at.is_some());
+
+        // 取消后前端才回写：终态不再改（幂等保护）
+        let done = Service::toFinish(
+            db.as_ref(),
+            FinishInput {
+                runId: run.id.clone(),
+                status: Some(automation_run_status::SUCCEEDED.to_string()),
+                output: Some("其实跑完了".to_string()),
+                error: None,
+                errorKind: None,
+                attempt: None,
+                changedFiles: None,
+            },
+        )
+        .await
+        .expect("回写应幂等");
+        assert_eq!(done.status, automation_run_status::CANCELLED);
+
+        // 已被取消的记录不会被重投再拉起来
+        let republished = Service::toPickPendingRepublish(db.as_ref(), run.scheduled_for + 600_000, REPUBLISH_GRACE_MS, 5)
+            .await
+            .expect("查重投成功");
+        assert!(republished.is_empty(), "取消过的记录不该被重投");
+    }
+
+    #[tokio::test]
+    async fn pending_runs_are_republished_after_grace() {
+        let db = fresh_db().await;
+        let saved = Service::toSave(db.as_ref(), input("0 9 * * *"))
+            .await
+            .expect("保存成功");
+        let claimed = Service::toClaimDue(db.as_ref(), saved.next_run_at.unwrap())
+            .await
+            .expect("claim 成功");
+        let run = claimed[0].run.clone();
+        assert_eq!(run.status, automation_run_status::PENDING);
+
+        // 宽限期内不重投：前端可能只是刚拿到事件
+        let early = Service::toPickPendingRepublish(
+            db.as_ref(),
+            run.scheduled_for + 1_000,
+            REPUBLISH_GRACE_MS,
+            5,
+        )
+        .await
+        .expect("查重投成功");
+        assert!(early.is_empty());
+
+        let later = Service::toPickPendingRepublish(
+            db.as_ref(),
+            run.scheduled_for + REPUBLISH_GRACE_MS + 1_000,
+            REPUBLISH_GRACE_MS,
+            5,
+        )
+        .await
+        .expect("查重投成功");
+        assert_eq!(later.len(), 1);
+        assert_eq!(later[0].run.id, run.id);
+    }
+
+    #[tokio::test]
+    async fn run_now_is_rejected_while_a_run_is_in_flight() {
+        let db = fresh_db().await;
+        let saved = Service::toSave(db.as_ref(), input("0 9 * * *"))
+            .await
+            .expect("保存成功");
+        Service::toRunNow(db.as_ref(), saved.id.clone())
+            .await
+            .expect("第一次手动执行");
+
+        // 同一任务还有未结束的执行：手动再点一次会把同一目录写两遍
+        assert!(Service::toRunNow(db.as_ref(), saved.id.clone()).await.is_err());
+
+        // 手工结束掉之后可以再跑
+        let runs = Service::toListRuns(db.as_ref(), Some(saved.id.clone()), None)
+            .await
+            .expect("列出记录");
+        Service::toCancelRun(db.as_ref(), runs[0].id.clone(), None)
+            .await
+            .expect("取消成功");
+        Service::toRunNow(db.as_ref(), saved.id)
+            .await
+            .expect("结束后可以再手动执行");
     }
 
     #[tokio::test]
@@ -1350,8 +1771,12 @@ mod tests {
             db.as_ref(),
             FinishInput {
                 runId: run.id.clone(),
+                status: None,
                 output: Some("其实跑完了".to_string()),
                 error: None,
+                errorKind: None,
+                attempt: None,
+                changedFiles: None,
             },
         )
         .await
@@ -1384,8 +1809,12 @@ mod tests {
             db.as_ref(),
             FinishInput {
                 runId: run.id.clone(),
+                status: None,
                 output: Some("完成".to_string()),
                 error: None,
+                errorKind: None,
+                attempt: None,
+                changedFiles: None,
             },
         )
         .await

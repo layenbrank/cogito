@@ -74,6 +74,21 @@ pub fn column_patches() -> Vec<(&'static str, &'static str, &'static str)> {
             r#"ALTER TABLE automation ADD COLUMN thinking TEXT NOT NULL DEFAULT 'medium'"#,
         ),
         (
+            "automation",
+            "maxWallClockMs",
+            r#"ALTER TABLE automation ADD COLUMN "maxWallClockMs" INTEGER NOT NULL DEFAULT 1800000"#,
+        ),
+        (
+            "automation",
+            "maxAttempts",
+            r#"ALTER TABLE automation ADD COLUMN "maxAttempts" INTEGER NOT NULL DEFAULT 2"#,
+        ),
+        (
+            "automation",
+            "allowShell",
+            r#"ALTER TABLE automation ADD COLUMN "allowShell" INTEGER NOT NULL DEFAULT 0"#,
+        ),
+        (
             "automation_run",
             "sessionID",
             r#"ALTER TABLE automation_run ADD COLUMN "sessionID" TEXT NULL"#,
@@ -82,6 +97,31 @@ pub fn column_patches() -> Vec<(&'static str, &'static str, &'static str)> {
             "automation_run",
             "phase",
             r#"ALTER TABLE automation_run ADD COLUMN phase TEXT NULL"#,
+        ),
+        (
+            "automation_run",
+            "errorKind",
+            r#"ALTER TABLE automation_run ADD COLUMN "errorKind" TEXT NULL"#,
+        ),
+        (
+            "automation_run",
+            "attempt",
+            r#"ALTER TABLE automation_run ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1"#,
+        ),
+        (
+            "automation_run",
+            "deadlineAt",
+            r#"ALTER TABLE automation_run ADD COLUMN "deadlineAt" INTEGER NULL"#,
+        ),
+        (
+            "automation_run",
+            "cancelRequestedAt",
+            r#"ALTER TABLE automation_run ADD COLUMN "cancelRequestedAt" INTEGER NULL"#,
+        ),
+        (
+            "automation_run",
+            "changedFiles",
+            r#"ALTER TABLE automation_run ADD COLUMN "changedFiles" TEXT NULL"#,
         ),
     ]
 }

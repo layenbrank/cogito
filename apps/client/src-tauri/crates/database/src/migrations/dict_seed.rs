@@ -170,7 +170,7 @@ const POOL: &[(&str, &str, &str, &str, i32, Option<&str>)] = &[
     ),
     ("dict-pool-012", "012", "SCOPE_USER", "个人", 10, None),
     ("dict-pool-013", "013", "SCOPE_TENANT", "租户", 20, None),
-    ("dict-pool-014", "014", "RUN_PENDING", "等待", 10, None),
+    ("dict-pool-014", "014", "RUN_PENDING", "排队中", 10, None),
     ("dict-pool-015", "015", "RUN_RUNNING", "执行中", 20, None),
     ("dict-pool-016", "016", "RUN_SUCCEEDED", "成功", 30, None),
     ("dict-pool-017", "017", "RUN_FAILED", "失败", 40, None),
@@ -194,6 +194,9 @@ const POOL: &[(&str, &str, &str, &str, i32, Option<&str>)] = &[
     ),
     ("dict-pool-029", "029", "ACTIVE", "正常", 10, None),
     ("dict-pool-030", "030", "ARCHIVED", "已归档", 90, None),
+    ("dict-pool-031", "031", "RUN_CANCELLED", "已取消", 50, None),
+    ("dict-pool-032", "032", "RUN_TIMEOUT", "已超时", 60, None),
+    ("dict-pool-033", "033", "RUN_SKIPPED", "已跳过", 70, None),
 ];
 
 /// (typeCode, value, sort, isDefault, label override)
@@ -216,6 +219,10 @@ const CLAIMS: &[(&str, &str, i32, bool, Option<&str>)] = &[
     ("automation_run_status", "015", 20, false, None),
     ("automation_run_status", "016", 30, false, None),
     ("automation_run_status", "017", 40, false, None),
+    // 取消 / 超时 / 跳过：三个「没跑完但不是故障」的终态，混进 failed 会掩盖真实原因
+    ("automation_run_status", "031", 50, false, None),
+    ("automation_run_status", "032", 60, false, None),
+    ("automation_run_status", "033", 70, false, None),
     ("automation_trigger_kind", "018", 10, true, None),
     ("automation_trigger_kind", "019", 20, false, None),
     ("automation_trigger_kind", "020", 30, false, None),

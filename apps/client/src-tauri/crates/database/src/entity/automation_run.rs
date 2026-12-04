@@ -26,8 +26,23 @@ pub struct Model {
     pub started_at: Option<i64>,
     #[sea_orm(column_name = "finishedAt")]
     pub finished_at: Option<i64>,
-    /// 字典 automation_run_status：001 等待 … 004 失败
+    /// 字典 automation_run_status：014 排队 / 015 执行中 / 016 成功 / 017 失败 / 031 已取消 / 032 已超时 / 033 已跳过
     pub status: String,
+    /// 失败 / 非成功终态的细分原因：aborted / cancelled / deadline / provider / workspace /
+    /// tool_denied / lost / retry_exhausted。不进字典 —— 纯诊断细分，UI 不提供选择。
+    #[sea_orm(column_name = "errorKind")]
+    pub error_kind: Option<String>,
+    /// 第几次尝试（首次 = 1）：瞬时错误重试时递增，记录页据此显示「第 2 次尝试」
+    pub attempt: i32,
+    /// 墙钟截止时间（epoch ms）：claim 时按任务的 `maxWallClockMs` 算出，前端据此起超时
+    #[sea_orm(column_name = "deadlineAt")]
+    pub deadline_at: Option<i64>,
+    /// 用户要求停止的时间（epoch ms）：落库后即便 WebView 重载也不会被重投拉起来
+    #[sea_orm(column_name = "cancelRequestedAt")]
+    pub cancel_requested_at: Option<i64>,
+    /// 本次改动涉及的文件（JSON 数组，相对任务目录）：auto 档跑完用 git 状态生成
+    #[sea_orm(column_name = "changedFiles")]
+    pub changed_files: Option<String>,
     /// 对应落库会话 id（`automation-<run id>`）；空 = 尚未建会话
     #[sea_orm(column_name = "sessionID")]
     pub session_id: Option<String>,

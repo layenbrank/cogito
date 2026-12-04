@@ -1259,6 +1259,9 @@ impl MigrationTrait for Migration {
                  \"planThenGoal\" INTEGER NOT NULL DEFAULT 0, \
                  \"planFilePath\" TEXT NULL, \
                  thinking TEXT NOT NULL DEFAULT 'medium', \
+                 \"maxWallClockMs\" INTEGER NOT NULL DEFAULT 1800000, \
+                 \"maxAttempts\" INTEGER NOT NULL DEFAULT 2, \
+                 \"allowShell\" INTEGER NOT NULL DEFAULT 0, \
                  schedule TEXT NOT NULL, \
                  timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai', \
                  enabled INTEGER NOT NULL DEFAULT 1, \
@@ -1288,6 +1291,11 @@ impl MigrationTrait for Migration {
                  status TEXT NOT NULL DEFAULT '014', \
                  \"sessionID\" TEXT NULL, \
                  phase TEXT NULL, \
+                 \"errorKind\" TEXT NULL, \
+                 attempt INTEGER NOT NULL DEFAULT 1, \
+                 \"deadlineAt\" INTEGER NULL, \
+                 \"cancelRequestedAt\" INTEGER NULL, \
+                 \"changedFiles\" TEXT NULL, \
                  output TEXT NULL, \
                  error TEXT NULL, \
                  \"createdAt\" INTEGER NOT NULL, \
