@@ -10,23 +10,23 @@ import type { ApprovalMode } from '@/features/agent/approval'
 import { findRunGooseMode } from '@/features/agent/effective-approval'
 
 /**
- * 有 ACP session 才推；没有则静默返回（下次 ensureThreadSession 会按有效档同步）。
+ * 有 ACP session 才推；返回是否真的推到了。
  *
- * goose 档必须是**本轮口径**（`findRunGooseMode`）：计划/问答推 `approve`，
- * 其余按用户审批档。以前这里直接 `findGooseMode(审批档)`，于是「切到计划」会把
- * goose 推成 `smart_approve`（或 `auto`），与每轮下发的档打架，
- * `auto` 下甚至会让计划模式的写工具直接执行。
+ * 返回 `false` 不代表失败：会话还没建（或已释放）时，下一轮 `ensureThreadSession`
+ * 会按有效档建会话。但 UI 必须把这两种情况说清楚 —— 以前一律提示「已设为」，
+ * 用户在还没建会话时切档会以为立即生效，实际要等发送。
  */
 async function syncApprovalForThread(
   threadID: string,
   override?: ApprovalMode
-): Promise<void> {
+): Promise<boolean> {
   const id = threadID.trim()
-  if (!id) return
+  if (!id) return false
   const acpSessionID = findThreadAcpSessionID(id)
-  if (!acpSessionID) return
+  if (!acpSessionID) return false
   const handle = await findAcpHandle()
   await syncSessionApprovalMode(handle.connection, acpSessionID, findRunGooseMode(id, undefined, override))
+  return true
 }
 
 export { syncApprovalForThread }

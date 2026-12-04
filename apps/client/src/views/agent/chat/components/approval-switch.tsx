@@ -46,8 +46,9 @@ function ApprovalSwitch() {
     }
 
     try {
-      await syncApprovalForThread(snap)
-      toast.success(`已设为「${findApprovalPolicy(next)?.label ?? next}」`)
+      const pushed = await syncApprovalForThread(snap)
+      const label = findApprovalPolicy(next)?.label ?? next
+      toast.success(pushed ? `已设为「${label}」` : `已设为「${label}」（下一条消息生效）`)
     } catch (error) {
       console.warn('[approval-switch] 写入工具权限失败:', error)
       toast.warning('策略已保存，同步到 goose 失败（可到设置里逐项调整）')
