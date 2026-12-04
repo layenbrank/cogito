@@ -79,6 +79,45 @@ tool call → classifyToolEffect + findHardDenyLevel
   macOS/Linux 若纳入支持范围，再对齐 Seatbelt / bubblewrap；
 - 沙箱一旦落地，审批与沙箱保持正交：批准命令不扩大沙箱可写/可访问范围。
 
+### 2.6 档位映射：`ask` 也走 `approve`（2026-12 修订）
+
+原先 `findGooseMode('ask')` 映射到 goose 的 `smart_approve`，理由是「让 goose 只在有风险时问」。
+**实测证伪**：goose 的 `smart_approve` 判定链是「`user` 段 → 只读 annotation → `smart_approve` 段 → 默认问」，
+其中 `smart_approve` 段是让**模型**判「这个调用要不要问」；模型判成不需要问，工具就直接执行。
+表现是「选了询问审批，`cogito_workspace_write` / `cogito_terminal_run` 一声不问就写完了」。
+
+这与 §6 里「用 LLM 判定工具是否危险 → 否决」是同一条原则 —— 判定层不能把权限交给被监管的一方。
+
+| 档位 | goose mode | 谁决定「这一次要不要问」 |
+| --- | --- | --- |
+| `auto` | `auto` | 不问（硬禁用仍由 `never_allow` 拦） |
+| `ask` | `approve` | `decideApproval`：只读放行、写/命令推卡 |
+| `readonly` | `approve` | `decideApproval`：只读放行、写/命令拒绝 |
+
+代价：每个只读工具多一次 `session/request_permission` 往返（本地 IPC），由 `decideApproval`
+立刻回 `allow_once`，用户无感。收益：权限判定重新变成**确定性规则**，新增工具时不会出现
+「忘了配置就不问」的静默放行。
+
+本机实测（2026-12，`%APPDATA%\com.cogito.client\goose\config\permission.yaml`）：
+`user.never_allow` 只有 `edit` / `shell` / `write`，`smart_approve.ask_before` 只有
+`corex__corex_invoke` / `extensionmanager__manage_extensions` / `write` / `edit` / `shell` / `read_image`
+—— `cogito_workspace_write` / `cogito_terminal_run` 两个清单里都没有，说明它们走的正是第 4 步的模型判定。
+排查时先看这份文件，不要从「弹窗是不是丢了」开始猜。
+
+目标轮（`goal-turn`）同样从 `smart_approve` 改为 `approve`：无人值守 ≠ 无授权。
+要真正不打扰，用户应把档位切到 `auto`；在 `ask` 档下没人应答会让票据超时，目标落 `blocked`。
+
+### 2.7 生效时机（同批修订）
+
+- **每轮**：`runThreadPrompt` 把 `findRunGooseMode` 的结果放进 `/runs` 的 `input.mode`；
+  agentd 的 `gooseNode` 在「复用会话」与「新建会话」两条路径上都会 `applyMode`
+  （`session/set_config_option`，**不是** `session/set_mode` —— 后者 goose 返回 `{}` 但不改状态）。
+- **切档瞬间**：`approval-switch` → `syncApprovalForThread`。有 ACP 会话才推；
+  没有会话时提示「下一条消息生效」而不是「已设为」（两种情况以前都被提示成已生效）。
+- **默认值**：新会话回落 `agent.json` 的 `approvalMode`（默认 `ask`），**不沿用上一个会话**的选择。
+- 运行期覆盖（任务 / 目标）只放内存；撤掉覆盖后回落**该会话自己的**持久档，而不是全局默认。
+
+
 ## 3. 理由
 
 1. VS Code 明确「批准不扩大访问」，Codex 用 OS 级沙箱与审批策略正交——两者都把「同意」与「能力」分开；
