@@ -109,8 +109,12 @@ function enqueueApprovalWrite(build: () => Promise<void>): void {
 function readApprovalModeFor(threadID: string): ApprovalMode {
   const pending = pendingApproval.get(threadID)
   const pref = findPref('agent')
-  if (pending !== undefined) return pending ?? pref.approvalMode
-  return pref.approvalByThread[threadID] ?? pref.approvalMode
+  // `null` = 运行期覆盖已撤掉，**回落这个会话自己的持久档**：
+  // 直接返回全局默认会让绑定会话（fixed）里用户选过的档在一次任务后被默默换掉。
+  if (pending === undefined || pending === null) {
+    return pref.approvalByThread[threadID] ?? pref.approvalMode
+  }
+  return pending
 }
 
 /** 按指定会话写：多会话并发推进时不能互相污染 */
@@ -191,6 +195,19 @@ function applyTransientApproval(threadID: string, mode: ApprovalMode): void {
   notifyScope()
 }
 
+/**
+ * 撤掉运行期覆盖，**不动持久化偏好**。
+ *
+ * `applyTransientApproval` 期间若调 `clearApprovalModeFor`，会把用户给这个会话选过的
+ * 审批档从 `agent.json` 里删掉 —— 用户跑一次定时任务就永久丢失自己的选择。
+ * 这里只删内存里那条 pending，读值自然回落到用户的持久偏好。
+ */
+function releaseTransientApproval(threadID: string): void {
+  const id = threadID.trim()
+  if (!id) return
+  if (pendingApproval.delete(id)) notifyScope()
+}
+
 export {
   APPROVAL_MODE,
   APPROVAL_POLICIES,
@@ -199,6 +216,7 @@ export {
   findApprovalPolicy,
   readApprovalMode,
   readApprovalModeFor,
+  releaseTransientApproval,
   subscribeApproval,
   writeApprovalMode,
   writeApprovalModeFor

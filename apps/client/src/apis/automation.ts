@@ -84,12 +84,48 @@ async function POST_AUTOMATION_RUN_FINISH(input: FinishRun): Promise<AutomationR
   }
 }
 
+/**
+ * 取消一次执行（记录层）。
+ *
+ * 真正的 abort 由 `features/automation/runner` 对内存中的运行发起；这里只负责让
+ * 「已取消」这件事跨重启可见（重投逻辑看到 cancelRequestedAt 就不会再拉起它）。
+ */
+async function POST_AUTOMATION_RUN_CANCEL(
+  runId: string,
+  reason?: string | null
+): Promise<AutomationRun> {
+  try {
+    return AutomationRunSchema.parse(
+      await invoke(CHANNELS.AUTOMATION.CANCEL_RUN, { runId, reason: reason ?? null })
+    )
+  } catch (error) {
+    throw asError(error, '取消执行失败')
+  }
+}
+
 /** 补写会话回链 / 阶段（开会话后与流水线切阶段时调用） */
 async function PATCH_AUTOMATION_RUN(input: PatchRun): Promise<AutomationRun> {
   try {
     return AutomationRunSchema.parse(await invoke(CHANNELS.AUTOMATION.PATCH_RUN, { input }))
   } catch (error) {
     throw asError(error, '更新执行记录失败')
+  }
+}
+
+/**
+ * 收集一次执行改了哪些文件（git 工作区视角）。
+ *
+ * 拿不到就返回空数组（非 git 仓库 / 没装 git）：产物是观测手段，不能因此让任务失败。
+ */
+async function GET_AUTOMATION_CHANGED_FILES(root: string): Promise<string[]> {
+  try {
+    const raw = await invoke<string[]>(CHANNELS.AUTOMATION.COLLECT_CHANGES, { root })
+    return Array.isArray(raw) ? raw.filter(function (item) {
+      return typeof item === 'string'
+    }) : []
+  } catch (error) {
+    console.warn('[automation] 收集改动文件失败:', error)
+    return []
   }
 }
 
@@ -110,6 +146,8 @@ async function GET_AUTOMATION_RUNS(
 }
 
 export {
+  GET_AUTOMATION_CHANGED_FILES,
+  POST_AUTOMATION_RUN_CANCEL,
   POST_AUTOMATION_RUN_FINISH,
   GET_AUTOMATION_RUNS,
   GET_AUTOMATIONS,

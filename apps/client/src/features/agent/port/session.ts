@@ -917,6 +917,14 @@ async function* runThreadPrompt(
      * 表现为「模型说要做、然后什么也没发生」（F-013）。不传 = 按会话偏好。
      */
     agentMode?: AgentMode
+    /**
+     * 显式指定本轮工具面是否只读（缺省按模式推）。
+     *
+     * 定时任务的只读档不是 `plan` 模式，但同样不能拿到写工具：让它走同一条
+     * `COGITO_READ_ONLY` 通道，比在审批层拒绝可靠 —— 后者会让模型收到
+     * `DECLINED_RESPONSE` 后放弃取证。
+     */
+    readOnlyTools?: boolean
     signal?: AbortSignal
   }
 ): AsyncGenerator<ThreadRunItem, void, unknown> {
@@ -936,7 +944,7 @@ async function* runThreadPrompt(
 
   const cwd = await findWorkspaceCwd(input.workspaceID ?? null, input.cwd ?? null)
   // 计划 / 问答：只挂只读工具面（写工具不出现在 tools/list），从根上避免“拒写 → 模型以为用户拒绝 → 停笔”
-  const readOnlyTools = isReadOnlySession(key, input.agentMode)
+  const readOnlyTools = input.readOnlyTools ?? isReadOnlySession(key, input.agentMode)
   const mcpServers =
     input.withTools === false ? [] : await findSessionMcpServers(key, { readOnly: readOnlyTools })
   record.MCPServers = mcpServers

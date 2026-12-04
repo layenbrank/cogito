@@ -90,6 +90,8 @@ export const CHANNELS = {
     REMOVE: 'automation:remove',
     RUN_NOW: 'automation:runNow',
     FINISH_RUN: 'automation:finishRun',
+    CANCEL_RUN: 'automation:cancelRun',
+    COLLECT_CHANGES: 'automation:collectChanges',
     TOUCH_RUN: 'automation:touchRun',
     PATCH_RUN: 'automation:patchRun',
     RUNS: 'automation:runs'

@@ -19,7 +19,7 @@ import {
   type AutomationSave
 } from '@/apis/automation'
 import { reportCaught } from '@/utils/exception-report'
-import { runDue } from '@/features/automation/runner'
+import { cancelAutomationRun, runDue } from '@/features/automation/runner'
 import { subscribeAutomationLife } from '@/features/automation/events'
 import { DELETE_JOB, GET_JOBS, PATCH_JOB, SAVE_JOB } from '@/apis/schedule'
 import { toCloudAutomation, toCloudInput } from '@/features/automation/cloud'
@@ -79,6 +79,8 @@ interface AutomationState {
   toggle: (id: string, enabled: boolean) => Promise<void>
   remove: (id: string) => Promise<void>
   runNow: (id: string) => Promise<void>
+  /** 停止一次还没结束的执行（排队中 / 执行中） */
+  cancelRun: (runId: string) => Promise<void>
   openRuns: (id: string) => Promise<void>
   openAllRuns: () => Promise<void>
   /** 只回填会话→任务映射，不打开「全部记录」视图 */
@@ -464,6 +466,10 @@ const useAutomationStore = create<AutomationState>(function (set, get) {
           planFilePath: due.automation.planFilePath ?? null,
           // 与定时触发同一条口径：思考强度取自任务行，缺省「标准」
           thinking: due.automation.thinking ?? 'medium',
+          // 边界配置同样取自任务行；in-flight 的运行由 runner 按它起墙钟与重试
+          deadlineAt: due.run.deadlineAt ?? null,
+          maxAttempts: due.automation.maxAttempts ?? 1,
+          allowShell: due.automation.allowShell === true,
           triggerKind: due.run.triggerKind
         }).finally(function () {
           // runner 收尾必清内存锁；finish 事件也会清。不再等 DB lastStatus，
@@ -481,6 +487,15 @@ const useAutomationStore = create<AutomationState>(function (set, get) {
         toast.error(messageOf(error))
         clearRunning()
       }
+    },
+
+    async cancelRun(runId) {
+      await cancelAutomationRun(runId)
+      // 真正停下来要等 goose 收尾：先刷一次让「停止」按钮消失，
+      // 随后的 finish 事件还会再刷一次（那时 status 已是 031 已取消）。
+      const activeId = get().activeId
+      if (get().isAllRunsOpen) await get().openAllRuns()
+      else if (activeId) await get().openRuns(activeId)
     },
 
     async openRuns(id) {

@@ -59,6 +59,12 @@ const AutomationSchema = z.object({
   planFilePath: z.string().nullish(),
   /** 执行时的思考强度：off / low / medium（默认「标准」）/ high / max */
   thinking: AutomationThinkingSchema.default('medium'),
+  /** 单次运行墙钟上限（毫秒）；缺省 30 分钟 */
+  maxWallClockMs: z.number().default(1_800_000),
+  /** 同一槽最多尝试几次（含首次）*/ 
+  maxAttempts: z.number().default(2),
+  /** 是否允许 shell 工具（`auto` 档下默认 false）*/
+  allowShell: z.boolean().default(false),
   /** 5 段 crontab（分 时 日 月 周） */
   schedule: z.string(),
   timezone: z.string(),
@@ -87,6 +93,16 @@ const AutomationRunSchema = z.object({
   finishedAt: z.number().nullish(),
   /** automation_run_status value */
   status: z.string(),
+  /** 失败/非成功终态的细分原因（aborted / cancelled / deadline / provider / …） */
+  errorKind: z.string().nullish(),
+  /** 第几次尝试（首次 = 1） */
+  attempt: z.number().default(1),
+  /** 墙钟截止（epoch ms） */
+  deadlineAt: z.number().nullish(),
+  /** 用户要求停止的时间 */
+  cancelRequestedAt: z.number().nullish(),
+  /** 本次改动的文件（JSON 数组字符串） */
+  changedFiles: z.string().nullish(),
   /** 落库会话 id（`automation-<runId>`） */
   sessionId: z.string().nullish(),
   /** 当前阶段：agent / plan / goal */
@@ -117,6 +133,12 @@ const AutomationSaveSchema = z
     goalBudget: GoalBudgetSchema.optional(),
     /** 执行时的思考强度；缺省「标准」 */
     thinking: AutomationThinkingSchema.optional(),
+    /** 单次运行墙钟上限（毫秒） */
+    maxWallClockMs: z.number().optional(),
+    /** 同一槽最多尝试几次（含首次） */
+    maxAttempts: z.number().optional(),
+    /** 是否允许 shell 工具 */
+    allowShell: z.boolean().optional(),
     planThenGoal: z.boolean().optional(),
     planFilePath: z.string().nullish(),
     schedule: z.string().min(1),
@@ -209,13 +231,27 @@ const AutomationDueSchema = z.object({
   goalBudget: GoalBudgetSchema.default(6),
   planThenGoal: z.boolean().default(false),
   planFilePath: z.string().nullish(),
+  /** 墙钟截止（epoch ms）：claim 时已算好，前端据此起超时 */
+  deadlineAt: z.number().nullish(),
+  /** 同一槽最多尝试几次（含首次）；空 = 1 */
+  maxAttempts: z.number().nullish(),
+  /** 是否允许 shell 工具 */
+  allowShell: z.boolean().nullish(),
   triggerKind: z.string()
 })
 
 const FinishRunSchema = z.object({
   runId: z.string().min(1),
+  /** succeeded | failed | cancelled | timeout | skipped；缺省按 error 推断 */
+  status: z.string().nullish(),
   output: z.string().nullish(),
-  error: z.string().nullish()
+  error: z.string().nullish(),
+  /** 非成功终态的细分原因 */
+  errorKind: z.string().nullish(),
+  /** 第几次尝试（1 起） */
+  attempt: z.number().nullish(),
+  /** 本次改动的文件（JSON 数组字符串） */
+  changedFiles: z.string().nullish()
 })
 
 const PatchRunSchema = z.object({

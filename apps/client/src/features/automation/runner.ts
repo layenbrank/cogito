@@ -11,7 +11,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { LOCAL_FORMAT } from '@cogito/chat/adapters/thread-history'
 import { v4 as UUIDV4 } from 'uuid'
 
-import { ensureBackgroundTurn, followBackgroundTurn } from '@/features/agent/acp/background-turn'
+import { ensureBackgroundTurn, abortBackgroundTurn, followBackgroundTurn } from '@/features/agent/acp/background-turn'
 import {
   closeThreadSession,
   respondToApproval,
@@ -21,10 +21,10 @@ import {
 import { markRunFinished, markRunStarted } from '@/features/agent/acp/run-state'
 import { parseAcpStreamEvent } from '@/features/agent/acp/stream'
 import { prepareTarget } from '@/features/agent/acp/target-guard'
-import { applyTransientApproval, clearApprovalModeFor } from '@/features/agent/approval'
+import { applyTransientApproval, releaseTransientApproval } from '@/features/agent/approval'
 import { clearThinkingLevelFor, writeThinkingLevelFor } from '@/features/agent/thinking-level'
 import { advanceGoal, beginGoalTurn, findGoalSignal, startGoalRun } from '@/features/agent/goal-run'
-import { writeAgentModeFor } from '@/features/agent/mode'
+import { writeAgentModeFor, readAgentModeFor } from '@/features/agent/mode'
 import { notifyAutomationRun } from '@/features/agent/notify'
 import { readPlanFile } from '@/features/agent/plan-file'
 import { historyPort } from '@/features/agent/port/instance'
@@ -51,14 +51,23 @@ import {
   type AutomationApproval,
   type RunCounters
 } from '@/features/automation/run-plan'
-import { POST_AUTOMATION_RUN_FINISH, PATCH_AUTOMATION_RUN, PUT_AUTOMATION_RUN_TOUCH } from '@/apis/automation'
+import { POST_AUTOMATION_RUN_FINISH, POST_AUTOMATION_RUN_CANCEL, PATCH_AUTOMATION_RUN, PUT_AUTOMATION_RUN_TOUCH, GET_AUTOMATION_CHANGED_FILES } from '@/apis/automation'
 import { EVENTS } from '@/shared/ipc/channels'
 import {
   AutomationDueSchema,
   type AutomationDue,
   type AutomationMode
 } from '@/shared/ipc/specs/automation'
-import { findOutsidePaths } from '@/features/automation/workspace-guard'
+import { decideToolCall } from '@/features/automation/capability'
+import {
+  classifyRunError,
+  findStopReason,
+  isRetryableKind,
+  RunFailureError,
+  throwIfRunStopped,
+  toRetryExhausted,
+  type RunFailure
+} from '@/features/automation/run-outcome'
 import { useAgentStore } from '@/stores/agent.ts'
 import { useProviderStore } from '@/stores/provider'
 import type { ThinkingLevel } from '@/features/persist'
@@ -66,6 +75,23 @@ import { reportCaught } from '@/utils/exception-report'
 
 /** 长跑心跳：防止排队/挂死后 30 分钟收尸误伤仍在推进的任务 */
 const HEARTBEAT_MS = 5 * 60 * 1000
+
+/** 瞬时错误的重试退避：第 n 次失败后等这么久再试 */
+const RETRY_BACKOFF_MS = [1_000, 5_000, 30_000]
+
+/** 任务没配墙钟时的兵底：与 Rust `DEFAULT_MAX_WALL_CLOCK_MS` 一致 */
+const DEFAULT_WALL_CLOCK_MS = 30 * 60 * 1000
+
+/**
+ * 正在处理（已入队或已开跑）的 runId。
+ *
+ * worker 是「至少一次投递」：同一记录可能被重投多次。这里按 runId 去掉重复事件，
+ * 否则一次重投会变成两次并行执行，两边同时写同一个工作目录。
+ */
+const active = new Set<string>()
+
+/** 运行中的控制器：任务页的「取消」按 runId 找到它 */
+const controllers = new Map<string, AbortController>()
 
 function makeBlockID(): (messageId: string | null | undefined, kind: string) => string {
   return function (messageId, kind) {
@@ -354,10 +380,11 @@ interface PromptStreamHost {
  */
 async function runOnePrompt(
   input: RunPromptInput,
-  streamHost: PromptStreamHost | null
+  streamHost: PromptStreamHost | null,
+  signal: AbortSignal,
+  allowShell: boolean
 ): Promise<string> {
   const blockID = makeBlockID()
-  const approvalShouldPass = shouldApprove(input.approval)
   let content = ''
 
   async function* start(cancelSignal: AbortSignal) {
@@ -371,6 +398,9 @@ async function runOnePrompt(
         cwd: input.cwd,
         providerID: gooseProviderID,
         modelID: input.target.model,
+        // 只读档：写工具根本不进 `tools/list`。审批层的拒绝是第二道，
+        // 只靠它会让模型收到「用户拒绝」而放弃取证。
+        readOnlyTools: input.approval !== 'auto',
         signal: cancelSignal
       })) {
         if (item.kind === 'update') {
@@ -380,24 +410,29 @@ async function runOnePrompt(
         }
         if (item.kind === 'approval') {
           if (item.event.kind === 'tool-approval-request') {
-            // 自动批准不等于「爱改哪儿改哪儿」：落在任务目录外的调用一律打回给模型，
+            // 自动批准不等于「爱改哪儿改哪儿」：越出任务目录 / 未授权命令一律打回给模型，
             // 既不执行也不继续往下试（否则它会在别的项目里翻一轮，白烧 token）。
-            const outside = approvalShouldPass
-              ? findOutsidePaths(input.workdir, item.event.input, item.params.toolCall.locations)
-              : []
-            if (approvalShouldPass && outside.length === 0) {
+            const decision = decideToolCall({
+              approval: input.approval,
+              allowShell,
+              root: input.workdir,
+              toolName: item.event.toolName,
+              input: item.event.input,
+              locations: item.params.toolCall.locations
+            })
+            if (decision.allow) {
               input.counters.granted += 1
               respondToApproval({
                 toolCallId: item.event.toolCallId,
                 approved: true
               })
             } else {
-              if (approvalShouldPass) {
+              if (decision.block === 'outside') {
                 input.counters.blocked += 1
                 console.warn(
                   '[agent.automation] 工具调用越出任务目录，已拒绝:',
                   item.event.toolName,
-                  outside
+                  decision.reason
                 )
               } else {
                 input.counters.denied += 1
@@ -447,9 +482,49 @@ async function runOnePrompt(
     })
   }
 
-  for await (const event of followBackgroundTurn(input.threadID, undefined)) {
-    if (event.kind === 'text') content += event.text
-    if (event.kind === 'error') throw new Error(event.message)
+  // 外部停止（超时 / 用户取消）必须落到泵上：只 abort 本生成器不会让 goose 停下。
+  // `followBackgroundTurn` 的 uiSignal 仅在「用户停止」那一种 reason 下才转发，
+  // 我们带的是自定义 reason，所以这里显式关一次泵。
+  function onAbort(): void {
+    void abortBackgroundTurn(input.threadID).catch(function (error: unknown) {
+      reportCaught('agent.automation.abortTurn', error, 'warning')
+    })
+  }
+  if (signal.aborted) onAbort()
+  else signal.addEventListener('abort', onAbort, { once: true })
+
+  let sawTerminal = false
+  try {
+    for await (const event of followBackgroundTurn(input.threadID, signal)) {
+      if (event.kind === 'text') {
+        content += event.text
+        continue
+      }
+      if (event.kind === 'error') {
+        sawTerminal = true
+        throw new Error(event.message)
+      }
+      if (event.kind === 'aborted') {
+        sawTerminal = true
+        const stop = findStopReason(signal)
+        if (stop?.kind === 'timeout') {
+          throw new RunFailureError('timeout', 'deadline', stop.message)
+        }
+        throw new RunFailureError(
+          'cancelled',
+          stop ? 'cancelled' : 'aborted',
+          stop?.message ?? '模型侧已中止本轮'
+        )
+      }
+      if (event.kind === 'finish') sawTerminal = true
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+  if (!sawTerminal) {
+    // 既没 finish 也没 aborted：泵异常退出（连接断了 / 回合被顶掉）。
+    // 这时 content 可能只有半截，绝不能当成功。
+    throw new RunFailureError('failed', 'lost', '本轮没有收到终态（连接中断或会话被顶替）')
   }
   return content
 }
@@ -467,7 +542,12 @@ async function runAgentOrPlanPhase(input: {
   /** 目录边界（= 本轮工作目录）；null = 不拦 */
   workdir: string | null
   streamHost: PromptStreamHost
+  /** 本次运行的停止信号（取消 / 超时） */
+  signal: AbortSignal
+  /** 任务是否允许 shell */
+  allowShell: boolean
 }): Promise<string> {
+  throwIfRunStopped(input.signal)
   // 计划阶段强制只读：流水线第一段不该动手改文件
   const effectiveApproval: AutomationApproval = input.phase === 'plan' ? 'readonly' : input.approval
   // 任务档只放运行期：写进 `agent.json` 会覆写用户给这个会话选过的档位（跑完再清掉就永久丢了）
@@ -486,7 +566,9 @@ async function runAgentOrPlanPhase(input: {
       approval: effectiveApproval,
       counters: input.counters
     },
-    { ...input.streamHost, phase: input.phase }
+    { ...input.streamHost, phase: input.phase },
+    input.signal,
+    input.allowShell
   )
   await appendAssistantUnlessPresent(input.threadID, content)
   return content
@@ -505,46 +587,67 @@ async function runGoalPhase(input: {
   /** 目录边界（= 本轮工作目录）；null = 不拦 */
   workdir: string | null
   streamHost: PromptStreamHost
+  /** 本次运行的停止信号（取消 / 超时） */
+  signal: AbortSignal
+  /** 任务是否允许 shell */
+  allowShell: boolean
 }): Promise<string> {
+  throwIfRunStopped(input.signal)
   // 同 agent 阶段：运行期覆盖，不碰用户的会话偏好
   applyTransientApproval(input.threadID, input.approval)
-  await writeAgentModeFor(input.threadID, 'goal')
+  // **先记再切**：以前是先 `writeAgentModeFor(goal)` 再 `startGoalRun`，
+  // 于是 `startGoalRun` 读到的 `modeBefore` 已经是 `goal`，收尾时永远不还原。
+  const modeBefore = readAgentModeFor(input.threadID)
   const summary = input.prompt.slice(0, 120)
   startGoalRun(input.threadID, { summary, detail: input.prompt }, input.budget, input.prompt)
-  await appendChatMessage(input.threadID, 'user', input.prompt)
+  await writeAgentModeFor(input.threadID, 'goal')
+  try {
+    await appendChatMessage(input.threadID, 'user', input.prompt)
 
-  let nextPrompt = input.prompt
-  let lastContent = ''
-  let turns = 0
-  while (turns < input.budget + 1) {
-    turns += 1
-    beginGoalTurn(input.threadID)
-    lastContent = await runOnePrompt(
-      {
-        threadID: input.threadID,
-        text: nextPrompt,
-        systemText: findAutomationSystemPrompt(input.approval, 'goal', input.workdir),
-        workspaceID: input.workspaceId,
-        cwd: input.cwd,
-        workdir: input.workdir,
-        target: input.target,
-        approval: input.approval,
-        counters: input.counters
-      },
-      // 每轮都发 stream：新泵起来后 UI 要 reload/resume，不能只首轮切一次
-      { ...input.streamHost, phase: 'goal' }
-    )
-    await appendAssistantUnlessPresent(input.threadID, lastContent)
+    let nextPrompt = input.prompt
+    let lastContent = ''
+    let turns = 0
+    while (turns < input.budget + 1) {
+      // 预算内多轮最容易「越跑越远」：每轮开头都要看一次取消与墙钟
+      throwIfRunStopped(input.signal)
+      turns += 1
+      beginGoalTurn(input.threadID)
+      lastContent = await runOnePrompt(
+        {
+          threadID: input.threadID,
+          text: nextPrompt,
+          systemText: findAutomationSystemPrompt(input.approval, 'goal', input.workdir),
+          workspaceID: input.workspaceId,
+          cwd: input.cwd,
+          workdir: input.workdir,
+          target: input.target,
+          approval: input.approval,
+          counters: input.counters
+        },
+        // 每轮都发 stream：新泵起来后 UI 要 reload/resume，不能只首轮切一次
+        { ...input.streamHost, phase: 'goal' },
+        input.signal,
+        input.allowShell
+      )
+      await appendAssistantUnlessPresent(input.threadID, lastContent)
 
-    // 无人值守：没有收尾标记就继续推，直到 GOAL_DONE 或预算耗尽
-    const signal = findGoalSignal(lastContent)
-    const reason = signal === 'done' ? 'done' : 'continue'
-    const outcome = advanceGoal(input.threadID, reason)
-    if (outcome.kind !== 'dispatch') break
-    nextPrompt = outcome.prompt
-    await appendChatMessage(input.threadID, 'user', nextPrompt)
+      // 无人值守：没有收尾标记就继续推，直到 GOAL_DONE 或预算耗尽
+      const goalSignal = findGoalSignal(lastContent)
+      const reason = goalSignal === 'done' ? 'done' : 'continue'
+      const outcome = advanceGoal(input.threadID, reason)
+      if (outcome.kind !== 'dispatch') break
+      nextPrompt = outcome.prompt
+      await appendChatMessage(input.threadID, 'user', nextPrompt)
+    }
+    return lastContent
+  } finally {
+    // 只在仍停在 goal 时还原：用户中途自己切走就以他的为准
+    if (readAgentModeFor(input.threadID) === 'goal') {
+      await writeAgentModeFor(input.threadID, modeBefore).catch(function (error: unknown) {
+        reportCaught('agent.automation.restoreMode', error, 'warning')
+      })
+    }
   }
-  return lastContent
 }
 
 async function resolveTarget(due: AutomationDue): Promise<PromptTarget> {
@@ -561,10 +664,58 @@ async function resolveTarget(due: AutomationDue): Promise<PromptTarget> {
   return { providerID: target.providerID, model: target.model, thinking }
 }
 
+/** 停止信号 → 带终态语义的错误（超时与用户取消分开落库） */
+function toStopError(signal: AbortSignal): RunFailureError {
+  const stop = findStopReason(signal)
+  if (stop?.kind === 'timeout') return new RunFailureError('timeout', 'deadline', stop.message)
+  return new RunFailureError(
+    'cancelled',
+    stop?.kind === 'cancelled' ? 'cancelled' : 'aborted',
+    stop?.message ?? '执行已中止'
+  )
+}
+
+/** 可被停止信号打断的等待：重试退避期间用户点取消要立刻生效 */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>(function (resolve, reject) {
+    if (signal.aborted) {
+      reject(toStopError(signal))
+      return
+    }
+    const timer = setTimeout(function () {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort(): void {
+      clearTimeout(timer)
+      reject(toStopError(signal))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 async function execute(due: AutomationDue): Promise<void> {
+  // 本次运行的停止通道：墙钟到点与用户点击都走它，执行侧只认 signal
+  const controller = new AbortController()
+  const signal = controller.signal
+  const deadline = due.deadlineAt ?? Date.now() + DEFAULT_WALL_CLOCK_MS
+  const timeoutTimer = setTimeout(
+    function () {
+      if (signal.aborted) return
+      const minutes = Math.max(1, Math.round((deadline - Date.now() + 60_000) / 60_000))
+      controller.abort({
+        kind: 'timeout',
+        message: `超过单次最长用时（约 ${minutes} 分钟），已中止`
+      })
+    },
+    Math.max(0, deadline - Date.now())
+  )
+  controllers.set(due.runId, controller)
+
   // 绑定会话时 threadID 由任务决定（「执行前选择」还要先问人），先留兜底值给报错路径
   let threadID = findThreadID(due.runId)
   const approval = parseAutomationApproval(due.approval)
+  const allowShell = Boolean(due.allowShell) && approval === 'auto'
   const counters: RunCounters = { denied: 0, granted: 0, blocked: 0 }
   const hasBoundPlan = Boolean(due.planFilePath?.trim())
   // 绑定计划与现场「计划后执行」互斥：有绑定时一律跳过流水线
@@ -574,9 +725,12 @@ async function execute(due: AutomationDue): Promise<void> {
   const budget = due.goalBudget === 3 || due.goalBudget === 12 ? due.goalBudget : 6
   let phase = findInitialPhase(planThenGoal, mode)
   let heartbeat: ReturnType<typeof setInterval> | null = null
+  let attemptsUsed = 1
   const chunks: string[] = []
 
   try {
+    // 排队期间可能已经被取消（上一次点击 / 重投前的意图落库）：先看停止信号再说
+    throwIfRunStopped(signal)
     // 1) 先定会话：固定对话直接用；「执行前选择」在这里问一次（超时 / 关掉都按新建）
     const session = await resolveSessionTarget(due)
     threadID = session.threadID
@@ -642,7 +796,9 @@ async function execute(due: AutomationDue): Promise<void> {
           workdir: scopeRoot,
           target,
           counters,
-          streamHost
+          streamHost,
+          signal,
+          allowShell
         })
       }
       return runAgentOrPlanPhase({
@@ -655,8 +811,40 @@ async function execute(due: AutomationDue): Promise<void> {
         workdir: scopeRoot,
         target,
         counters,
-        streamHost
+        streamHost,
+        signal,
+        allowShell
       })
+    }
+
+    // 首轮带重试：只对瞬时错误（供应商未就绪 / 回合丢失），且只重试这一段。
+    // goal 多轮与 plan→goal 衔接不重试 —— 工具副作用不可幂等，重跑等于写两遍。
+    async function runFirstPhase(current: AutomationMode, prompt: string): Promise<string> {
+      const maxAttempts = Math.min(5, Math.max(1, Math.trunc(due.maxAttempts ?? 1)))
+      let last: RunFailure | null = null
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        throwIfRunStopped(signal)
+        attemptsUsed = attempt
+        try {
+          return await runPhase(current, prompt)
+        } catch (error) {
+          const failure = classifyRunError(error)
+          // 取消 / 超时 / 非瞬时错误：立刻结束，不用重试把「用户已经停下的事」再做一遍
+          if (!isRetryableKind(failure.errorKind)) throw error
+          last = failure
+          if (attempt === maxAttempts) break
+          const wait = RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)]
+          console.warn(
+            `[agent.automation] 第 ${attempt} 次尝试失败（${failure.message}），${wait}ms 后重试`
+          )
+          await sleep(wait, signal)
+        }
+      }
+      throw new RunFailureError(
+        'failed',
+        'retry_exhausted',
+        last ? toRetryExhausted(last, maxAttempts).message : `连续 ${maxAttempts} 次尝试都没跑完`
+      )
     }
 
     let promptText = due.prompt
@@ -666,10 +854,12 @@ async function execute(due: AutomationDue): Promise<void> {
       }
       promptText = await fetchBoundPlanPrompt(due, budget, cwd, mode)
     }
-    const first = await runPhase(phase, promptText)
+    const first = await runFirstPhase(phase, promptText)
     chunks.push(first)
 
     if (shouldContinueToGoal(planThenGoal, phase)) {
+      // 衔接段不重试，但必须先看停止信号：不然点完停止还会再跑一整段 goal
+      throwIfRunStopped(signal)
       const bridge = [
         PLAN_THEN_GOAL_BRIDGE,
         '',
@@ -688,7 +878,19 @@ async function execute(due: AutomationDue): Promise<void> {
       counters,
       approval
     )
-    await POST_AUTOMATION_RUN_FINISH({ runId: due.runId, output })
+    // 产物：auto 档真的可能落盘，记下改了哪些文件，记录页才能回答「为什么算成功」。
+    // 只读档不扫（不会变），没有目录也不扫；扫不到就当没有，不影响结论。
+    const changed =
+      approval === 'auto' && scopeRoot
+        ? await GET_AUTOMATION_CHANGED_FILES(scopeRoot)
+        : []
+    await POST_AUTOMATION_RUN_FINISH({
+      runId: due.runId,
+      status: 'succeeded',
+      output,
+      attempt: attemptsUsed,
+      changedFiles: changed.length > 0 ? JSON.stringify(changed) : null
+    })
     await notifyAutomationRun(due.name, true, null)
     publishAutomationLife({
       kind: 'finish',
@@ -699,24 +901,36 @@ async function execute(due: AutomationDue): Promise<void> {
     })
   } catch (error) {
     reportCaught('agent.automation.run', error)
-    const message = error instanceof Error ? error.message : String(error)
+    const failure = classifyRunError(error)
     try {
-      await POST_AUTOMATION_RUN_FINISH({ runId: due.runId, error: message })
+      await POST_AUTOMATION_RUN_FINISH({
+        runId: due.runId,
+        status: failure.status,
+        error: failure.message,
+        errorKind: failure.errorKind,
+        attempt: attemptsUsed
+      })
     } catch (inner) {
       reportCaught('agent.automation.finish', inner)
     }
-    await notifyAutomationRun(due.name, false, message)
+    // 用户主动取消不用再催他一次；超时 / 失败才需要通知
+    if (failure.status !== 'cancelled') {
+      await notifyAutomationRun(due.name, false, failure.message)
+    }
     publishAutomationLife({
       kind: 'finish',
       automationId: due.automationId,
       runId: due.runId,
       sessionId: threadID,
       ok: false,
-      error: message
+      error: failure.message
     })
   } finally {
+    clearTimeout(timeoutTimer)
+    controllers.delete(due.runId)
     if (heartbeat) clearInterval(heartbeat)
-    clearApprovalModeFor(threadID)
+    // 只撤运行期覆盖：用户给这个会话选的审批档一个字不动
+    releaseTransientApproval(threadID)
     clearThinkingLevelFor(threadID)
     markRunFinished(threadID)
     // 保留 agent_session + 消息；只释放 ACP 租约。
@@ -734,19 +948,47 @@ let chain: Promise<void> = Promise.resolve()
 
 /**
  * 跑一次（定时触发与「立即执行」共用）：排队后再执行，避免两个会话抢配额。
+ *
+ * `active` 记的是「已验收的事件」：worker 是至少一次投递，同一 runId 可能被重投多次。
  */
 function runDue(due: AutomationDue): Promise<void> {
+  if (active.has(due.runId)) {
+    console.info('[agent.automation] 同一个执行已在处理中，忽略重复事件:', due.runId)
+    return Promise.resolve()
+  }
+  active.add(due.runId)
   const next = chain.then(function () {
     return execute(due)
   })
   chain = next.catch(function () {
     return undefined
   })
-  return next
+  return next.finally(function () {
+    active.delete(due.runId)
+  })
 }
 
 function enqueue(due: AutomationDue): void {
   void runDue(due)
+}
+
+/**
+ * 停止一次执行（任务页的「取消」）。
+ *
+ * 两件事一起做：先落库（跨重启可见，重投看到 `cancelRequestedAt` 就不会再拉起它），
+ * 再对内存里的运行发停止信号（真正让 goose 停下）。只做第一件会让当前这一轮继续跑完。
+ */
+async function cancelAutomationRun(runId: string, reason?: string): Promise<void> {
+  const message = reason?.trim() || '用户取消了这次执行'
+  try {
+    await POST_AUTOMATION_RUN_CANCEL(runId, message)
+  } catch (error) {
+    reportCaught('agent.automation.cancel', error, 'warning')
+  }
+  const controller = controllers.get(runId)
+  if (controller && !controller.signal.aborted) {
+    controller.abort({ kind: 'cancelled', message })
+  }
 }
 
 /**
@@ -763,4 +1005,4 @@ async function installAutomationRunner(): Promise<UnlistenFn> {
   })
 }
 
-export { findThreadID, installAutomationRunner, runDue }
+export { cancelAutomationRun, findThreadID, installAutomationRunner, runDue }

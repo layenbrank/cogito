@@ -36,6 +36,10 @@ function toCloudAutomation(job: CloudJob): Automation {
     modelId: null,
     // 服务端任务的思考强度在服务端配：本地只镜像，界面按「标准」展示
     thinking: 'medium',
+    // 边界配置同样在服务端：客户端只镜像，按默认值展示（不可本地改）
+    maxWallClockMs: 1_800_000,
+    maxAttempts: 2,
+    allowShell: false,
     mode: 'agent',
     goalBudget: 6,
     planThenGoal: false,
