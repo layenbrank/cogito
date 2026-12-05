@@ -1,7 +1,7 @@
 /**
- * 灵动岛的几何：吸附判定 / 贴边位置 / 相对坐标。
+ * 灵动岛的几何：吸附判定 / 贴边位置 / 相对坐标 / 展开锚点。
  *
- * 纯函数，便于覆盖「靠近哪条边」「贴边后露多少」这类边界，不用起窗口。
+ * 纯函数，便于覆盖「靠近哪条边」「贴边后露多少」「展开往哪边长」这类边界，不用起窗口。
  */
 
 type IslandEdge = 'top' | 'bottom' | 'left' | 'right'
@@ -19,6 +19,24 @@ interface IslandViewport {
 interface IslandPoint {
   x: number
   y: number
+}
+
+/**
+ * 展开后的整块定位 + 形变中心。
+ *
+ * `vertical` 只给一条边：展开后高度由内容（结果条数）决定，算不出 top，
+ * 所以钉住岛所在的那条边 —— 向下长钉 `top`、向上长钉 `bottom`，高度靠 max-height 插值。
+ *
+ * `originX/originY` 是**岛所在的那条边**：面板从这条边往外长、也围绕它缩放，
+ * 所以岛贴着右边时形变中心是 `right`，面板往左长。
+ */
+interface IslandExpansion {
+  left: number
+  vertical: { top: number } | { bottom: number }
+  /** 展开后的高度上限（夹进屏幕后可能比 `surface.height` 小） */
+  maxHeight: number
+  originX: 'left' | 'right'
+  originY: 'top' | 'bottom'
 }
 
 /** 松手时离边多近就吸附（像素） */
@@ -96,9 +114,98 @@ function findIslandOrientation(edge: IslandEdge | null): 'horizontal' | 'vertica
   return edge === 'left' || edge === 'right' ? 'vertical' : 'horizontal'
 }
 
-/** 结果面板优先往「空间大的一侧」弹 */
-function findResultsPlacement(point: IslandPoint, size: IslandSize, viewport: IslandViewport) {
-  return point.y + size.height / 2 > viewport.height / 2 ? 'above' : 'below'
+/** 安全间距 + 「贴边就贴齐屏边」：自由态位置本来就 ≥ SCREEN_MARGIN，所以下界用 0 只会影响贴边态 */
+const FLUSH = 0
+
+/**
+ * 横向：宽度是给定值，直接算 left。
+ * 岛右方装得下就向右长；否则翻到反方向（右边缘仍贴在岛上）；两边都装不下就夹进屏内，
+ * 形变中心取离岛更近的那条边，动画才不会从远端「飞」过来。
+ */
+function resolveHorizontal(
+  point: IslandPoint,
+  bubble: IslandSize,
+  surface: IslandSize,
+  viewport: IslandViewport
+): { left: number; originX: 'left' | 'right' } {
+  const limit = viewport.width - surface.width - SCREEN_MARGIN
+  if (point.x + surface.width <= viewport.width - SCREEN_MARGIN) {
+    return { left: clamp(point.x, FLUSH, limit), originX: 'left' }
+  }
+  const flipped = point.x + bubble.width - surface.width
+  if (flipped >= FLUSH) {
+    return { left: clamp(flipped, FLUSH, limit), originX: 'right' }
+  }
+  const left = clamp(point.x, FLUSH, limit)
+  return { left, originX: point.x + bubble.width / 2 <= left + surface.width / 2 ? 'left' : 'right' }
+}
+
+/**
+ * 纵向：向下装得下就向下长（钉 top），否则向上长（钉住岛的下沿）。
+ * 贴底边时岛有一截在屏外，`bottom` 会是负的 —— 夹到安全间距，靠 `bottom` 插值滑过去；
+ * 两边都装不下（极矮窗口）就取空间大的一侧，并把高度上限压到那侧剩余空间。
+ */
+function resolveVertical(
+  point: IslandPoint,
+  bubble: IslandSize,
+  surface: IslandSize,
+  viewport: IslandViewport
+): Pick<IslandExpansion, 'vertical' | 'maxHeight' | 'originY'> {
+  const spaceBelow = viewport.height - SCREEN_MARGIN - point.y
+  const spaceAbove = point.y + bubble.height - SCREEN_MARGIN
+  if (spaceBelow >= surface.height || spaceBelow >= spaceAbove) {
+    const top = clamp(point.y, FLUSH, viewport.height - surface.height - SCREEN_MARGIN)
+    return {
+      vertical: { top },
+      maxHeight: Math.min(surface.height, viewport.height - top - SCREEN_MARGIN),
+      originY: 'top'
+    }
+  }
+  const bottom = clamp(
+    viewport.height - (point.y + bubble.height),
+    FLUSH,
+    viewport.height - bubble.height - SCREEN_MARGIN
+  )
+  return {
+    vertical: { bottom },
+    maxHeight: Math.min(surface.height, viewport.height - bottom - SCREEN_MARGIN),
+    originY: 'bottom'
+  }
+}
+
+/**
+ * 展开锚点：岛本身**不动**，按两侧剩余空间决定面板往哪边长、形变中心在哪条边。
+ *
+ * 以前是「先把岛夹进屏内再往右下长」，贴边或靠角时岛会被推走一截，展开/收起都有肉眼可见的位移。
+ */
+function resolveExpansionAnchor(
+  point: IslandPoint,
+  bubble: IslandSize,
+  surface: IslandSize,
+  viewport: IslandViewport
+): IslandExpansion {
+  return {
+    ...resolveHorizontal(point, bubble, surface, viewport),
+    ...resolveVertical(point, bubble, surface, viewport)
+  }
+}
+
+/** 收起态悬停放大 / 按下的形变中心：压在贴着屏幕的那条边上，圆只往屏内涨 */
+function findCollapseOrigin(
+  edge: IslandEdge | null
+): 'left center' | 'right center' | 'top center' | 'bottom center' | 'center' {
+  switch (edge) {
+    case 'left':
+      return 'left center'
+    case 'right':
+      return 'right center'
+    case 'top':
+      return 'top center'
+    case 'bottom':
+      return 'bottom center'
+    default:
+      return 'center'
+  }
 }
 
 function toRatio(point: IslandPoint, viewport: IslandViewport): { ratioX: number; ratioY: number } {
@@ -116,13 +223,14 @@ export {
   clamp,
   clampIslandPoint,
   DOCK_VISIBLE_RATIO,
+  findCollapseOrigin,
   findIslandOrientation,
   findNearestEdge,
-  findResultsPlacement,
   fromRatio,
   resolveDockPoint,
+  resolveExpansionAnchor,
   SCREEN_MARGIN,
   SNAP_DISTANCE,
   toRatio
 }
-export type { IslandEdge, IslandPoint, IslandSize, IslandViewport }
+export type { IslandEdge, IslandExpansion, IslandPoint, IslandSize, IslandViewport }
