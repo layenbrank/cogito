@@ -140,7 +140,7 @@ portable-pty = "0.9"
 
 # --- 异步 / 时间 / 序列化 / 错误 / 日志 ---
 tokio = { workspace = true }
-chrono = { workspace = true }
+chrono = { workspace = true } # 本地日期区间（`dm:` 过滤）
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }

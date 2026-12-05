@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cogito_core::{CommandResult, Exception};
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -251,6 +252,12 @@ struct ParsedQuery {
     exts: Vec<String>,
     /// 目录必须包含的片段
     dirs: Vec<String>,
+    /// 大小下限 / 上限（字节，含端点）；`size:>100mb` / `size:1kb..10mb`
+    size_min: Option<i64>,
+    size_max: Option<i64>,
+    /// 修改时间半开区间 [min, max)（毫秒）；`dm:today` / `dm:2024-06`
+    mtime_min: Option<i64>,
+    mtime_max: Option<i64>,
 }
 
 impl ParsedQuery {
@@ -259,6 +266,10 @@ impl ParsedQuery {
             && self.excludes.is_empty()
             && self.exts.is_empty()
             && self.dirs.is_empty()
+            && self.size_min.is_none()
+            && self.size_max.is_none()
+            && self.mtime_min.is_none()
+            && self.mtime_max.is_none()
     }
 
     /// 片段都够长且没有通配符时才能交给 FTS5
@@ -295,6 +306,11 @@ fn tokenize(raw: &str) -> Vec<String> {
 }
 
 fn parse_query(raw: &str) -> ParsedQuery {
+    parse_query_at(raw, now_ms())
+}
+
+/// 带「现在」的解析入口：`dm:` 的相对词（today / thisweek）要用它，测试里传固定时间
+fn parse_query_at(raw: &str, now: i64) -> ParsedQuery {
     let mut parsed = ParsedQuery::default();
     for token in tokenize(raw) {
         let (negated, body) = match token.strip_prefix('!').or_else(|| token.strip_prefix('-')) {
@@ -322,6 +338,34 @@ fn parse_query(raw: &str) -> ParsedQuery {
             }
             continue;
         }
+        if let Some(value) = lower.strip_prefix("size:") {
+            // 过滤器不分正负：`!size:>1mb` 不是合法用法，带 `!` 时直接跳过
+            let range = if negated {
+                None
+            } else {
+                parse_size_range(value)
+            };
+            if let Some((min, max)) = range {
+                parsed.size_min = min;
+                parsed.size_max = max;
+            }
+            continue;
+        }
+        if let Some(value) = lower
+            .strip_prefix("dm:")
+            .or_else(|| lower.strip_prefix("datemodified:"))
+        {
+            let range = if negated {
+                None
+            } else {
+                parse_date_range(value, now)
+            };
+            if let Some((min, max)) = range {
+                parsed.mtime_min = min;
+                parsed.mtime_max = max;
+            }
+            continue;
+        }
         if negated {
             parsed.excludes.push(lower);
         } else {
@@ -331,6 +375,183 @@ fn parse_query(raw: &str) -> ParsedQuery {
     parsed.terms.truncate(MAX_TERMS);
     parsed.excludes.truncate(MAX_TERMS);
     parsed
+}
+
+// ─── size: / dm: 参数解析 ───
+
+/// `1024` / `1.5mb` / `512k`：1024 进制，单位可省（与 Everything 的 KB/MB 一致）
+fn parse_size(raw: &str) -> Option<i64> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let split = text
+        .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let value: f64 = number.parse().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    let scale = match unit.trim() {
+        "" | "b" => 1.0,
+        "k" | "kb" => 1024.0,
+        "m" | "mb" => 1024.0 * 1024.0,
+        "g" | "gb" => 1024.0 * 1024.0 * 1024.0,
+        "t" | "tb" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((value * scale).round() as i64)
+}
+
+/// `>100mb` / `>=1kb` / `<2gb` / `=512kb` / `1mb..10mb` / `512kb`（精确）
+fn parse_size_range(raw: &str) -> Option<(Option<i64>, Option<i64>)> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Some(rest) = text.strip_prefix(">=") {
+        return Some((Some(parse_size(rest)?), None));
+    }
+    if let Some(rest) = text.strip_prefix("<=") {
+        return Some((None, Some(parse_size(rest)?)));
+    }
+    // 严格大于 / 小于：换算成含端点的 ±1 字节（索引里都是整数）
+    if let Some(rest) = text.strip_prefix('>') {
+        return Some((Some(parse_size(rest)? + 1), None));
+    }
+    if let Some(rest) = text.strip_prefix('<') {
+        return Some((None, Some((parse_size(rest)? - 1).max(0))));
+    }
+    if let Some(rest) = text.strip_prefix('=') {
+        let exact = parse_size(rest)?;
+        return Some((Some(exact), Some(exact)));
+    }
+    if let Some((left, right)) = text.split_once("..") {
+        let min = if left.trim().is_empty() {
+            None
+        } else {
+            Some(parse_size(left)?)
+        };
+        let max = if right.trim().is_empty() {
+            None
+        } else {
+            Some(parse_size(right)?)
+        };
+        if min.is_none() && max.is_none() {
+            return None;
+        }
+        return Some((min, max));
+    }
+    let exact = parse_size(text)?;
+    Some((Some(exact), Some(exact)))
+}
+
+/// 本地某天 00:00 的毫秒时间戳；夏令时缺失/歧义时取最早可用的那一个
+fn local_ms(date: NaiveDate) -> Option<i64> {
+    let naive = date.and_hms_opt(0, 0, 0)?;
+    match Local.from_local_datetime(&naive) {
+        chrono::LocalResult::Single(dt) => Some(dt.timestamp_millis()),
+        chrono::LocalResult::Ambiguous(earliest, _) => Some(earliest.timestamp_millis()),
+        chrono::LocalResult::None => None,
+    }
+}
+
+fn day_span(date: NaiveDate) -> Option<(i64, i64)> {
+    Some((local_ms(date)?, local_ms(date + Duration::days(1))?))
+}
+
+fn month_span(year: i32, month: u32) -> Option<(i64, i64)> {
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    Some((
+        local_ms(NaiveDate::from_ymd_opt(year, month, 1)?)?,
+        local_ms(NaiveDate::from_ymd_opt(next_year, next_month, 1)?)?,
+    ))
+}
+
+fn year_span(year: i32) -> Option<(i64, i64)> {
+    Some((
+        local_ms(NaiveDate::from_ymd_opt(year, 1, 1)?)?,
+        local_ms(NaiveDate::from_ymd_opt(year + 1, 1, 1)?)?,
+    ))
+}
+
+/// 单个日期表达式 → 半开区间；`now` 只服务相对词（today / thisweek / thismonth…）
+fn parse_date_span(text: &str, now: i64) -> Option<(i64, i64)> {
+    let today = Local.timestamp_millis_opt(now).single()?.date_naive();
+    match text {
+        "today" => return day_span(today),
+        "yesterday" => return day_span(today - Duration::days(1)),
+        "thisweek" => {
+            let offset = i64::from(today.weekday().num_days_from_monday());
+            let start = today - Duration::days(offset);
+            return Some((local_ms(start)?, local_ms(start + Duration::days(7))?));
+        }
+        "thismonth" => return month_span(today.year(), today.month()),
+        "lastmonth" => {
+            let (year, month) = if today.month() == 1 {
+                (today.year() - 1, 12)
+            } else {
+                (today.year(), today.month() - 1)
+            };
+            return month_span(year, month);
+        }
+        "thisyear" => return year_span(today.year()),
+        "lastyear" => return year_span(today.year() - 1),
+        _ => {}
+    }
+
+    if let Ok(date) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+        return day_span(date);
+    }
+    if let Some((year, month)) = text.split_once('-') {
+        let (Ok(year), Ok(month)) = (year.parse::<i32>(), month.parse::<u32>()) else {
+            return None;
+        };
+        return if (1..=12).contains(&month) {
+            month_span(year, month)
+        } else {
+            None
+        };
+    }
+    let year = text
+        .parse::<i32>()
+        .ok()
+        .filter(|year| (1970..=2999).contains(year));
+    if let Some(year) = year {
+        return year_span(year);
+    }
+    None
+}
+
+/// `dm:` 取值：相对词 / `YYYY` / `YYYY-MM` / `YYYY-MM-DD` / `a..b`
+fn parse_date_range(raw: &str, now: i64) -> Option<(Option<i64>, Option<i64>)> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Some((left, right)) = text.split_once("..") {
+        let min = if left.trim().is_empty() {
+            None
+        } else {
+            Some(parse_date_span(left.trim(), now)?.0)
+        };
+        let max = if right.trim().is_empty() {
+            None
+        } else {
+            Some(parse_date_span(right.trim(), now)?.1)
+        };
+        if min.is_none() && max.is_none() {
+            return None;
+        }
+        return Some((min, max));
+    }
+    let (start, end) = parse_date_span(text, now)?;
+    Some((Some(start), Some(end)))
 }
 
 /// 把片段变成 LIKE 模式：`*` → `%`、`?` → `_`，其余 `%` `_` `\` 转义；
@@ -367,7 +588,7 @@ fn to_hit(row: FileRow) -> FileHitR {
     }
 }
 
-/// 拼「`ext` / `dir` 过滤」的片段（两种搜索路径共用；`table` 是列前缀，FTS 路径要 `e.`）
+/// 拼「`ext` / `dir` / `size` / `dm` 过滤」的片段（两种搜索路径共用；`table` 是列前缀，FTS 路径要 `e.`）
 fn push_filters(sql: &mut String, values: &mut Vec<Value>, parsed: &ParsedQuery, table: &str) {
     if !parsed.exts.is_empty() {
         let holes = vec!["?"; parsed.exts.len()].join(",");
@@ -377,6 +598,23 @@ fn push_filters(sql: &mut String, values: &mut Vec<Value>, parsed: &ParsedQuery,
     for dir in &parsed.dirs {
         sql.push_str(&format!(" AND {table}dir LIKE ? ESCAPE '\\'"));
         values.push(Value::from(like_pattern(dir, false)));
+    }
+    if let Some(min) = parsed.size_min {
+        sql.push_str(&format!(" AND {table}size >= ?"));
+        values.push(Value::from(min));
+    }
+    if let Some(max) = parsed.size_max {
+        sql.push_str(&format!(" AND {table}size <= ?"));
+        values.push(Value::from(max));
+    }
+    if let Some(min) = parsed.mtime_min {
+        sql.push_str(&format!(" AND {table}mtime >= ?"));
+        values.push(Value::from(min));
+    }
+    if let Some(max) = parsed.mtime_max {
+        // 半开区间：`dm:today` 的右端是明天 00:00，不能把明天零点算进来
+        sql.push_str(&format!(" AND {table}mtime < ?"));
+        values.push(Value::from(max));
     }
 }
 
@@ -557,6 +795,59 @@ mod tests {
         assert_eq!(parsed.exts, vec!["rs", "ts"]);
         assert_eq!(parsed.dirs, vec!["src"]);
         assert_eq!(parsed.terms, vec!["cargo"]);
+    }
+
+    #[test]
+    fn parses_size_filters() {
+        assert_eq!(parse_size("100mb"), Some(100 * 1024 * 1024));
+        assert_eq!(parse_size("1.5k"), Some(1536));
+        assert_eq!(parse_size("512"), Some(512));
+        assert_eq!(parse_size("abc"), None);
+
+        assert_eq!(parse_size_range(">1kb"), Some((Some(1025), None)));
+        assert_eq!(parse_size_range("<=2mb"), Some((None, Some(2 * 1024 * 1024))));
+        assert_eq!(
+            parse_size_range("1kb..2kb"),
+            Some((Some(1024), Some(2048)))
+        );
+        assert_eq!(parse_size_range("..4kb"), Some((None, Some(4096))));
+
+        let parsed = parse_query("abc size:>10mb");
+        assert_eq!(parsed.size_min, Some(10 * 1024 * 1024 + 1));
+        assert_eq!(parsed.size_max, None);
+        assert_eq!(parsed.terms, vec!["abc"]);
+    }
+
+    #[test]
+    fn parses_date_filters() {
+        use chrono::TimeZone as _;
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 5, 10, 0, 0)
+            .single()
+            .expect("本地时间可解析")
+            .timestamp_millis();
+
+        let (year_start, year_end) = parse_date_span("2024", now).expect("整年区间");
+        let days = (year_end - year_start) / 86_400_000;
+        assert!((364..=367).contains(&days), "2024 应是整年，实际 {days} 天");
+
+        let (today_start, today_end) = parse_date_span("today", now).expect("当天区间");
+        assert!(today_start <= now && now < today_end);
+        let hours = (today_end - today_start) / 3_600_000;
+        assert!((22..=26).contains(&hours), "一天是 23/24/25 小时，实际 {hours}");
+
+        let (month_start, month_end) = parse_date_span("2024-06", now).expect("整月区间");
+        assert!(month_start < month_end && month_end - month_start > 27 * 86_400_000);
+
+        assert!(parse_date_span("不是日期", now).is_none());
+
+        let parsed = parse_query("a dm:2024-06");
+        assert!(parsed.mtime_min.is_some() && parsed.mtime_max.is_some());
+        assert_eq!(parsed.terms, vec!["a"]);
+
+        let ranged = parse_query("dm:2024-01-01..2024-02-01");
+        assert!(ranged.mtime_min.unwrap() < ranged.mtime_max.unwrap());
+        assert!(!ranged.is_empty());
     }
 
     #[test]
