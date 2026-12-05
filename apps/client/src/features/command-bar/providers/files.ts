@@ -10,6 +10,7 @@ import {
   POST_SEARCH_REVEAL_FILE
 } from '@/apis/search'
 import { OMNIBAR_UI } from '@/features/command-bar/constants'
+import { formatFileMeta } from '@/features/command-bar/format'
 import type { Hit } from '@/features/command-bar/types'
 
 /** 一条索引命中（与 Rust `FileHitR` 同形） */
@@ -73,14 +74,21 @@ const FILE_ICONS: Record<string, string> = {
 /** 短查询不查盘：`a` 这类会命中几十万行，且用户意图不明确 */
 const MIN_QUERY_LENGTH = 2
 
-async function searchFiles(query: string, signal: AbortSignal): Promise<Hit[]> {
+/**
+ * @param limit 命中条数；缺省跟操作栏（6 条），灵动岛会传更大的值（Everything 式多列几条）
+ */
+async function searchFiles(
+  query: string,
+  signal: AbortSignal,
+  limit: number = OMNIBAR_UI.FILE_LIMIT
+): Promise<Hit[]> {
   const trimmed = query.trim()
   if (trimmed.length < MIN_QUERY_LENGTH || signal.aborted) return []
 
   try {
     const items = await GET_SEARCH_FILES<FileHit[]>({
       query: trimmed,
-      limit: OMNIBAR_UI.FILE_LIMIT
+      limit
     })
     if (signal.aborted) return []
 
@@ -93,6 +101,9 @@ async function searchFiles(query: string, signal: AbortSignal): Promise<Hit[]> {
         // 排在本地内容之后、Web 即时行之前
         score: 0.85 - index * 0.01,
         icon: item.isDir ? 'lucide:folder' : (FILE_ICONS[item.ext] ?? 'lucide:file'),
+        // Everything 式：文件夹和文件都要一眼区分，扩展名当标签比「文件」更有信息量
+        badge: item.isDir ? '文件夹' : item.ext ? item.ext.toUpperCase() : '文件',
+        meta: formatFileMeta(item),
         async run() {
           // 走 Rust 命令：opener 插件的前端 scope 只放行固定目录，全盘命中会被拒
           await POST_SEARCH_OPEN_FILE(item.path)
@@ -108,5 +119,5 @@ async function searchFiles(query: string, signal: AbortSignal): Promise<Hit[]> {
   }
 }
 
-export { searchFiles }
+export { MIN_QUERY_LENGTH, searchFiles }
 export type { FileHit }

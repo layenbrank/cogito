@@ -75,6 +75,11 @@ const DOMAIN_ICON: Record<DomainFilter, string> = {
   web: 'lucide:globe'
 }
 
+/** 行尾标签：多数沿用分类文案，只有 web 用更口语的「网页」 */
+function findDomainBadge(domain: HitDomain): string {
+  return domain === 'web' ? '网页' : DOMAIN_LABEL[domain]
+}
+
 const DOMAIN_ORDER: HitDomain[] = [
   'tile',
   'collection',
@@ -107,6 +112,7 @@ export {
   DOMAIN_LABEL,
   DOMAIN_ORDER,
   FILTER_CHIPS,
+  findDomainBadge,
   OMNIBAR_UI,
   PREFIX_DOMAIN,
   RECENT_ID_PREFIX

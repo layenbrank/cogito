@@ -8,8 +8,9 @@ import { AnimatePresence, useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { DOMAIN_ICON, DOMAIN_LABEL, FILTER_CHIPS } from '@/features/command-bar/constants'
+import { DOMAIN_ICON, DOMAIN_LABEL, FILTER_CHIPS, findDomainBadge } from '@/features/command-bar/constants'
 import { groupHits } from '@/features/command-bar/rank'
+import { findHitTint } from '@/features/command-bar/tint'
 import { Glide } from '@/components/glide/glide'
 import type { DomainFilter, Hit } from '@/features/command-bar/types'
 
@@ -30,6 +31,13 @@ interface ResultsSurfaceProps {
    * - `inline`：当成普通块跟随在输入行下面（灵龙岛整列用，不会有缝）。
    */
   placement?: 'below' | 'above' | 'inline'
+  /**
+   * `island`：灵动岛变体 —— 没有分类条与分组标题，单列表 + 行尾类型标签（Everything 式）。
+   * 操作栏保持 `default`，tab 切换不受影响。
+   */
+  variant?: 'default' | 'island'
+  /** 右键某条命中（灵动岛交给外壳弹菜单）；不传就不接右键 */
+  onContextMenu?: (hit: Hit, event: React.MouseEvent<HTMLElement>) => void
 }
 
 function ResultsSurface(props: ResultsSurfaceProps) {
@@ -54,6 +62,8 @@ function ResultsSurface(props: ResultsSurfaceProps) {
   )
   const isAbove = props.placement === 'above'
   const isInline = props.placement === 'inline'
+  /** 灵动岛：无 tab、无分组标题，类型靠行尾标签区分 */
+  const isIsland = props.variant === 'island'
   /** 灵动岛（inline）用更紧的边距，和更矮的行一起，让同一视口装下更多结果 */
   const scrollPadding = isInline ? 4 : SCROLL_PADDING
 
@@ -95,8 +105,8 @@ function ResultsSurface(props: ResultsSurfaceProps) {
         className={cn(
           'z-30 w-full overflow-hidden',
           isInline
-            ? // 灵动岛：背景由岛自身给，这里只画分隔线
-              'border-border/50 bg-transparent relative border-t'
+            ? // 灵动岛：背景由岛自身给，分隔线由岛按增长方向画（向上长时线在下方），这里不加边框
+              'bg-transparent relative'
             : // 操作栏：与胶囊拼成一体（上圆角由胶囊那段负责，这里只给下圆角）
               cn(
                 'bg-popover absolute left-0 max-h-[min(40vh,22rem)] border border-border/60 shadow-[0_24px_60px_-18px_rgb(0_0_0/0.4)]',
@@ -106,95 +116,79 @@ function ResultsSurface(props: ResultsSurfaceProps) {
         )}
         role="listbox"
         aria-label="搜索结果">
-        {/* 分类条：胶囊轨道 + 选中块。灵动岛收一档（条 28 / 芯片 24），操作栏保持原密度 */}
-        <div
-          className={cn(
-            'border-border/50 relative shrink-0 border-b',
-            isInline ? 'px-1.5 py-1' : 'px-2 pt-1 pb-1.5'
-          )}>
-          <Glide.X
-            className={cn('w-full', isInline ? 'h-7' : 'h-10')}
-            // 旋转后的容器把水平滚动映射到 scrollTop，所以物理水平方向对应 block 轴。
-            // 留一点 scroll-padding，点分类滚入视野时不会贴着边被裁。
-            classNames={{
-              wrapper: isInline ? '[scroll-padding-block:4px]' : '[scroll-padding-block:8px]'
-            }}
-            onScroll={function (event) {
-              // 旋转后的容器把水平滚动映射到 scrollTop
-              const node = event.currentTarget
-              const max = node.scrollHeight - node.clientHeight
-              setScrollEdge({ start: node.scrollTop > 1, end: node.scrollTop < max - 1 })
-            }}>
-            <div
-              role="tablist"
-              aria-label="搜索范围"
-              className="bg-muted/60 flex w-max items-center gap-0.5 rounded-full p-0.5">
-              {FILTER_CHIPS.map(function (chip) {
-                const isActive = props.filter === chip
-                return (
-                  <Button
-                    key={chip}
-                    type="button"
-                    variant="ghost"
-                    size={isInline ? 'xs' : 'default'}
-                    role="tab"
-                    aria-selected={isActive}
-                    title={
-                      chip === 'file'
-                        ? '支持 Everything 语法：!排除 ext:rs path:src *通配'
-                        : undefined
-                    }
-                    onMouseDown={function (event) {
-                      // 不抢输入框焦点，否则灵动岛会当成失焦收起
-                      event.preventDefault()
-                    }}
-                    onClick={function () {
-                      props.onFilter(chip)
-                    }}
-                    className={cn(
-                      'shrink-0 rounded-full leading-none font-medium shadow-none',
-                      isInline ? 'h-6 gap-1 px-2 text-[11px]' : 'h-8 gap-1.5 px-3 text-[13px]',
-                      isActive
-                        ? 'bg-background text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.12)] hover:bg-background active:bg-background'
-                        : 'text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent'
-                    )}>
-                    <Icon
-                      icon={DOMAIN_ICON[chip]}
-                      aria-hidden
+        {/* 分类条：胶囊轨道 + 选中块。只有操作栏用，灵动岛是单列表（Everything 式，不切 tab） */}
+        {isIsland ? null : (
+          <div className="border-border/50 relative shrink-0 border-b px-2 pt-1 pb-1.5">
+            <Glide.X
+              className="h-10 w-full"
+              // 旋转后的容器把水平滚动映射到 scrollTop，所以物理水平方向对应 block 轴。
+              // 留一点 scroll-padding，点分类滚入视野时不会贴着边被裁。
+              classNames={{ wrapper: '[scroll-padding-block:8px]' }}
+              onScroll={function (event) {
+                // 旋转后的容器把水平滚动映射到 scrollTop
+                const node = event.currentTarget
+                const max = node.scrollHeight - node.clientHeight
+                setScrollEdge({ start: node.scrollTop > 1, end: node.scrollTop < max - 1 })
+              }}>
+              <div
+                role="tablist"
+                aria-label="搜索范围"
+                className="bg-muted/60 flex w-max items-center gap-0.5 rounded-full p-0.5">
+                {FILTER_CHIPS.map(function (chip) {
+                  const isActive = props.filter === chip
+                  return (
+                    <Button
+                      key={chip}
+                      type="button"
+                      variant="ghost"
+                      role="tab"
+                      aria-selected={isActive}
+                      title={
+                        chip === 'file'
+                          ? '支持 Everything 语法：!排除 ext:rs path:src *通配'
+                          : undefined
+                      }
+                      onMouseDown={function (event) {
+                        // 不抢输入框焦点，否则输入框会失焦
+                        event.preventDefault()
+                      }}
+                      onClick={function () {
+                        props.onFilter(chip)
+                      }}
                       className={cn(
-                        'shrink-0',
-                        isInline ? 'size-3' : 'size-3.5',
-                        isActive && 'text-primary'
-                      )}
-                    />
-                    <span className="whitespace-nowrap">{DOMAIN_LABEL[chip]}</span>
-                  </Button>
-                )
-              })}
-            </div>
-          </Glide.X>
-          {/* 两侧渐隐：给出「还能继续横向滑」的暗示，否则被裁一半的卡片像是坏了 */}
-          {scrollEdge.start ? (
-            <div
-              aria-hidden
-              className={cn(
-                'pointer-events-none absolute inset-y-0 left-0',
-                isInline ? 'w-5' : 'w-8'
-              )}
-              style={{ backgroundImage: 'linear-gradient(to right, var(--popover), transparent)' }}
-            />
-          ) : null}
-          {scrollEdge.end ? (
-            <div
-              aria-hidden
-              className={cn(
-                'pointer-events-none absolute inset-y-0 right-0',
-                isInline ? 'w-5' : 'w-8'
-              )}
-              style={{ backgroundImage: 'linear-gradient(to left, var(--popover), transparent)' }}
-            />
-          ) : null}
-        </div>
+                        'h-8 shrink-0 gap-1.5 rounded-full px-3 text-[13px] leading-none font-medium shadow-none',
+                        isActive
+                          ? 'bg-background text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.12)] hover:bg-background active:bg-background'
+                          : 'text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent'
+                      )}>
+                      <Icon
+                        icon={DOMAIN_ICON[chip]}
+                        aria-hidden
+                        className={cn('size-3.5 shrink-0', isActive && 'text-primary')}
+                      />
+                      <span className="whitespace-nowrap">{DOMAIN_LABEL[chip]}</span>
+                    </Button>
+                  )
+                })}
+              </div>
+            </Glide.X>
+            {/* 两侧渐隐：给出「还能继续横向滑」的暗示，否则被裁一半的卡片像是坏了 */}
+            {scrollEdge.start ? (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 left-0 w-8"
+                style={{ backgroundImage: 'linear-gradient(to right, var(--popover), transparent)' }}
+              />
+            ) : null}
+            {scrollEdge.end ? (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 right-0 w-8"
+                style={{ backgroundImage: 'linear-gradient(to left, var(--popover), transparent)' }}
+              />
+            ) : null}
+          </div>
+        )}
 
         <div
           ref={listRef}
@@ -218,16 +212,17 @@ function ResultsSurface(props: ResultsSurfaceProps) {
                 <div
                   key={group.domain}
                   className={cn('last:mb-0', isInline ? 'mb-0.5' : 'mb-1')}>
-                  <div
-                    className={cn(
-                      'text-muted-foreground font-semibold tracking-wide uppercase',
-                      isInline ? 'px-2 pt-1 pb-0.5 text-[10px]' : 'px-3 pt-2 pb-1 text-[11px]'
-                    )}>
-                    {DOMAIN_LABEL[group.domain]}
-                  </div>
+                  {/* 灵动岛不画分组标题：类型已经下沉到每行行尾的标签 */}
+                  {isIsland ? null : (
+                    <div className="text-muted-foreground px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide uppercase">
+                      {DOMAIN_LABEL[group.domain]}
+                    </div>
+                  )}
                   {group.hits.map(function (hit) {
                     const index = flatHits.indexOf(hit)
                     const isActive = index === props.navigation
+                    /** 图标井 + 类型标签的点缀色；未知类型返回 null，走中性灰 */
+                    const tint = findHitTint(hit)
                     return (
                       <Button
                         key={`${hit.domain}:${hit.id}`}
@@ -254,11 +249,18 @@ function ResultsSurface(props: ResultsSurfaceProps) {
                         }}
                         onClick={function () {
                           props.onSelect(hit)
+                        }}
+                        onContextMenu={function (event) {
+                          if (!props.onContextMenu) return
+                          event.preventDefault()
+                          props.onContextMenu(hit, event)
                         }}>
                         <span
                           className={cn(
-                            'bg-muted/70 text-muted-foreground flex shrink-0 items-center justify-center',
-                            isInline ? 'size-6 rounded-md' : 'size-8 rounded-[10px]'
+                            'flex shrink-0 items-center justify-center',
+                            isInline ? 'size-6 rounded-md' : 'size-8 rounded-[10px]',
+                            // 按类型上色：一眼分出文件夹 / 代码 / 图片 / 网页，未知文件保持中性
+                            tint?.well ?? 'bg-muted/70 text-muted-foreground'
                           )}>
                           <Icon
                             icon={hit.icon ?? 'lucide:search'}
@@ -286,6 +288,23 @@ function ResultsSurface(props: ResultsSurfaceProps) {
                             </span>
                           ) : null}
                         </span>
+                        {/* 行尾：次要信息（大小 · 时间）+ 类型标签（磁贴 / 网址 / 文件夹 / TS / 网页…） */}
+                        {isIsland ? (
+                          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                            {hit.meta ? (
+                              <span className="text-muted-foreground/80 text-[10px] tabular-nums">
+                                {hit.meta}
+                              </span>
+                            ) : null}
+                            <span
+                              className={cn(
+                                'shrink-0 rounded-full px-1.5 py-px text-[10px] leading-none font-medium',
+                                tint?.badge ?? 'bg-muted/70 text-muted-foreground'
+                              )}>
+                              {hit.badge ?? findDomainBadge(hit.domain)}
+                            </span>
+                          </span>
+                        ) : null}
                       </Button>
                     )
                   })}
