@@ -131,8 +131,13 @@ fn emit_unmount(app: &AppHandle, payload: &OverlayUnmountPayload) {
 
 /// 重载宽限期：要求重载后超过这段时间仍没有心跳，就认为渲染进程真起不来。
 const RELOAD_GRACE_MS: i64 = 6_000;
+/// 重建尝试次数：`destroy()` 只是往主线程排一条消息，label 不会立刻释放，
+/// 直接 `build` 必然撞上「a webview with label `overlay` already exists」。
+const REBUILD_ATTEMPTS: u32 = 8;
+/// 窗口从隐藏变为可见后的恢复期：等渲染进程醒来打第一拍心跳，再判它死没死。
+const RESUME_GRACE_MS: u64 = 600;
 
-/// 页面已挂（心跳过期）→ 宿主侧重载；宽限期内仍无心跳则销毁重建窗口。
+/// 页面已挂（心跳过期）→ 宿主侧重载；宽限期内仍无心跳则重建窗口。
 ///
 /// 恢复后的事件不会自动回来，所以有两道兜底：① 页面挂载后自己 `overlay:read-mode` 同步；
 /// ② 这里延迟补发一次模式广播，盖住重载窗口期。挂载事件另有 take-pending 机制保障。
@@ -149,6 +154,10 @@ fn reload_stale_overlay(app: &AppHandle, reason: &str) {
     if window.reload().is_err() {
         let _ = window.eval("window.location.reload()");
     }
+    // 重载后把窗口重新前台化：WebView2 只在窗口激活后才恢复合成，
+    // 不推它一把，页面重载完也可能一直不出首帧（然后被当成「仍无心跳」）。
+    let _ = ensure_overlay_visible(app);
+    let _ = window.set_focus();
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -160,12 +169,14 @@ fn reload_stale_overlay(app: &AppHandle, reason: &str) {
             .map(|health| is_stale(now_ms(), health.last_ping(), RELOAD_GRACE_MS))
             .unwrap_or(false);
         if is_dead {
-            tracing::warn!("overlay 重载后仍无心跳，销毁并重建窗口");
-            if let Some(window) = app.get_webview_window(OVERLAY_LABEL) {
-                let _ = window.destroy();
-            }
-            if let Err(error) = build_overlay_window(&app) {
+            tracing::warn!("overlay 重载后仍无心跳，重建窗口");
+            if let Err(error) = rebuild_overlay_window(&app).await {
+                // 注意：这里失败不能把状态搞死 —— 下一次 `overlay:ensure` 会再试
                 tracing::error!("overlay 重建失败: {error}");
+                // 窗口已经没了：必须退回 idle，否则 UI / through 仍以为在截屏态
+                if let Err(reset) = overlay_hide(app.clone()).await {
+                    tracing::warn!("overlay 重建失败后复位 idle 也失败: {reset}");
+                }
             }
         }
 
@@ -175,6 +186,37 @@ fn reload_stale_overlay(app: &AppHandle, reason: &str) {
         };
         emit_mode(&app, mode);
     });
+}
+
+/// 销毁旧窗口并把新的建起来，**等 label 真正释放**再建。
+///
+/// 以前是 `destroy()` 紧接 `build()`：Tauri 的销毁是排队到主线程的，
+/// 这一步几乎必然报 `a webview with label `overlay` already exists`，
+/// 而一旦重建失败，应用就再也没有浮层窗口了（截屏、标注全挂），
+/// 且之后每次 ensure 都撞同一个错。
+async fn rebuild_overlay_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(OVERLAY_LABEL) {
+        let _ = window.destroy();
+    }
+    let mut last = String::from("旧 overlay 窗口未释放");
+    for attempt in 0..REBUILD_ATTEMPTS {
+        // 退避：第 n 次等 60ms * (n+1)，共约 2s 窗口
+        tokio::time::sleep(std::time::Duration::from_millis(
+            60 * u64::from(attempt) + 60,
+        ))
+        .await;
+        if app.get_webview_window(OVERLAY_LABEL).is_some() {
+            continue;
+        }
+        match build_overlay_window(app) {
+            Ok(()) => {
+                tracing::info!("overlay 窗口重建完成（第 {} 次尝试）", attempt + 1);
+                return Ok(());
+            }
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
 }
 
 /// 把浮层摆到主显示器上并保证处于可见状态（不销毁、不重建）。
@@ -244,20 +286,52 @@ pub(crate) fn release_foreground(app: &AppHandle) {
     }
 }
 
+/// 快捷键线程上的同步前台化：趁「刚收到 OS 输入」的前台锁放行窗口把浮层顶上去。
+///
+/// `open_capture` 走 async，真正 `force_foreground` 已经跳到别的线程、离按键过去几十毫秒，
+/// 前台锁可能重新生效 —— 「按了没有遮罩、点一下才出来」的根因之一。这里在热键回调里
+/// 同步做一次「显示 + 复位置顶 + 抢前台」，失败不阻塞（异步路径还有 `activate_overlay` 兜底）。
+pub(crate) fn preactivate_overlay(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(OVERLAY_LABEL) else {
+        // 窗口还没建（冷启动首按）：留给异步路径 ensure + activate 完整建窗
+        return;
+    };
+    if !window.is_visible().unwrap_or(false) {
+        let _ = window.show();
+        let _ = window.set_skip_taskbar(true);
+    }
+    let _ = window.set_always_on_top(true);
+    crate::ui::foreground::force_foreground(&window);
+}
+
 /// Create (or show) the single always-on-top overlay window covering the primary monitor.
 #[tauri::command(rename = "overlay:ensure")]
 pub async fn overlay_ensure(app: AppHandle) -> Result<(), String> {
-    // 渲染进程疑似已挂（白屏）：先把窗口放出来，再重载页面。
+    // 渲染进程疑似已挂（白屏）→ 先把窗口放出来，再重载页面。
     // 注意不能早退 —— 早退会让这一次截屏完全没反应（用户得再按一次）。
-    let is_stale = app
-        .try_state::<OverlayHealth>()
-        .map(|health| health.is_stale(now_ms()))
-        .unwrap_or(false);
+    //
+    // 但「重新露出来」这一步本身会让心跳看起来是过期的：WebView2 在窗口隐藏时会
+    // 挂起渲染进程，定时器跟着停。所以先记住它原本是不是藏着，露出来之后给一段
+    // 恢复期再判死 —— 否则每次「看门狗收起 → 再按快捷键」都要白重载一次，
+    // 而重载期间截屏是空的。
+    let was_hidden = app
+        .get_webview_window(OVERLAY_LABEL)
+        .map(|window| !window.is_visible().unwrap_or(false))
+        .unwrap_or(true);
     ensure_overlay_visible(&app)?;
-    if is_stale {
+    if was_hidden {
+        tokio::time::sleep(std::time::Duration::from_millis(RESUME_GRACE_MS)).await;
+    }
+    if is_overlay_stale(&app) {
         reload_stale_overlay(&app, "overlay:ensure");
     }
     Ok(())
+}
+
+fn is_overlay_stale(app: &AppHandle) -> bool {
+    app.try_state::<OverlayHealth>()
+        .map(|health| health.is_stale(now_ms()))
+        .unwrap_or(false)
 }
 
 /// 创建 overlay 窗口：覆盖主显示器、透明、置顶、不进任务栏。
@@ -368,6 +442,16 @@ pub async fn overlay_update_mode(app: AppHandle, mode: String) -> Result<(), Str
         if let Some(window) = app.get_webview_window(OVERLAY_LABEL) {
             let _ = window.set_ignore_cursor_events(false);
         }
+        // 任务栏同样是 topmost，谁最后 SetWindowPos 谁在上：延迟重抬一次，
+        // 盖住任务栏在抓帧/前台化间隙把自己又抬上来的竞态。只抬 z 序、不碰前台，
+        // 避免打断用户已经开始的第一下框选。
+        let reassert_app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            if let Some(window) = reassert_app.get_webview_window(OVERLAY_LABEL) {
+                crate::ui::foreground::reassert_topmost(&window);
+            }
+        });
     } else {
         if let Some(window) = app.get_webview_window(OVERLAY_LABEL) {
             // idle：窗口常驻但不吃指针，立刻切回穿透（不靠 50ms 的轮询窗口）

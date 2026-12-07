@@ -62,6 +62,24 @@ pub fn restore_foreground(window: &WebviewWindow) {
     }
 }
 
+/// 只复位置顶（HWND_TOPMOST）、不抢前台：给「进入截屏态后的延迟兜底」用。
+///
+/// 任务栏同样是 topmost，谁最后 `SetWindowPos` 谁在上。抢前台发生在抓帧之前，
+/// 到遮罩真正露出中间隔着几十上百毫秒，任务栏可能已经把自己抬回来。这里只抬 z 序，
+/// 不碰前台（前台变化会打断用户已经开始的框选）。
+pub fn reassert_topmost(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd) = window.hwnd() {
+            windows_impl::reassert(hwnd);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.set_always_on_top(true);
+    }
+}
+
 #[cfg(windows)]
 mod windows_impl {
     use tauri::WebviewWindow;
@@ -122,6 +140,20 @@ mod windows_impl {
                 }
             });
 
+            // 3) 最后补一记「真激活」的复位置顶：步骤 1 为了不惊动前台用了
+            //    SWP_NOACTIVATE，这里去掉它，让系统把窗口当激活窗口重绘，
+            //    顺带唤醒 WebView2 合成器（「按了没遮罩、点一下才出来」的根因）。
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            let _ = BringWindowToTop(hwnd);
+
             GetForegroundWindow() == hwnd
         }
     }
@@ -140,6 +172,21 @@ mod windows_impl {
             with_attached_input(target_thread, || {
                 let _ = SetForegroundWindow(target);
             });
+        }
+    }
+
+    /// 只抬 topmost 带，不改变前台窗口（SWP_NOACTIVATE 不惊动激活）。
+    pub(super) fn reassert(hwnd: HWND) {
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            );
         }
     }
 

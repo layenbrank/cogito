@@ -47,6 +47,9 @@ fn bind(app: &AppHandle, accelerator: &str) -> Result<(), String> {
             if event.state() != ShortcutState::Pressed {
                 return;
             }
+            // 热键线程此刻刚收到 OS 输入，SetForegroundWindow 的前台锁对它放行：
+            // 抢在 async 跳转之前同步把浮层顶到前台，否则「按了没遮罩、点一下才出来」。
+            crate::overlay::command::preactivate_overlay(app);
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = crate::capture::command::open_capture(&app).await {
