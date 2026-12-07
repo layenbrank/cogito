@@ -10,6 +10,9 @@ use base64::engine::general_purpose::STANDARD;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::overlay::command::{OVERLAY_LABEL, activate_overlay, release_foreground};
+use crate::through::ThroughState;
+
 /// data URL（`data:image/png;base64,...`）或裸 base64 → 字节。
 fn decode_image(payload: &str) -> Result<Vec<u8>, String> {
     let body = match payload.split_once(',') {
@@ -58,6 +61,11 @@ pub async fn capture_pin_texture(app: AppHandle, data_url: String) -> Result<Str
 }
 
 /// 系统保存对话框 + 落盘；用户取消返回 `None`。
+///
+/// 保存对话框是普通窗口，而 overlay 是 always_on_top 全屏置顶窗：不关联父窗口会被盖住
+/// （用户只看到遮罩、以为没弹窗）。这里：① 关联 overlay 为父窗口、② 暂时退出截屏态并切
+/// 点击穿透（否则 through worker 会在 50ms 内把穿透纠正回「吃点击」，遮住对话框）、
+/// ③ 把前台还给原窗口，让对话框拿得到焦点；结束后按原模式恢复。
 #[tauri::command(rename = "capture:savePng")]
 pub async fn capture_save_png(
     app: AppHandle,
@@ -69,16 +77,49 @@ pub async fn capture_save_png(
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| unique_png_name("screenshot"));
 
+    let overlay = app.get_webview_window(OVERLAY_LABEL);
+    let was_screenshot = app
+        .try_state::<ThroughState>()
+        .map(|state| state.is_screenshot_mode())
+        .unwrap_or(false);
+    if was_screenshot {
+        if let Some(state) = app.try_state::<ThroughState>() {
+            state.set_screenshot_mode(false);
+        }
+    }
+    if let Some(window) = overlay.as_ref() {
+        let _ = window.set_ignore_cursor_events(true);
+    }
+    release_foreground(&app);
+
+    let dialog_app = app.clone();
+    let dialog_parent = overlay.clone();
     let picked: Option<PathBuf> = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
+        let mut builder = dialog_app
+            .dialog()
             .file()
             .set_file_name(file_name)
-            .add_filter("PNG 图片", &["png"])
+            .add_filter("PNG 图片", &["png"]);
+        if let Some(parent) = dialog_parent.as_ref() {
+            builder = builder.set_parent(parent);
+        }
+        builder
             .blocking_save_file()
             .map(|file| PathBuf::from(file.to_string()))
     })
     .await
     .map_err(|error| format!("保存对话框失败：{error}"))?;
+
+    // 恢复 overlay 交互：截图态 → 吃点击 + 回到前台；idle → 保持穿透
+    if was_screenshot {
+        if let Some(state) = app.try_state::<ThroughState>() {
+            state.set_screenshot_mode(true);
+        }
+        if let Some(window) = overlay.as_ref() {
+            let _ = window.set_ignore_cursor_events(false);
+        }
+        let _ = activate_overlay(&app).await;
+    }
 
     let Some(path) = picked else {
         return Ok(None);
