@@ -2,8 +2,13 @@
 //!
 //! 目录与实现分开是刻意的：`cogito-core` 不能依赖 tauri，也就拿不到 `AppHandle`，
 //! 但工具目录必须单点定义（否则 MCP `tools/list` 和前端审批看不到这些工具）。
-//! 所以这里只给 `specs()` / `owns()`，真正的执行在 app 侧
-//! `src/bridge/app_tools.rs`（走 `browser::agent` 的 CDP 通道）。
+//! 所以这里只给 `specs()` / `owns()`。
+//!
+//! 执行分两处（按能力分，不是历史遗留）：
+//! - **宿主侧**（`src/bridge/app_tools.rs`）：建/关标签页、截图、网络、拦截、设备模拟 ——
+//!   必须碰 `AppHandle` 或直接服务 UI；
+//! - **agentd**（`apps/agentd/src/browser`）：`read` / `act` / `wait` ——
+//!   只有 Playwright 能穿透 iframe 并做 actionability。
 //!
 //! 这些工具操作的是**用户正在看的那个内嵌浏览器**，不是网络抓取：`tab` 省略时
 //! 一律落到当前活动标签页，和浏览器插件的直觉一致。
@@ -13,6 +18,7 @@ use serde_json::{Value, json};
 use super::{Effect, ToolSpec};
 
 pub const OPEN: &str = "cogito_browser_open";
+pub const TABS: &str = "cogito_browser_tabs";
 pub const READ: &str = "cogito_browser_read";
 pub const ACT: &str = "cogito_browser_act";
 pub const WAIT: &str = "cogito_browser_wait";
@@ -21,8 +27,8 @@ pub const NETWORK: &str = "cogito_browser_network";
 pub const INTERCEPT: &str = "cogito_browser_intercept";
 pub const DEVICE: &str = "cogito_browser_device";
 
-const NAMES: [&str; 8] = [
-    OPEN, READ, ACT, WAIT, SCREENSHOT, NETWORK, INTERCEPT, DEVICE,
+const NAMES: [&str; 9] = [
+    OPEN, TABS, READ, ACT, WAIT, SCREENSHOT, NETWORK, INTERCEPT, DEVICE,
 ];
 
 /// `tab` 的公共属性：省略即当前活动标签页
@@ -30,6 +36,15 @@ fn tab_property() -> Value {
     json!({
         "type": "string",
         "description": "标签页 label（形如 browser-<uuid>）；省略表示当前活动的那个；未选中的 tab 也可传"
+    })
+}
+
+/// 可选的 frame 序号：不传就在「主 frame → 各子 frame」里自动找
+fn frame_property() -> Value {
+    json!({
+        "type": "integer",
+        "minimum": 0,
+        "description": "要操作的 iframe 序号（read 的 outline 结果里带 frame 字段）；省略则先找主 frame、再按顺序找各子 frame"
     })
 }
 
@@ -59,13 +74,23 @@ pub fn specs() -> Vec<ToolSpec> {
             }),
         ),
         spec(
+            TABS,
+            "列出内嵌浏览器里的所有标签页：label（其余工具的 tab 参数就用它）、地址、标题、loaded（false = 上次会话恢复出来的、点开才创建页面）、设备模拟状态，以及当前活动标签。会话重启、换了模型或不清楚现在有哪些页时先调它。",
+            Effect::Read,
+            json!({
+                "type": "object",
+                "properties": {}
+            }),
+        ),
+        spec(
             READ,
-            "读取内嵌浏览器的页面：`outline` 返回可交互元素清单（带 selector，可直接喂给 cogito_browser_act），`text` 返回正文；`assertText` / `assertVisible` 做断言（失败返回 ok:false 与 reason，供重试）。",
+            "读取内嵌浏览器的页面：`outline` 返回可交互元素清单（带 selector，可直接喂给 cogito_browser_act），`text` 返回正文；`assertText` / `assertVisible` 做断言（失败返回 ok:false 与 reason，供重试）。iframe 里的元素也会被读到，条目上的 frame 字段说明它在第几个 frame（不传就用 0 或不传）。",
             Effect::Read,
             json!({
                 "type": "object",
                 "properties": {
                     "tab": tab_property(),
+                    "frame": frame_property(),
                     "mode": {
                         "type": "string",
                         "enum": ["outline", "text", "assertText", "assertVisible"],
@@ -84,12 +109,13 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             ACT,
-            "操作内嵌浏览器：点击 / 输入 / 按键 / 滚动 / 悬停 / 刷新 / 选择 native select。selector 用 cogito_browser_read 返回的那个。设备模拟（cogito_browser_device）下 click 会走触摸派发，返回值里的 mode 说明实际通道：touch / pointer / synthetic。",
+            "操作内嵌浏览器：点击 / 输入 / 按键 / 滚动 / 悬停 / 刷新 / 选择 native select。selector 用 cogito_browser_read 返回的那个。会自动滚入视口、等到元素可交互再动作；iframe 里的元素同样可以操作（selector 撞车时用 frame 指定第几个）。设备模拟（cogito_browser_device）下 click 会走触摸派发，返回值里的 mode 说明实际通道：playwright / force。",
             Effect::Write,
             json!({
                 "type": "object",
                 "properties": {
                     "tab": tab_property(),
+                    "frame": frame_property(),
                     "action": {
                         "type": "string",
                         "enum": ["click", "type", "press", "scroll", "hover", "reload", "select"],
@@ -103,12 +129,13 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             WAIT,
-            "等待页面条件：selector 出现/可点，或 networkIdle。替代固定 sleep，走通 H5/PC 交互链时优先用它。",
+            "等待页面条件：selector 出现/可点，或 networkIdle。替代固定 sleep，走通 H5/PC 交互链时优先用它。iframe 里的元素也能等（selector 撞车时用 frame 指定）。",
             Effect::Read,
             json!({
                 "type": "object",
                 "properties": {
                     "tab": tab_property(),
+                    "frame": frame_property(),
                     "condition": {
                         "type": "string",
                         "enum": ["selector", "visible", "clickable", "networkIdle"],

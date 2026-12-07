@@ -534,6 +534,14 @@ fn build_command(
                 "0"
             },
         )
+        // 内嵌浏览器的调试端点：agentd 里的 Playwright 靠它连上来。两边必须用同一个值，
+        // 所以这里显式下发（不靠用户环境变量）；`port()` 为 None 时下发空串 = 关闭。
+        .env(
+            "COGITO_BROWSE_CDP_PORT",
+            crate::browser::endpoint::port()
+                .map(|port| port.to_string())
+                .unwrap_or_default(),
+        )
         .env("NO_COLOR", "1");
 
     if let Some(binary) = goose_binary_path() {

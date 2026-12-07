@@ -26,6 +26,7 @@
     "cogito_knowledge_graph_search",
     "cogito_knowledge_workspace_write",
     "cogito_browser_open",
+    "cogito_browser_tabs",
     "cogito_browser_read",
     "cogito_browser_act",
     "cogito_browser_wait",

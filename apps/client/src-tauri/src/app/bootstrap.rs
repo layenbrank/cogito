@@ -93,6 +93,12 @@ impl Bootstrap {
                 // 闲置回收：agent 会话 30 分钟无输出且没有在跑的 run 就关掉
                 crate::utils::terminal::start_idle_reaper(app.handle().clone());
                 app.manage(BrowserState::default());
+                // 恢复上次的浏览器标签（只有元数据，不建 webview；等面板真正要显示时
+                // 才按需物化，见 `browser::lifecycle::materialize`）
+                {
+                    let state = app.state::<BrowserState>();
+                    crate::browser::persist::restore(&app.handle(), &state);
+                }
                 // 授权集（S1/1A）：capabilities 的静态 scope 只是下限，运行期真正放行哪些目录/文件由它决定。
                 // 失败不阻塞启动：只影响图库/工作区的越界读取，各自有可读错误。
                 // `--safe-mode` / `COGITO_SAFE_MODE=1` 是逃生门：收口把用户收挂时退回整盘放行。
@@ -305,6 +311,8 @@ impl Bootstrap {
                     }
                     // agentd 要排在前面：它自己会先 fail-fast 收掉内层 goose
                     isolated("agentd", || agentd::shutdown(app));
+                    // 浏览器标签：防抖窗口里的最后一次变更也要落盘
+                    isolated("browser-tabs", || crate::browser::persist::save_now(app));
                     isolated("corex-daemon", || sidecar::shutdown(app));
                     isolated("terminal", || crate::utils::terminal::shutdown(app));
                 }

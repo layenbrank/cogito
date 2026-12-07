@@ -25,6 +25,12 @@ pub struct BrowserTab {
     /// 放在 tab 上是刻意的：`browser_snapshot` 会原样带回前端，页面刷新 / HMR 后
     /// UI 的「当前设备」不会丢，也不需要前端另开一条拉取通道。
     pub device: Option<DeviceProfile>,
+    /// 对应的 webview 是否已经建出来。
+    ///
+    /// 启动时从 `browser/tabs.json` 恢复的 tab 是 `false`：只有元数据，没有
+    /// WebView2 进程（对齐 VS Code 「恢复 EditorInput ≠ 创建 WebContents」）。
+    /// 普通新建的 tab 恒为 `true`。
+    pub loaded: bool,
 }
 
 /// 页面自己跳转时回传主 webview，地址栏才能跟上。
@@ -96,6 +102,57 @@ impl BrowserState {
         self.lock().tabs.push(tab);
     }
 
+    /// 启动时整表替换（来自 `browser/tabs.json`）。
+    ///
+    /// 这些 tab 都没有 webview，调用方负责把 `loaded` 置 false；`layout` 保持默认
+    /// （前端还没报过 rect，第一次 `browser:layout` 才置 `has_been_laid_out`）。
+    pub fn insert_restored(&self, tabs: Vec<BrowserTab>, active: Option<String>) {
+        let mut inner = self.lock();
+        if tabs.is_empty() {
+            return;
+        }
+        inner.active = match active {
+            Some(label) if tabs.iter().any(|tab| tab.label == label) => Some(label),
+            _ => tabs.last().map(|tab| tab.label.clone()),
+        };
+        inner.tabs = tabs;
+    }
+
+    /// 物化完成后标记：之后 `prune_missing_webviews` 才把它当「应该有 webview」的 tab。
+    pub fn mark_loaded(&self, label: &str) {
+        let mut inner = self.lock();
+        if let Some(tab) = inner.tabs.iter_mut().find(|tab| tab.label == label) {
+            tab.loaded = true;
+        }
+    }
+
+    /// 把 `moving` 挪到 `anchor` 之后（Duplicate Tab 插在源 tab 右边）。
+    ///
+    /// 找不到 `anchor` 时把 `moving` 放回原位并返回 false。
+    pub fn move_after(&self, anchor: &str, moving: &str) -> bool {
+        let mut inner = self.lock();
+        let Some(from) = inner.tabs.iter().position(|tab| tab.label == moving) else {
+            return false;
+        };
+        let tab = inner.tabs.remove(from);
+        let Some(to) = inner.tabs.iter().position(|tab| tab.label == anchor) else {
+            let back = from.min(inner.tabs.len());
+            inner.tabs.insert(back, tab);
+            return false;
+        };
+        inner.tabs.insert(to + 1, tab);
+        true
+    }
+
+    /// 某个 label 是否是一个「已恢复但还没建 webview」的 tab
+    pub fn is_pending(&self, label: &str) -> bool {
+        self.lock()
+            .tabs
+            .iter()
+            .find(|tab| tab.label == label)
+            .is_some_and(|tab| !tab.loaded)
+    }
+
     /// 移除并返回；被移除的是活动 tab 时，活动位顺延到剩下最后一个
     pub fn remove(&self, label: &str) -> Option<BrowserTab> {
         let mut inner = self.lock();
@@ -107,24 +164,21 @@ impl BrowserState {
         Some(removed)
     }
 
-    /// 按谓词批量摘掉孤儿 tab，返回被摘掉的 label
-    pub fn retain_tabs(&self, mut keep: impl FnMut(&BrowserTab) -> bool) -> Vec<String> {
+    /// 把「标着已加载、但 webview 已经不在了」的标签退回 pending，返回 label 列表。
+    ///
+    /// 为什么是退回而不是删掉：`get_webview` 在视图刚建好 / 正在重建时可能短暂取不到，
+    /// 一旦据此删标签，前端随后所有命令都会报「没有这个 tab」，整个面板就死了。
+    /// 退回 pending 之后，下一次布局 / 切过去会自动重新物化，数据零丢失。
+    pub fn demote_missing(&self, exists: impl Fn(&str) -> bool) -> Vec<String> {
         let mut inner = self.lock();
-        let mut removed = Vec::new();
-        inner.tabs.retain(|tab| {
-            if keep(tab) {
-                true
-            } else {
-                removed.push(tab.label.clone());
-                false
-            }
-        });
-        if let Some(active) = inner.active.clone() {
-            if removed.iter().any(|label| label == &active) {
-                inner.active = inner.tabs.last().map(|tab| tab.label.clone());
+        let mut demoted = Vec::new();
+        for tab in inner.tabs.iter_mut() {
+            if tab.loaded && !exists(&tab.label) {
+                tab.loaded = false;
+                demoted.push(tab.label.clone());
             }
         }
-        removed
+        demoted
     }
 
     pub fn activate(&self, label: &str) -> bool {

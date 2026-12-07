@@ -98,6 +98,8 @@ const EXPLICIT_WRITE_NAMES: ReadonlySet<string> = new Set(['cogito_browser_open'
 const EXPLICIT_READ_NAMES: ReadonlySet<string> = new Set([
   'cogito_terminal_read',
   'cogito_terminal_list',
+  // `tabs` 不在动词表里，不点名就会被默认判成 write
+  'cogito_browser_tabs',
   'cogito_agent_wait',
   'cogito_agent_result',
   // 联网只读：`open` / `fetch` 已经从动词表里移出（`open_pr` / `fetch_url` 这类第三方

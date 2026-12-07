@@ -1,8 +1,9 @@
 //! 宿主侧工具在 app 里的执行：浏览器（`cogito_browser_*`）与终端（`cogito_terminal_*`）。
 //!
 //! 目录在 `cogito_core::tools::{browser,terminal}`（core 不依赖 tauri，只能放描述），
-//! 这里负责拿到 `AppHandle` 后真正干活：浏览器走 `browser::agent` 的 CDP 通道 +
-//! `browser::lifecycle` 的 webview 生命周期；终端走 `utils::terminal` 的 PTY 会话。
+//! 这里负责拿到 `AppHandle` 后真正干活：标签页生命周期走 `browser::lifecycle`、
+//! 截图走 `browser::capture`、设备模拟走 `browser::emulate`；页面的读/写/等**不在**
+//! 这里 —— 它们转发给 agentd 里的 Playwright（见 `forward_to_page_host`）。
 //!
 //! 两边都是「用户看得见的那个面板」：`tab` 省略时落到当前活动标签页，终端命令打进右栏
 //! 那个 tab —— agent 和用户看到、能接管的是同一份东西。
@@ -13,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::browser::state::BrowserState;
-use crate::browser::{agent, emulate, intercept, lifecycle, network};
+use crate::browser::{capture, emulate, intercept, lifecycle, network};
 use crate::utils::agentd::{AgentdState};
 use crate::utils::terminal::{TerminalHub, resolve_agent_session_scoped};
 use cogito_core::tools::agents as agents_catalog;
@@ -25,19 +26,9 @@ use cogito_core::tools::terminal as terminal_catalog;
 /// `EVENTS.AGENT_SUBAGENT_SPAWN` 同名字符串。
 const SUBAGENT_EVENT: &str = "agent://subagent-spawn";
 
-/// 读页面默认返回多少项
-const DEFAULT_LIMIT: u64 = 60;
-/// 上限：太多会把模型上下文塞满，且帮助不大
-const MAX_LIMIT: u64 = 200;
-/// `mode=text` 默认返回多少字符（与条目数分开：正文以前被 60 个字符卡住）
-const DEFAULT_MAX_CHARS: u64 = 8000;
-/// 正文字符上限：再长就该分页读，塞进上下文也读不完
-const MAX_MAX_CHARS: u64 = 200_000;
 /// 网络列表默认 / 上限：比 read 宽，因为单条很短
 const DEFAULT_NETWORK_LIMIT: usize = 200;
 const MAX_NETWORK_LIMIT: usize = 500;
-/// scroll 不传像素时的步长
-const DEFAULT_SCROLL_PX: &str = "600";
 
 /// 名字是否归这里管（桥靠它决定「先试 app 工具，再落到数据库工具」）
 pub fn owns(name: &str) -> bool {
@@ -59,11 +50,12 @@ pub async fn call(
 ) -> Option<Result<Value, String>> {
     let outcome = match name {
         browser_catalog::OPEN => open(app, arguments).await,
+        browser_catalog::TABS => browser_tabs(app),
         browser_catalog::READ => read(app, arguments).await,
         browser_catalog::ACT => act(app, arguments).await,
         browser_catalog::WAIT => wait(app, arguments).await,
         browser_catalog::SCREENSHOT => screenshot(app, arguments).await,
-        browser_catalog::NETWORK => network_list(app, arguments),
+        browser_catalog::NETWORK => network_list(app, arguments).await,
         browser_catalog::INTERCEPT => intercept_rules(app, arguments).await,
         browser_catalog::DEVICE => device(app, arguments).await,
         terminal_catalog::RUN => terminal_run(app, arguments, session).await,
@@ -176,17 +168,33 @@ fn missing_terminal_hint(app: &AppHandle) -> String {
 }
 
 /// `tab` 省略（或写 `active`）时取当前活动标签页
-fn resolve_label(app: &AppHandle, arguments: &Value) -> Result<String, String> {
-    if let Some(label) = text_arg(arguments, "tab") {
+///
+/// 恢复出来但还没加载的标签在这里被物化：agent 不需要先等用户点一下 tab。
+/// 物化放 `spawn_blocking`：`add_child` 内部 `rx.recv()` 阻塞等主线程，直接跑在
+/// async worker 上会占住 tokio 线程（并发工具调用时把 runtime 排满，其它 async 命令
+/// 全部排队 —— 和「主线程死锁」同一族，只是不致命）。
+async fn resolve_label(app: &AppHandle, arguments: &Value) -> Result<String, String> {
+    let label = if let Some(label) = text_arg(arguments, "tab") {
         if label != "active" {
-            return Ok(label.to_string());
+            label.to_string()
+        } else {
+            let state = app.state::<BrowserState>();
+            state.snapshot().active.ok_or_else(|| {
+                "当前没有打开的浏览器标签页，先用 cogito_browser_open 打开一个".to_string()
+            })?
         }
-    }
-    let state = app.state::<BrowserState>();
-    state
-        .snapshot()
-        .active
-        .ok_or_else(|| "当前没有打开的浏览器标签页，先用 cogito_browser_open 打开一个".to_string())
+    } else {
+        let state = app.state::<BrowserState>();
+        state.snapshot().active.ok_or_else(|| {
+            "当前没有打开的浏览器标签页，先用 cogito_browser_open 打开一个".to_string()
+        })?
+    };
+    let handle = app.clone();
+    let ensure_label = label.clone();
+    tauri::async_runtime::spawn_blocking(move || lifecycle::ensure_loaded(&handle, &ensure_label))
+        .await
+        .map_err(|error| format!("物化浏览器标签失败：{error}"))??;
+    Ok(label)
 }
 
 async fn open(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
@@ -226,70 +234,125 @@ async fn open(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
 }
 
 async fn read(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
-    let label = resolve_label(app, arguments)?;
-    let mode = text_arg(arguments, "mode").unwrap_or("outline");
-    let limit = arguments
-        .get("limit")
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_LIMIT)
-        .clamp(1, MAX_LIMIT) as usize;
-    let selector = text_arg(arguments, "selector");
-    let value = text_arg(arguments, "value");
-    // 两个上限各管一件事：`limit` 是 outline 的条目数，`maxChars` 是 text 的字符数。
-    // 以前 `limit` 被透传给正文切分，`mode=text` 只回来 60 个字符。
-    let max_chars = arguments
-        .get("maxChars")
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_MAX_CHARS)
-        .clamp(200, MAX_MAX_CHARS) as usize;
-    agent::read(app, &label, mode, limit, max_chars, selector, value).await
+    let label = resolve_label(app, arguments).await?;
+    forward_to_page_host(app, browser_catalog::READ, arguments, &label).await
+}
+
+/// 列出所有标签页。
+///
+/// 模型的上下文里不保留 label，重启 / 换会话后必须有个只读入口把它找回来；
+/// `loaded=false` 的条目是上次会话恢复出来、还没建页面的，其余工具会自动物化。
+fn browser_tabs(app: &AppHandle) -> Result<Value, String> {
+    let snapshot = app.state::<BrowserState>().snapshot();
+    let tabs: Vec<Value> = snapshot
+        .tabs
+        .iter()
+        .map(|tab| {
+            json!({
+                "label": tab.label,
+                "url": tab.url,
+                "title": tab.title,
+                "loaded": tab.loaded,
+                "device": tab.device,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "active": snapshot.active,
+        "count": tabs.len(),
+        "tabs": tabs
+    }))
+}
+
+/// 页面读写等待交给 agentd 里的 Playwright 执行。
+///
+/// 为什么不在宿主侧做：宿主侧只能 `Runtime.evaluate` 到主 frame（这正是
+/// 「操作不了 iframe」的根因），而且没有 actionability。只有 Playwright 两者都有。
+///
+/// 协议与内部桥一致：请求 `{name, arguments}`，回包 `{ok, value|error}`，
+/// 所以上游（`cogito-mcp`）完全看不到这层转发。
+pub(crate) async fn forward_to_page_host(
+    app: &AppHandle,
+    name: &str,
+    arguments: &Value,
+    label: &str,
+) -> Result<Value, String> {
+    let endpoint = app
+        .try_state::<AgentdState>()
+        .and_then(|state| state.endpoint())
+        .ok_or_else(|| "agentd 还没就绪，页面读写暂不可用（等它就绪再试）".to_string())?;
+
+    // `tab` 在宿主侧已解析成具体 label，转发时固定写回去，agentd 不需要再猜活动页
+    let mut forwarded = arguments.clone();
+    if let Some(object) = forwarded.as_object_mut() {
+        object.insert("tab".into(), json!(label));
+    }
+
+    let response = super::agent::client()
+        .post(format!(
+            "{}/browser/call",
+            endpoint.base_url.trim_end_matches('/')
+        ))
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("Bearer {}", endpoint.token),
+        )
+        .json(&json!({ "name": name, "arguments": forwarded }))
+        // act 里单步最多 8s、wait 最长 60s，留出转发与序列化余量
+        .timeout(std::time::Duration::from_secs(90))
+        .send()
+        .await
+        .map_err(|error| format!("请求 agentd 页面服务失败：{error}"))?;
+
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    let parsed: Value = serde_json::from_str(&body).map_err(|error| {
+        format!("agentd 页面服务返回了非 JSON（HTTP {status}）：{error}")
+    })?;
+    match parsed.get("ok").and_then(Value::as_bool) {
+        Some(true) => Ok(parsed.get("value").cloned().unwrap_or(Value::Null)),
+        Some(false) => Err(parsed
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("浏览器操作失败")
+            .to_string()),
+        None => Err(format!(
+            "agentd 页面服务返回了意外结构（HTTP {status}）：{body}"
+        )),
+    }
 }
 
 async fn wait(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
-    let label = resolve_label(app, arguments)?;
-    let condition = text_arg(arguments, "condition").unwrap_or("selector");
-    let selector = text_arg(arguments, "selector");
-    let timeout_ms = arguments
-        .get("timeoutMs")
-        .and_then(Value::as_u64)
-        .unwrap_or(8_000);
-    agent::wait(app, &label, condition, selector, timeout_ms).await
+    let label = resolve_label(app, arguments).await?;
+    forward_to_page_host(app, browser_catalog::WAIT, arguments, &label).await
 }
 
 async fn act(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
-    let label = resolve_label(app, arguments)?;
+    let label = resolve_label(app, arguments).await?;
     let action = text_arg(arguments, "action").ok_or_else(|| "缺少 action".to_string())?;
     let selector = text_arg(arguments, "selector").unwrap_or("");
-    let value = text_arg(arguments, "value").or_else(|| {
-        if action == "scroll" {
-            Some(DEFAULT_SCROLL_PX)
-        } else {
-            None
-        }
-    });
-
     // scroll 与 reload 不看选择器：它们作用于整页
     if action != "scroll" && action != "reload" && selector.is_empty() {
         return Err(format!(
             "{action} 需要 selector（先 cogito_browser_read 拿一份）"
         ));
     }
-    agent::act(app, &label, action, selector, value).await
+    forward_to_page_host(app, browser_catalog::ACT, arguments, &label).await
 }
 
 async fn screenshot(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
-    let label = resolve_label(app, arguments)?;
+    let label = resolve_label(app, arguments).await?;
     // 给模型看：JPEG 体积只有 PNG 的几分之一，判断样式/布局够用。
     // fullPage 默认关：整页长图既贵，又有 Chromium 在底部重复顶部的问题。
     let full_page = arguments
         .get("fullPage")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    agent::screenshot(app, &label, Some("jpeg"), full_page).await
+    capture::screenshot(app, &label, Some("jpeg"), full_page).await
 }
 
-fn network_list(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
-    let label = resolve_label(app, arguments)?;
+async fn network_list(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
+    let label = resolve_label(app, arguments).await?;
     let filter = text_arg(arguments, "filter");
     let limit = arguments
         .get("limit")
@@ -393,7 +456,7 @@ fn terminal_write(
 /// 返回页面自报的视口（innerWidth / dpr / pointerCoarse），agent 才能确认真的生效
 /// 而不是「命令发了但被 WebView2 吞了」。
 async fn device(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
-    let label = resolve_label(app, arguments)?;
+    let label = resolve_label(app, arguments).await?;
     let state = app.state::<BrowserState>();
     if state.tab(&label).is_none() {
         return Err(format!("没有这个 tab：{label}"));
@@ -454,7 +517,7 @@ async fn device(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
         "tab": label,
         "device": device,
         "fit": fit,
-        "scaleChannel": emulate::channel().as_str(),
+        "scaleChannel": emulate::channel(&label).as_str(),
         "readback": readback
     }))
 }
@@ -493,7 +556,7 @@ fn terminal_list(app: &AppHandle) -> Result<Value, String> {
 }
 
 async fn intercept_rules(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
-    let label = resolve_label(app, arguments)?;
+    let label = resolve_label(app, arguments).await?;
     let rules: Vec<intercept::Rule> = arguments
         .get("rules")
         .cloned()

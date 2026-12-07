@@ -62,7 +62,9 @@ pub(crate) fn router() -> Router<WikiHttpState> {
 }
 
 /// 本机回环请求必须禁用代理：reqwest 会读 Windows 系统代理，走代理时本机请求回 502。
-fn client() -> &'static reqwest::Client {
+///
+/// `pub(super)`：`bridge::app_tools` 转发浏览器工具时用的是同一份客户端。
+pub(super) fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
