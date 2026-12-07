@@ -1,4 +1,11 @@
 import { Switch } from '@cogito/design/components/switch'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@cogito/design/components/select'
 import { useEffect, useMemo } from 'react'
 import { toast } from 'sonner'
 
@@ -21,6 +28,12 @@ import { findCaptureHistory } from '@/views/gallery/model/media'
 
 const FIELD =
   'h-7 w-16 rounded-md border border-input bg-background px-2 text-center text-xs tabular-nums shadow-xs'
+
+const OCR_LANGUAGE_OPTIONS = [
+  { label: '自动', value: 'auto' },
+  { label: '简体中文', value: 'chi_sim' },
+  { label: '英文', value: 'eng' }
+]
 
 function parsePositiveInt(raw: string, fallback: number): number {
   const next = Number.parseInt(raw, 10)
@@ -137,6 +150,16 @@ function CaptureSurface() {
     }
   }
 
+  async function onOcrLanguageChange(value: string | null) {
+    if (!value) return
+    try {
+      await toUpdate('capture', { ocrLanguage: value })
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error)
+      toast.error(`取字语言设置失败：${text}`)
+    }
+  }
+
   async function onPolicyChange(
     kind: 'screenshot' | 'recording',
     field: 'days' | 'count' | 'maxBytes',
@@ -198,6 +221,36 @@ function CaptureSurface() {
               void onDetectChange(checked ? DETECT_ELEMENT : DETECT_WINDOW)
             }}
           />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title="取字（OCR）">
+        <SettingsRow
+          label="识别语言"
+          hint="自动由引擎判断">
+          <Select
+            items={OCR_LANGUAGE_OPTIONS}
+            value={capture.ocrLanguage}
+            onValueChange={function (value) {
+              void onOcrLanguageChange(value)
+            }}>
+            <SelectTrigger
+              className="w-40"
+              aria-label="取字识别语言">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {OCR_LANGUAGE_OPTIONS.map(function (option) {
+                return (
+                  <SelectItem
+                    key={option.value}
+                    value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                )
+              })}
+            </SelectContent>
+          </Select>
         </SettingsRow>
       </SettingsSection>
 

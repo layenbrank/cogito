@@ -172,13 +172,22 @@ function POST_CAPTURE_SAVE_PNG(dataUrl: string, defaultName: string): Promise<st
   return invoke<string | null>(CHANNELS.CAPTURE.SAVE_PNG, { dataUrl, defaultName })
 }
 
-/** 取字：Rust 侧跑 OCR，返回纯文本 */
+/** OCR 文本块（物理像素坐标，相对整张原图） */
+interface OcrBlock {
+  text: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 取字：Rust 侧跑 OCR，返回纯文本 + 带坐标的文本块 */
 function POST_CAPTURE_OCR(params: {
   path: string
   crop?: unknown
   language?: string | null
-}): Promise<{ text: string }> {
-  return invoke<{ text: string }>(CHANNELS.CAPTURE.OCR, { params })
+}): Promise<{ text: string; blocks: OcrBlock[] }> {
+  return invoke<{ text: string; blocks: OcrBlock[] }>(CHANNELS.CAPTURE.OCR, { params })
 }
 
 /** 容量清理策略：按种类给「保留天数 / 条数 / 字节」上限 */
@@ -246,5 +255,6 @@ export type {
   CaptureRect,
   CaptureRegion,
   MountOverlayOptions,
+  OcrBlock,
   ScreenshotResult
 }

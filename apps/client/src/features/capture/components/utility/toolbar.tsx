@@ -21,6 +21,7 @@ interface UtilityToolbarProps {
   onCopy: () => void
   onPin: () => void
   onSave: () => void
+  onLongCapture: () => void
 }
 
 function UtilityToolbar(props: UtilityToolbarProps) {
@@ -36,7 +37,8 @@ function UtilityToolbar(props: UtilityToolbarProps) {
     onOcr,
     onCopy,
     onPin,
-    onSave
+    onSave,
+    onLongCapture
   } = props
 
   return (
@@ -206,6 +208,24 @@ function UtilityToolbar(props: UtilityToolbarProps) {
             />
           </TooltipTrigger>
           <TooltipContent>保存</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <m.button
+                type="button"
+                className={styles.button}
+                whileTap={{ scale: 0.9 }}
+                onClick={onLongCapture}
+              />
+            }>
+            <Icon
+              icon="mdi:arrow-expand-vertical"
+              width={18}
+              height={18}
+            />
+          </TooltipTrigger>
+          <TooltipContent>长截屏</TooltipContent>
         </Tooltip>
       </div>
     </div>

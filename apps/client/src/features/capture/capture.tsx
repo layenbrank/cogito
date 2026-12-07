@@ -9,6 +9,7 @@ import { pruneCaptures } from '@/features/capture/retention'
 import { useCaptureActions } from '@/features/capture/use-capture-actions'
 import { useCaptureHistory } from '@/features/capture/use-capture-history'
 import { useCaptureLifecycle } from '@/features/capture/use-capture-lifecycle'
+import { useCaptureLong } from '@/features/capture/use-capture-long'
 import { useCaptureOcr } from '@/features/capture/use-capture-ocr'
 import { useCaptureStage, type Phase } from '@/features/capture/use-capture-stage'
 import { useCaptureWorkArea } from '@/features/capture/use-work-area'
@@ -24,7 +25,12 @@ export interface CaptureProps {
   active?: boolean
   onExit?: () => void
   onClose?: () => void
-  onTexture?: (input: { src: string; w: number; h: number }) => void
+  onTexture?: (input: {
+    src: string
+    w: number
+    h: number
+    assetID?: string | null
+  }) => void
 }
 
 function Capture(props: CaptureProps = {}) {
@@ -101,6 +107,9 @@ function Capture(props: CaptureProps = {}) {
   const detect = useSettingsStore(function (state) {
     return state.settings.capture.detect
   })
+  const ocrLanguage = useSettingsStore(function (state) {
+    return state.settings.capture.ocrLanguage
+  })
   /** 可用矩形（扣掉任务栏）：工具栏与贴边面板都按它避让，见 `use-work-area` */
   const workArea = useCaptureWorkArea()
   const isWindowDetect = detect === DETECT_WINDOW || detect === DETECT_ELEMENT
@@ -172,7 +181,18 @@ function Capture(props: CaptureProps = {}) {
     onUpdateCaptureError
   })
 
-  const { ocrText, ocrBusy, onUpdateOcrText, runOcr, insertOcrText } = useCaptureOcr({
+  const {
+    ocrText,
+    ocrBlocks,
+    ocrSelected,
+    ocrBusy,
+    runOcr,
+    toggleBlock,
+    copySelectedText,
+    copyAllText,
+    insertOcrText,
+    closeOcr
+  } = useCaptureOcr({
     sourcePath,
     sourceImage,
     selection,
@@ -182,6 +202,7 @@ function Capture(props: CaptureProps = {}) {
     filled,
     opacity,
     annotations,
+    language: ocrLanguage,
     onUpdateAnnotations,
     commitHistory
   })
@@ -219,6 +240,13 @@ function Capture(props: CaptureProps = {}) {
     onHistoryWritten: function () {
       void pruneCaptures({ silent: true })
     }
+  })
+
+  const longCapture = useCaptureLong({
+    selection,
+    sourceImage,
+    onTexture,
+    onExit
   })
 
   useCommands([
@@ -301,11 +329,42 @@ function Capture(props: CaptureProps = {}) {
         thickness={thickness}
         ocrBusy={ocrBusy}
         ocrText={ocrText}
+        ocrBlocks={ocrBlocks}
+        ocrSelected={ocrSelected}
         onRunOcr={function () {
           void runOcr()
         }}
-        onUpdateOcrText={onUpdateOcrText}
+        onToggleBlock={toggleBlock}
+        onCopySelectedText={copySelectedText}
+        onCopyAllText={copyAllText}
         onInsertOcrText={insertOcrText}
+        onCloseOcr={closeOcr}
+        longCapture={{
+          state: longCapture.state,
+          frames: longCapture.frames.length,
+          error: longCapture.error,
+          onGrab: function () {
+            void longCapture.grabFrame()
+          },
+          onFinish: function () {
+            void longCapture.finish()
+          },
+          onCancel: function () {
+            void longCapture.cancel()
+          },
+          onCopy: function () {
+            void longCapture.copyResult()
+          },
+          onSave: function () {
+            void longCapture.saveResult()
+          },
+          onPin: function () {
+            void longCapture.pinResult()
+          }
+        }}
+        onLongCapture={function () {
+          void longCapture.start()
+        }}
       />
       <ContextMenu.Host />
     </CaptureErrorBoundary>

@@ -117,7 +117,11 @@ export const CHANNELS = {
     CURSOR: 'capture:cursor',
     VIEWPORT: 'capture:viewport',
     SAVE_PNG: 'capture:savePng',
-    PIN_TEXTURE: 'capture:pinTexture'
+    PIN_TEXTURE: 'capture:pinTexture',
+    LONG_COLLECT: 'capture:longCollect',
+    LONG_FINISH: 'capture:longFinish',
+    LONG_FRAME: 'capture:longFrame',
+    STITCH: 'capture:stitch'
   },
   /**
    * 在线工具（完整版才内置的大件）：精简版在 设置 → 诊断 里按需下载 / 移除。

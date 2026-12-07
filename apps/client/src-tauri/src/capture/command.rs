@@ -174,6 +174,21 @@ fn reveal_overlay_visuals(app: &AppHandle) {
     let _ = app.emit("overlay://reveal", ());
 }
 
+/// 长截屏单帧抓取前：无条件藏 overlay DOM（冻结帧 / 底部控制条），等前端 ack 后返回。
+///
+/// 与 `conceal_overlay_visuals` 的区别：采集态下 `ThroughState.screenshot_mode` 已是 false、
+/// 也没有磁贴内容，普通 conceal 会因「无内容且非截屏态」直接跳过 —— 但采集态的控制条
+/// 仍会进位图。这里不做内容判断，直接走握手。
+async fn conceal_overlay_for_long_frame(app: &AppHandle) {
+    let Some(handshake) = app.try_state::<CaptureHandshake>() else {
+        return;
+    };
+    let (tx, rx) = oneshot::channel();
+    handshake.arm_concealed(tx).await;
+    let _ = app.emit("overlay://conceal", ());
+    let _ = tokio::time::timeout(Duration::from_millis(CONCEAL_TIMEOUT_MS), rx).await;
+}
+
 /// 挂上「冻结帧已上屏」的握手；返回 None 表示状态不可用（直接跳过等待）。
 async fn arm_ready(app: &AppHandle) -> Option<oneshot::Receiver<()>> {
     let handshake = app.try_state::<CaptureHandshake>()?;
@@ -516,19 +531,30 @@ pub struct OcrCrop {
     pub height: i64,
 }
 
+#[derive(Debug, Serialize, Clone)]
+pub struct OcrBlock {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct OcrResult {
     pub text: String,
+    pub blocks: Vec<OcrBlock>,
 }
 
-/// 把物理像素裁剪区域另存为临时 PNG；坐标先夹到图像范围内（crop_imm 越界会 panic）
-fn crop_to_temp(app: &AppHandle, source: &str, crop: &OcrCrop) -> Result<String, String> {
+/// 把物理像素裁剪区域另存为 PNG；坐标先夹到图像范围内（crop_imm 越界会 panic）。
+/// 落盘到 `<appLocalData>/captures/<prefix>-<毫秒>-<序号>.png`，OCR 与长截屏共用。
+fn crop_to_file(app: &AppHandle, source: &str, crop: &OcrCrop, prefix: &str) -> Result<String, String> {
     let image = ImageReader::open(Path::new(source))
-        .map_err(|e| format!("[capture:ocr] 打开原图失败 ({source}): {e}"))?
+        .map_err(|e| format!("[{prefix}] 打开原图失败 ({source}): {e}"))?
         .with_guessed_format()
-        .map_err(|e| format!("[capture:ocr] 识别原图格式失败 ({source}): {e}"))?
+        .map_err(|e| format!("[{prefix}] 识别原图格式失败 ({source}): {e}"))?
         .decode()
-        .map_err(|e| format!("[capture:ocr] 解码原图失败 ({source}): {e}"))?;
+        .map_err(|e| format!("[{prefix}] 解码原图失败 ({source}): {e}"))?;
 
     let full_w = i64::from(image.width());
     let full_h = i64::from(image.height());
@@ -537,53 +563,154 @@ fn crop_to_temp(app: &AppHandle, source: &str, crop: &OcrCrop) -> Result<String,
     let width = crop.width.clamp(0, full_w - x);
     let height = crop.height.clamp(0, full_h - y);
     if width < 1 || height < 1 {
-        return Err("[capture:ocr] 选区为空".to_string());
+        return Err(format!("[{prefix}] 选区为空"));
     }
 
     let dir = app
         .path()
         .app_local_data_dir()
-        .map_err(|e| format!("[capture:ocr] 获取数据目录失败: {e}"))?
+        .map_err(|e| format!("[{prefix}] 获取数据目录失败: {e}"))?
         .join("captures");
     std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("[capture:ocr] 创建目录失败 ({}): {e}", dir.display()))?;
+        .map_err(|e| format!("[{prefix}] 创建目录失败 ({}): {e}", dir.display()))?;
     let seq = SCREENSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
-    let target = dir.join(format!("ocr-{}-{seq}.png", now_ms()));
+    let target = dir.join(format!("{prefix}-{}-{seq}.png", now_ms()));
 
     image
         .crop_imm(x as u32, y as u32, width as u32, height as u32)
         .save(&target)
-        .map_err(|e| format!("[capture:ocr] 保存裁剪图失败 ({}): {e}", target.display()))?;
+        .map_err(|e| format!("[{prefix}] 保存裁剪图失败 ({}): {e}", target.display()))?;
     Ok(target.to_string_lossy().into_owned())
 }
 
-/// 从 daemon 返回里尽力取出文本：字段名不同的版本都能兜住
-fn find_ocr_text(data: &serde_json::Value) -> String {
-    if let Some(text) = data.as_str() {
-        return text.to_string();
-    }
-    for key in ["text", "content", "result"] {
-        if let Some(text) = data.get(key).and_then(|value| value.as_str()) {
-            return text.to_string();
+fn crop_to_temp(app: &AppHandle, source: &str, crop: &OcrCrop) -> Result<String, String> {
+    crop_to_file(app, source, crop, "ocr")
+}
+
+/// 尽力从一行 OCR 结果里取出坐标框：兼容 `bbox`/`box` 数组（[x,y,w,h]）、
+/// `position`/`rect` 对象（x/y/width/height 或 left/top/w/h）、以及平铺的 x/y/w/h 字段。
+fn find_block_coords(row: &serde_json::Value) -> Option<(f64, f64, f64, f64)> {
+    for key in ["bbox", "box", "position", "rect"] {
+        let Some(value) = row.get(key) else {
+            continue;
+        };
+        if let Some(arr) = value.as_array() {
+            if arr.len() == 4 {
+                let nums: Vec<f64> = arr.iter().filter_map(|item| item.as_f64()).collect();
+                if nums.len() == 4 {
+                    return Some((nums[0], nums[1], nums[2], nums[3]));
+                }
+            }
         }
-    }
-    for key in ["lines", "blocks", "items"] {
-        if let Some(rows) = data.get(key).and_then(|value| value.as_array()) {
-            let lines: Vec<&str> = rows
-                .iter()
-                .filter_map(|row| row.get("text").and_then(|value| value.as_str()))
-                .collect();
-            if !lines.is_empty() {
-                return lines.join("\n");
+        if let Some(obj) = value.as_object() {
+            let x = obj
+                .get("x")
+                .or_else(|| obj.get("left"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let y = obj
+                .get("y")
+                .or_else(|| obj.get("top"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let w = obj
+                .get("width")
+                .or_else(|| obj.get("w"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let h = obj
+                .get("height")
+                .or_else(|| obj.get("h"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            if w > 0.0 || h > 0.0 {
+                return Some((x, y, w, h));
             }
         }
     }
-    String::new()
+    let x = row.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let y = row.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let w = row
+        .get("width")
+        .or_else(|| row.get("w"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let h = row
+        .get("height")
+        .or_else(|| row.get("h"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if w > 0.0 || h > 0.0 {
+        Some((x, y, w, h))
+    } else {
+        None
+    }
+}
+
+fn extract_block(row: &serde_json::Value, offset_x: f64, offset_y: f64) -> Option<OcrBlock> {
+    let text = row
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let coords = find_block_coords(row);
+    if text.trim().is_empty() && coords.is_none() {
+        return None;
+    }
+    let (x, y, width, height) = coords.unwrap_or((0.0, 0.0, 0.0, 0.0));
+    Some(OcrBlock {
+        text,
+        x: x + offset_x,
+        y: y + offset_y,
+        width,
+        height,
+    })
+}
+
+/// 从 daemon 返回里尽力取出文本与带坐标的块；坐标统一换算到**整张原图**的物理像素。
+fn parse_ocr_result(data: &serde_json::Value, offset_x: f64, offset_y: f64) -> OcrResult {
+    let mut text = String::new();
+    if let Some(raw) = data.as_str() {
+        text = raw.to_string();
+    } else {
+        for key in ["text", "content", "result"] {
+            if let Some(raw) = data.get(key).and_then(|v| v.as_str()) {
+                text = raw.to_string();
+                break;
+            }
+        }
+    }
+
+    let mut blocks: Vec<OcrBlock> = Vec::new();
+    for key in ["lines", "blocks", "items"] {
+        if let Some(rows) = data.get(key).and_then(|v| v.as_array()) {
+            for row in rows {
+                if let Some(block) = extract_block(row, offset_x, offset_y) {
+                    blocks.push(block);
+                }
+            }
+        }
+    }
+
+    if text.trim().is_empty() && !blocks.is_empty() {
+        text = blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    OcrResult { text, blocks }
 }
 
 /// 取字：选区裁剪 → corex `capture.ocr` → 文本
 #[tauri::command(rename = "capture:ocr")]
 pub async fn capture_ocr(app: AppHandle, params: OcrParams) -> Result<OcrResult, String> {
+    // 裁剪后识别，daemon 返回的坐标是相对裁剪图的，这里记下偏移，解析时加回整图坐标
+    let offset = params
+        .crop
+        .map(|crop| (crop.x as f64, crop.y as f64))
+        .unwrap_or((0.0, 0.0));
+
     let file = match params.crop.clone() {
         // 解码/裁剪整张 4K PNG 是重活，别占着 async 线程
         Some(crop) => {
@@ -612,9 +739,122 @@ pub async fn capture_ocr(app: AppHandle, params: OcrParams) -> Result<OcrResult,
             .unwrap_or_else(|| "[capture:ocr] 识别失败".to_string()));
     }
     let data = resp.data.unwrap_or(serde_json::Value::Null);
-    Ok(OcrResult {
-        text: find_ocr_text(&data),
+    if let Ok(raw) = serde_json::to_string(&data) {
+        tracing::debug!(target: "capture", "corex OCR 原始返回: {raw}");
+    }
+    Ok(parse_ocr_result(&data, offset.0, offset.1))
+}
+
+/// 长截屏单帧入参：物理像素裁剪矩形（相对整屏截图）
+#[derive(Debug, Deserialize)]
+pub struct LongFrameParams {
+    pub rect: OcrCrop,
+}
+
+/// 长截屏：抓当前主屏并裁出指定区域，返回该帧路径。
+#[tauri::command(rename = "capture:longFrame")]
+pub async fn capture_long_frame(app: AppHandle, params: LongFrameParams) -> Result<ScreenshotResult, String> {
+    // 先把 overlay DOM（含底部控制条）藏起来再抓，避免把浮层本身拍进帧里；
+    // 抓完（无论成败）立即 reveal，否则采集态的控制条会一直消失。
+    conceal_overlay_for_long_frame(&app).await;
+    let shot = grab_screenshot(&app).await;
+    reveal_overlay_visuals(&app);
+    let shot = shot?;
+
+    let app_for_crop = app.clone();
+    let target = tokio::task::spawn_blocking(move || {
+        crop_to_file(&app_for_crop, &shot.path, &params.rect, "long-frame")
     })
+    .await
+    .map_err(|e| format!("[capture:longFrame] 裁剪线程异常: {e}"))??;
+    tokio::task::spawn_blocking(move || build_screenshot_result(&target, shot.scale_factor))
+        .await
+        .map_err(|e| format!("[capture:longFrame] 读取尺寸异常: {e}"))?
+}
+
+/// 长截屏拼接入参
+#[derive(Debug, Deserialize)]
+pub struct StitchParams {
+    pub frames: Vec<String>,
+    /// 手动指定相邻帧重叠像素；None 自动检测
+    #[serde(default)]
+    pub overlap: Option<u32>,
+    /// 自动检测时允许的最大重叠（像素）
+    #[serde(default)]
+    pub max_overlap: Option<u32>,
+}
+
+/// 长截屏：多帧纵向拼接，结果写入 `<appLocalData>/screenshots/long-*.png`。
+#[tauri::command(rename = "capture:stitch")]
+pub async fn capture_stitch(app: AppHandle, params: StitchParams) -> Result<ScreenshotResult, String> {
+    let max_overlap = params.max_overlap.unwrap_or(600);
+    let overlap_override = params.overlap;
+    let frames = params.frames;
+
+    let data_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("[capture:stitch] 获取数据目录失败: {e}"))?
+        .join("screenshots");
+    std::fs::create_dir_all(&data_dir)
+        .map_err(|e| format!("[capture:stitch] 创建目录失败 ({}): {e}", data_dir.display()))?;
+    let seq = SCREENSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let target = data_dir.join(format!("long-{}-{seq}.png", now_ms()));
+    let target_str = target.to_string_lossy().into_owned();
+    let target_for_spawn = target.clone();
+
+    let (width, height) = tokio::task::spawn_blocking(move || {
+        let mut images: Vec<image::RgbaImage> = Vec::with_capacity(frames.len());
+        for frame in &frames {
+            let img = image::open(frame)
+                .map_err(|e| format!("打开帧失败 ({}): {e}", frame))?
+                .to_rgba8();
+            images.push(img);
+        }
+        let stitched = crate::capture::stitch::stitch_paths(&images, overlap_override, max_overlap)?;
+        let (w, h) = (stitched.width(), stitched.height());
+        stitched
+            .save(&target_for_spawn)
+            .map_err(|e| format!("保存长截图失败 ({}): {e}", target_for_spawn.display()))?;
+        Ok::<(u32, u32), String>((w, h))
+    })
+    .await
+    .map_err(|e| format!("[capture:stitch] 拼接线程异常: {e}"))??;
+
+    Ok(ScreenshotResult {
+        path: target_str,
+        width,
+        height,
+        scale_factor: 1.0,
+        regions: Vec::new(),
+    })
+}
+
+/// 进入长截屏采集态：overlay 切回点击穿透（不改变前端模式、不卸载截屏 UI），
+/// 用户滚动的其实是底层应用；控制条由前端 `useThrough` 注册命中矩形保持可点。
+#[tauri::command(rename = "capture:longCollect")]
+pub async fn capture_long_collect(app: AppHandle) -> Result<(), String> {
+    if let Some(through) = app.try_state::<ThroughState>() {
+        through.set_screenshot_mode(false);
+    }
+    if let Some(window) = app.get_webview_window(OVERLAY_LABEL) {
+        let _ = window.set_ignore_cursor_events(true);
+    }
+    crate::overlay::command::release_foreground(&app);
+    Ok(())
+}
+
+/// 退出长截屏采集态：恢复截图态交互并把浮层带回前台。
+#[tauri::command(rename = "capture:longFinish")]
+pub async fn capture_long_finish(app: AppHandle) -> Result<(), String> {
+    if let Some(through) = app.try_state::<ThroughState>() {
+        through.set_screenshot_mode(true);
+    }
+    if let Some(window) = app.get_webview_window(OVERLAY_LABEL) {
+        let _ = window.set_ignore_cursor_events(false);
+    }
+    let _ = crate::overlay::command::activate_overlay(&app).await;
+    Ok(())
 }
 
 /// 光标下的元素链（由细到粗）。查询失败返回空数组，前端自动退化为窗口级。

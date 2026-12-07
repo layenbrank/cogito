@@ -38,6 +38,7 @@ interface UtilityProps {
   onSave: () => void
   onClose: () => void
   onRefresh: () => void
+  onLongCapture: () => void
 }
 
 function Utility(props: UtilityProps) {
@@ -125,6 +126,7 @@ function Utility(props: UtilityProps) {
             onCopy={onCopy}
             onPin={onPin}
             onSave={onSave}
+            onLongCapture={props.onLongCapture}
           />
           <UtilityPropsSurface
             active={active}

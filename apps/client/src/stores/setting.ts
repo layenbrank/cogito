@@ -40,6 +40,8 @@ declare namespace Setting {
     isRetentionEnabled: boolean
     retention: CaptureRetention
     style: CaptureStyle
+    /** OCR 语言：'auto' 走 corex 默认，其余按语言码透传 */
+    ocrLanguage: string
   }
 
   /**
@@ -102,7 +104,8 @@ const CAPTURE: Setting.Capture = {
     screenshot: { ...SCREENSHOT_RETENTION },
     recording: { ...RECORDING_RETENTION }
   },
-  style: { ...CAPTURE_STYLE }
+  style: { ...CAPTURE_STYLE },
+  ocrLanguage: 'auto'
 }
 
 const GENERAL: Setting.General = {
@@ -185,7 +188,8 @@ function mergeCapture(stored?: Partial<Setting.Capture>): Setting.Capture {
         screenshot: { ...SCREENSHOT_RETENTION },
         recording: { ...RECORDING_RETENTION }
       },
-      style: { ...CAPTURE_STYLE }
+      style: { ...CAPTURE_STYLE },
+      ocrLanguage: CAPTURE.ocrLanguage
     }
   }
   // 逐字段取而不是展开：好让 v0 的 `shortcut` 这类已迁走的字段自然而然落不下来
@@ -196,7 +200,11 @@ function mergeCapture(stored?: Partial<Setting.Capture>): Setting.Capture {
       screenshot: mergeRetentionPolicy(SCREENSHOT_RETENTION, stored.retention?.screenshot),
       recording: mergeRetentionPolicy(RECORDING_RETENTION, stored.retention?.recording)
     },
-    style: mergeCaptureStyle(stored.style)
+    style: mergeCaptureStyle(stored.style),
+    ocrLanguage:
+      typeof stored.ocrLanguage === 'string' && stored.ocrLanguage.trim()
+        ? stored.ocrLanguage.trim()
+        : CAPTURE.ocrLanguage
   }
 }
 

@@ -38,6 +38,8 @@ pub mod capture {
     pub mod region;
     pub mod schema;
     pub mod state;
+    /// 长截屏：多帧纵向拼接（纯函数 + 单测）
+    pub mod stitch;
     /// UI Automation 元素链：仅 Windows（依赖 `windows` crate）
     #[cfg(windows)]
     pub mod uia;
