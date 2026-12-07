@@ -6,7 +6,7 @@
 
 - 一律 `decorations: false`，自绘窗口壳：`features/window-shell`（`ShellFrame` + `Caption`）。页用 `useShellSurface` 申报 `begin`/`final`/`section`，禁止页内再包一层壳。
 - 拖拽：槽位容器 `data-region="true"`（CSS `-webkit-app-region: drag`）；槽位内交互元素必须 `data-region="false"`，否则被吃掉点击。不要写 `data-tauri-drag-region`。
-- **无内置浏览器**：不要再加浏览窗 / 子 WebView / `navigation-popup`。网址与搜索一律 `openUrl` 进系统浏览器；搜索只挂 overview 操作栏。
+- **内置浏览器只有一处**：agent 聊天右侧的 aside（`views/agent/chat/components/aside-browser.tsx`，tabs 是 `src-tauri/src/browser` 的原生子 webview）。不要再加第二个浏览窗 / `navigation-popup`；其余网址与搜索一律 `openUrl` 进系统浏览器。新增页签级能力（自动化 / 网络 / 设备模拟）往 aside 里加，别开新窗口。自动化执行者见 [browser-playwright.md](../apps/client/browser-playwright.md)。
 - Dialog / Sheet 等模态挂 `ShellOverlayHost`（Caption 下方），禁止遮罩盖住操作栏与窗控。命名禁用 `chrome`（与浏览器 Chrome 歧义）。
 - `/overlay` 无操作栏；其余主窗路由由 `WorkspaceShell` 常驻 `ShellFrame`。
 - 磁贴激活：`activateTile` → 主窗内 `navigate`（非再建独立 WebviewWindow）；`navigation` 磁贴外跳系统浏览器。

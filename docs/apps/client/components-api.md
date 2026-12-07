@@ -565,7 +565,8 @@ export default function Bookmark() {
 
 #### 窗口划分
 
-应用**不再内置浏览器**。网址一律走系统默认浏览器（`openUrl`）。
+应用里**只有一个**内置浏览器，挂在 agent 聊天右侧（`views/agent/chat/components/aside-browser.tsx`，
+tabs 是 `src-tauri/src/browser` 里的原生子 webview）。除此之外的网址一律走系统默认浏览器（`openUrl`）。
 
 | 路由 | 内容 |
 | ---- | ---- |

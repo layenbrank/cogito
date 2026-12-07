@@ -9,6 +9,11 @@
 | 领域实体 | 看板、磁贴、镜像等业务表 | SQLite（现有 Tauri command / DB） |
 | 非密偏好 / 交互态 | 外观、磁贴 chrome、agent 分栏、工程 blob… | Tauri LazyStore JSON（`features/persist`） |
 | 密钥 | JWT、provider apiKey | OS Keyring（`keyring` crate + `secret:*` IPC） |
+| 浏览器标签 | 上次会话的 tab（url / title / device，≤20） | **Rust** `<appLocalData>/browser/tabs.json`（`browser/persist.rs`） |
+
+**浏览器标签不走本模块**：tab 的真相源在 Rust（`BrowserState`），启动 `setup` 阶段就要读回来
+（那时前端 persist 还没 hydrate），且它属于「可重建缓存」。前端只通过 `browser:snapshot`
+消费。详见 [browser-playwright.md](./browser-playwright.md#标签持久化与惰性恢复)。
 
 应用内 PIN 的 **hash**（非明文）集中在 `vault.json`；图库等只调 vault API，不各自存一份。
 
