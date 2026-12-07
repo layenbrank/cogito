@@ -36,6 +36,14 @@ interface OverlayTexture {
   opacity: number
   scale: number
   isThrough: boolean
+  /** 旋转角（0/90/180/270）；运行时态，不落 overlay 表 */
+  rotation: number
+  /** 水平镜像；运行时态 */
+  flipH: boolean
+  /** 垂直镜像；运行时态 */
+  flipV: boolean
+  /** 图库 assetID（供 thumb 原图协议用）；运行时态，重启后回落直接路径 */
+  assetID: string | null
 }
 
 interface OverlayTile {
@@ -137,11 +145,14 @@ interface OverlayStore {
     w: number
     h: number
     opacity?: number
+    assetID?: string | null
   }) => string
   toUpdate: (id: string, patch: OverlayPatch) => void
   toRemove: (id: string) => void
   toClear: () => void
   toFront: (id: string) => void
+  toRotate: (id: string, step: 1 | -1) => void
+  toFlip: (id: string, axis: 'h' | 'v') => void
   hasContent: () => boolean
   toHide: () => Promise<void>
   toShow: () => Promise<void>
@@ -333,7 +344,11 @@ const useOverlayStore = create<OverlayStore>()(
               src: input.src,
               opacity: input.opacity ?? 1,
               scale: 1,
-              isThrough: false
+              isThrough: false,
+              rotation: 0,
+              flipH: false,
+              flipV: false,
+              assetID: input.assetID ?? null
             }
             state.items.push(item)
             writeItem = {
@@ -428,6 +443,35 @@ const useOverlayStore = create<OverlayStore>()(
           if (z !== undefined) scheduleUpdate(id, { z })
         },
 
+        toRotate(id, step) {
+          setter(function (state) {
+            const entry = state.items.find(function (w) {
+              return w.kind === 'texture' && w.id === id
+            })
+            if (!entry || entry.kind !== 'texture') return
+            const cx = entry.x + entry.w / 2
+            const cy = entry.y + entry.h / 2
+            entry.rotation = (entry.rotation + step * 90 + 360) % 360
+            // 每转 90° 显示宽高交换一次，保持中心不变
+            const w = entry.w
+            entry.w = entry.h
+            entry.h = w
+            entry.x = cx - entry.w / 2
+            entry.y = cy - entry.h / 2
+          })
+        },
+
+        toFlip(id, axis) {
+          setter(function (state) {
+            const entry = state.items.find(function (w) {
+              return w.kind === 'texture' && w.id === id
+            })
+            if (!entry || entry.kind !== 'texture') return
+            if (axis === 'h') entry.flipH = !entry.flipH
+            else entry.flipV = !entry.flipV
+          })
+        },
+
         hasContent() {
           return getter().items.length > 0 || getter().mode === 'screenshot'
         },
@@ -502,7 +546,11 @@ const useOverlayStore = create<OverlayStore>()(
                   src: base.src ?? '',
                   opacity: base.opacity ?? 1,
                   scale: base.scale ?? 1,
-                  isThrough: false
+                  isThrough: false,
+                  rotation: 0,
+                  flipH: false,
+                  flipV: false,
+                  assetID: null
                 })
               } else if (base.kind === 'tile') {
                 items.push({

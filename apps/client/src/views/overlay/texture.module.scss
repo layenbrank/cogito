@@ -1,5 +1,8 @@
 .texture {
   position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   pointer-events: auto;
   box-sizing: border-box;
   user-select: none;
@@ -13,8 +16,9 @@
 
 .image {
   display: block;
-  width: 100%;
-  height: 100%;
+  max-width: none;
+  max-height: none;
+  transform-origin: center;
   object-fit: contain;
   pointer-events: none;
   /* 贴图按逻辑像素 1:1 显示全分辨率 PNG */

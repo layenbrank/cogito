@@ -1,7 +1,9 @@
 import { convertFileSrc } from '@tauri-apps/api/core'
 import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
-import { useRef, useLayoutEffect } from 'react'
+import { useRef, useLayoutEffect, useState, useEffect } from 'react'
+
+import { originalUrlForAsset } from '@/views/gallery/data/thumb-url'
 
 import { useOverlayDrag } from '@/hooks/use-overlay-drag'
 import { useWheelScale } from '@/hooks/use-wheel-scale'
@@ -27,6 +29,43 @@ function Texture(props: TextureProps) {
   const toFront = useOverlayStore(function (s) {
     return s.toFront
   })
+  const toRotate = useOverlayStore(function (s) {
+    return s.toRotate
+  })
+  const toFlip = useOverlayStore(function (s) {
+    return s.toFlip
+  })
+
+  const [hovered, setHovered] = useState(false)
+
+  // 图片源：优先走 thumb 原图协议（分块 + 解码限流），失败回落直接路径
+  const [imgSrc, setImgSrc] = useState<string>(function () {
+    return item.assetID ? originalUrlForAsset(item.assetID, 0) : convertFileSrc(item.src)
+  })
+  useEffect(
+    function () {
+      setImgSrc(item.assetID ? originalUrlForAsset(item.assetID, 0) : convertFileSrc(item.src))
+    },
+    [item.assetID, item.src]
+  )
+
+  // 悬浮时 1/2 旋转、3/4 镜像（Snipaste 手感）；离开即释放
+  useEffect(
+    function () {
+      if (!hovered) return
+      function onKeyDown(e: KeyboardEvent) {
+        if (e.key === '1') toRotate(item.id, -1)
+        else if (e.key === '2') toRotate(item.id, 1)
+        else if (e.key === '3') toFlip(item.id, 'h')
+        else if (e.key === '4') toFlip(item.id, 'v')
+      }
+      window.addEventListener('keydown', onKeyDown)
+      return function () {
+        window.removeEventListener('keydown', onKeyDown)
+      }
+    },
+    [hovered, item.id, toRotate, toFlip]
+  )
 
   useThrough(item.id, { rootRef, enabled: !item.isThrough })
 
@@ -120,6 +159,10 @@ function Texture(props: TextureProps) {
     dragDown(e)
   }
 
+  const rotated = item.rotation % 180 !== 0
+  const flipX = item.flipH ? -1 : 1
+  const flipY = item.flipV ? -1 : 1
+
   return (
     <div
       ref={rootRef}
@@ -134,12 +177,27 @@ function Texture(props: TextureProps) {
       onPointerMove={dragMove}
       onPointerUp={dragUp}
       onPointerCancel={dragCancel}
+      onMouseEnter={function () {
+        setHovered(true)
+      }}
+      onMouseLeave={function () {
+        setHovered(false)
+      }}
       onDoubleClick={toRemove.bind(null, item.id)}>
       <img
         className={styles.image}
-        src={convertFileSrc(item.src)}
+        src={imgSrc}
         alt="Screenshot texture"
         draggable={false}
+        onError={function () {
+          const fallback = convertFileSrc(item.src)
+          if (imgSrc !== fallback) setImgSrc(fallback)
+        }}
+        style={{
+          width: rotated ? item.h : item.w,
+          height: rotated ? item.w : item.h,
+          transform: `rotate(${item.rotation}deg) scale(${flipX}, ${flipY})`
+        }}
       />
     </div>
   )

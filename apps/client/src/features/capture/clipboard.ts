@@ -24,7 +24,7 @@ export async function copyImage(dataUrl: string): Promise<void> {
  */
 export async function pinTexture(
   dataUrl: string
-): Promise<{ filePath: string; w: number; h: number }> {
+): Promise<{ filePath: string; w: number; h: number; assetID: string | null }> {
   const naturalSize = await new Promise<{ w: number; h: number }>(function (resolve, reject) {
     const img = new Image()
     img.onload = function () {
@@ -42,7 +42,7 @@ export async function pinTexture(
   const filePath = await POST_CAPTURE_PIN_TEXTURE(dataUrl)
   const fileName = filePath.replace(/\\/g, '/').split('/').pop() || filePath
 
-  await POST_ASSETS({
+  const inserted = await POST_ASSETS<{ id: string }[]>({
       filePath,
       fileName,
       mime: 'image/png',
@@ -58,8 +58,10 @@ export async function pinTexture(
       archivedAt: null,
       tenantID: null
     })
+  // 拿到 assetID 后贴图才能走 thumb 原图协议（分块 + 解码限流）
+  const assetID = inserted?.[0]?.id ?? null
 
-  return { filePath, w, h }
+  return { filePath, w, h, assetID }
 }
 
 /* ─── internal helpers ─── */

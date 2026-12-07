@@ -9,7 +9,12 @@ interface CaptureExportInput {
   annotationRef: RefObject<AnnotationHandle | null>
   sessionID: string
   onExit?: () => void
-  onTexture?: (input: { src: string; w: number; h: number }) => void
+  onTexture?: (input: {
+    src: string
+    w: number
+    h: number
+    assetID?: string | null
+  }) => void
   /** 会话首次成功写入历史后回调（用于触发清理节流） */
   onHistoryWritten?: () => void
 }
@@ -50,7 +55,12 @@ function buildCaptureExport(input: CaptureExportInput) {
     void withStagePng(input.annotationRef, async function (dataUrl) {
       await recordHistory(dataUrl)
       const result = await pinTexture(dataUrl)
-      input.onTexture?.({ src: result.filePath, w: result.w, h: result.h })
+      input.onTexture?.({
+        src: result.filePath,
+        w: result.w,
+        h: result.h,
+        assetID: result.assetID
+      })
       input.onExit?.()
     })
   }
