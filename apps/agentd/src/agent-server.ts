@@ -38,6 +38,7 @@ import type { ThreadRecord } from './application/threads/thread-registry'
 import { runInBackground } from './http/middleware/background'
 import { mountGooseRoutes } from './http/routes/goose'
 import { mountGateRoutes } from './http/routes/gates'
+import { mountBrowserRoutes } from './http/routes/browser'
 import { mountThreadRoutes } from './http/routes/threads'
 import { mountGoalRoutes } from './http/routes/goal'
 import { mountRunRoutes } from './http/routes/runs'
@@ -417,7 +418,9 @@ function assembleAgentServer(options: AgentServerOptions): AgentServer {
     connections.track(res)
   }
 
-  function mount(app: Express): void {
+  function mount(app: Express): void {    // 浏览器工具（read/act/wait）：只有 agentd 里有 Playwright，宿主侧转发过来。
+    // 端点未启用时路由仍然存在，只是回 `enabled:false` / 明确的错误 —— 见 `browser/call`
+    mountBrowserRoutes(app)
     // goose 管理面（白名单透传 + 入参校验）自成一组，见 `http/routes/goose`
     mountGooseRoutes(app, { goose: options.goose ?? null, limits })
 

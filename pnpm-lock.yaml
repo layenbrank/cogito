@@ -268,7 +268,7 @@ catalogs:
       version: 9.6.0
     '@types/react':
       specifier: ^19.2.2
-      version: 19.2.17
+      version: 19.2.18
     '@types/react-dom':
       specifier: ^19.2.2
       version: 19.2.4
@@ -448,7 +448,7 @@ catalogs:
       version: 4.6.4
     zustand:
       specifier: ^5.0.8
-      version: 5.0.16
+      version: 5.0.15
 
 overrides:
   '@electron/rebuild': ^4.2.0
@@ -1097,6 +1097,9 @@ importers:
       pino:
         specifier: ^10.4.0
         version: 10.4.0
+      playwright-core:
+        specifier: ^1.65.2
+        version: 1.65.2
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -15517,6 +15520,11 @@ packages:
 
   playwright-core@1.64.0:
     resolution: {integrity: sha512-T9r+MZkTECl2+oUcZ26YgZzTrYidTsIhYYkJix+6iDOymOb1FB2RLLSOxRGnZGv5DStt+aduIVbt+E8WygXYpg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright-core@1.65.2:
+    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -35712,6 +35720,8 @@ snapshots:
   playwright-core@1.61.1: {}
 
   playwright-core@1.64.0: {}
+
+  playwright-core@1.65.2: {}
 
   playwright@1.61.1:
     dependencies:
