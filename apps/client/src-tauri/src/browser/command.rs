@@ -6,7 +6,6 @@
 
 use tauri::{AppHandle, Manager, State};
 
-use super::agent;
 use super::emulate::{self, DeviceProfile};
 use super::intercept::{self, Rule};
 use super::lifecycle;
@@ -51,6 +50,29 @@ pub fn browser_activate(
     label: String,
 ) -> Result<(), String> {
     lifecycle::activate(&app, state.inner(), &label)
+}
+
+/// 复制标签页（同一个地址、插在原 tab 右边）。
+///
+/// 与 `browser:open` 一样**必须 async + spawn_blocking**：`add_child` 内部投递主线程再
+/// 阻塞等结果，同步命令会自己等自己。
+#[tauri::command(rename = "browser:duplicate")]
+pub async fn browser_duplicate(app: AppHandle, label: String) -> Result<BrowserTab, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BrowserState>();
+        lifecycle::duplicate(&app, state.inner(), &label)
+    })
+    .await
+    .map_err(|error| format!("复制标签页失败：{error}"))?
+}
+
+#[tauri::command(rename = "browser:close-others")]
+pub fn browser_close_others(
+    app: AppHandle,
+    state: State<'_, BrowserState>,
+    label: String,
+) -> Result<(), String> {
+    lifecycle::close_others(&app, state.inner(), &label)
 }
 
 #[tauri::command(rename = "browser:layout")]
@@ -135,8 +157,24 @@ pub async fn browser_navigation_history(
 ///
 /// 前端页面刷新后内存态丢失，靠它把仍然活着的 webview 重新挂回 UI。
 #[tauri::command(rename = "browser:snapshot")]
-pub fn browser_snapshot(state: State<'_, BrowserState>) -> crate::browser::state::LayoutSnapshot {
+pub fn browser_snapshot(
+    app: AppHandle,
+    state: State<'_, BrowserState>,
+) -> crate::browser::state::LayoutSnapshot {
+    // 前端每次 hydrate 只对一次账（不是每帧）：见 `lifecycle::reconcile` 的注释
+    crate::browser::lifecycle::reconcile(&app, &state);
     state.snapshot()
+}
+
+/// browse 子 webview 的 CDP 端点信息（Playwright 用）。
+///
+/// 未设置 `COGITO_BROWSE_CDP_PORT` 时返回 `enabled=false`，调用方据此走旧的
+/// 「宿主内 CDP 调用」路径。探测本身是回环 HTTP，但不要让主线程等 I/O。
+#[tauri::command(rename = "browser:cdp-endpoint")]
+pub async fn browser_cdp_endpoint(app: AppHandle) -> crate::browser::endpoint::EndpointInfo {
+    tauri::async_runtime::spawn_blocking(move || crate::browser::endpoint::info(&app))
+        .await
+        .unwrap_or_default()
 }
 
 /// 网络请求列表（最新在前）
@@ -182,7 +220,7 @@ pub fn browser_intercept_list(label: String) -> Vec<Rule> {
 /// 诊断探针：验证 CDP 通道（`Runtime` / `Network` / `Fetch`）在本机可用
 #[tauri::command(rename = "browser:probe")]
 pub async fn browser_probe(app: AppHandle, label: String) -> Result<serde_json::Value, String> {
-    agent::probe(&app, &label).await
+    super::probe::probe(&app, &label).await
 }
 
 #[tauri::command(rename = "browser:agent-read")]
@@ -193,16 +231,18 @@ pub async fn browser_agent_read(
     limit: Option<usize>,
     max_chars: Option<usize>,
 ) -> Result<serde_json::Value, String> {
-    // `limit` 只约束 outline 的条目数，`max_chars` 只约束 text 的正文字符数。
-    // 两者分开：以前共用一个 `limit`，`mode=text` 只能读回 60 个字符。
-    agent::read(
+    // 与 agent 工具走**同一条**路径（agentd 里的 Playwright）：两套实现会给出不同结果，
+    // 自检说「能读」而工具读不到是最难查的那类问题。
+    let arguments = serde_json::json!({
+        "mode": mode.unwrap_or_else(|| "outline".to_string()),
+        "limit": limit.unwrap_or(60).clamp(1, 200),
+        "maxChars": max_chars.unwrap_or(8000).clamp(200, 200_000),
+    });
+    crate::bridge::app_tools::forward_to_page_host(
         &app,
+        cogito_core::tools::browser::READ,
+        &arguments,
         &label,
-        mode.as_deref().unwrap_or("outline"),
-        limit.unwrap_or(60).clamp(1, 200),
-        max_chars.unwrap_or(8000).clamp(200, 200_000),
-        None,
-        None,
     )
     .await
 }
@@ -212,9 +252,14 @@ pub async fn browser_agent_screenshot(
     app: AppHandle,
     label: String,
     format: Option<String>,
+    fast: Option<bool>,
 ) -> Result<serde_json::Value, String> {
+    // `fast` 只给浮层让位的占位帧用：单帧、JPEG、不校空白不重试
+    if fast.unwrap_or(false) {
+        return super::capture::pause_frame(&app, &label).await
+    }
     // 默认 PNG（用户截图进输入框）；浮层暂停占位传 jpeg 控制体积
-    agent::screenshot(&app, &label, format.as_deref(), false).await
+    super::capture::screenshot(&app, &label, format.as_deref(), false).await
 }
 
 #[tauri::command(rename = "browser:agent-act")]
@@ -225,7 +270,18 @@ pub async fn browser_agent_act(
     selector: String,
     value: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    agent::act(&app, &label, &action, &selector, value.as_deref()).await
+    let arguments = serde_json::json!({
+        "action": action,
+        "selector": selector,
+        "value": value,
+    });
+    crate::bridge::app_tools::forward_to_page_host(
+        &app,
+        cogito_core::tools::browser::ACT,
+        &arguments,
+        &label,
+    )
+    .await
 }
 
 /// 开始 CDP Overlay 元素拾取（VS Code 同款）
@@ -274,12 +330,14 @@ pub async fn browser_device_set(
             state.set_device(&label, device.clone());
             // UI 路径也广播：让其它订阅方（及 tabs[].device）跟上，不只靠本地 setDevice
             lifecycle::broadcast(&app, state.inner());
+            // 设备档案属于「恢复时要还原」的一部分，跟标签一起落盘
+            crate::browser::persist::schedule_save(&app);
             let readback = emulate::readback(&app, &label).await.unwrap_or_default();
             Ok(serde_json::json!({
                 "tab": label,
                 "device": device,
                 "fit": emulate::clamp_fit(fit),
-                "scaleChannel": emulate::channel().as_str(),
+                "scaleChannel": emulate::channel(&label).as_str(),
                 "readback": readback
             }))
         }

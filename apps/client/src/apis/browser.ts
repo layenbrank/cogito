@@ -18,6 +18,8 @@ interface BrowserTab {
   title?: string
   /** 设备模拟档案；`null` = 桌面态。Rust 是真相源，快照会原样带回。 */
   device: DeviceProfile | null
+  /** 对应的 webview 是否已经建出来；`false` = 上次会话恢复、点开才创建 */
+  loaded?: boolean
 }
 
 /** `forceNew` 默认 true：UI 开页总新建；agent 工具面自己走 bridge 复用逻辑 */
@@ -27,6 +29,16 @@ async function POST_BROWSER_TAB(url: string, forceNew = true): Promise<BrowserTa
 
 async function DELETE_BROWSER_TAB(label: string): Promise<void> {
   await invoke(CHANNELS.BROWSER.CLOSE, { label })
+}
+
+/** 复制标签页：同一个地址、插在原 tab 右边，返回新 tab */
+async function POST_BROWSER_DUPLICATE(label: string): Promise<BrowserTab> {
+  return invoke<BrowserTab>(CHANNELS.BROWSER.DUPLICATE, { label })
+}
+
+/** 关闭除这一个之外的全部标签页 */
+async function POST_BROWSER_CLOSE_OTHERS(label: string): Promise<void> {
+  await invoke(CHANNELS.BROWSER.CLOSE_OTHERS, { label })
 }
 
 async function PUT_BROWSER_TAB_ACTIVE(label: string): Promise<void> {
@@ -166,11 +178,14 @@ interface BrowserShot {
 
 async function POST_BROWSER_SCREENSHOT(
   label: string,
-  format?: 'png' | 'jpeg'
+  format?: 'png' | 'jpeg',
+  /** 让位占位专用快速通道：单帧 + JPEG，不做空白校验与重试 */
+  fast?: boolean
 ): Promise<BrowserShot> {
   return invoke<BrowserShot>(CHANNELS.BROWSER.AGENT_SCREENSHOT, {
     label,
-    format: format ?? null
+    format: format ?? null,
+    fast: fast ?? null
   })
 }
 
@@ -369,6 +384,8 @@ export {
   PUT_BROWSER_URL,
   POST_BROWSER_DEVTOOLS,
   POST_BROWSER_TAB,
+  POST_BROWSER_DUPLICATE,
+  POST_BROWSER_CLOSE_OTHERS,
   GET_BROWSER_PROBE,
   GET_BROWSER_PAGE,
   POST_BROWSER_RELOAD,

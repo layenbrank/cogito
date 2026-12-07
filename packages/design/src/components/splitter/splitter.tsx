@@ -15,6 +15,7 @@ import { parseChildren } from './parse-children'
 import { SplitterHandleView } from './splitter-handle'
 import { SplitterPaneView } from './splitter-pane'
 import { autoPtgSizes, fitPtgSizes, limitPtgSizes, ptgToLayoutPct, sizeToPtg } from './size-util'
+import { webviewChromeProps } from '../../lib/webview-cover'
 import type {
   GroupHandle,
   HandleItem,
@@ -75,6 +76,8 @@ function Splitter(props: SplitterProps) {
   const dragCacheRef = useRef<number[] | null>(null)
   const dragStartPosRef = useRef<number>(0)
   const movingIndexRef = useRef<{ index: number; confirmed: boolean } | null>(null)
+  /** 一次拖拽是否已收尾：pointerup / pointercancel / blur / buttons===0 多条路径会同时命中 */
+  const dragEndedRef = useRef(false)
   const collapsedCacheRef = useRef<Record<string, number>>({})
   const pxSnapshotRef = useRef<Record<string, number>>({})
   const panesRef = useRef(panes)
@@ -639,6 +642,7 @@ function Splitter(props: SplitterProps) {
     })
     dragStartPosRef.current = isVertical ? event.clientY : event.clientX
     movingIndexRef.current = { index, confirmed: false }
+    dragEndedRef.current = false
     updateDragging(true)
     updateActiveHandle(index)
 
@@ -651,6 +655,13 @@ function Splitter(props: SplitterProps) {
       if (!isDragging) return
 
       function onMove(event: PointerEvent) {
+        // 原生子 webview（浏览面板里的页面）会吃掉它覆盖区域内的指针事件：
+        // 松手如果发生在那里，`pointerup` 就永远收不到 —— 全屏遮罩会永久留着，
+        // 整个应用看起来「点哪都没反应」。移动事件里按键已经全松开时，直接当松手。
+        if (event.buttons === 0) {
+          onUp()
+          return
+        }
         const start = dragStartPosRef.current
         const offset = (isVertical ? event.clientY : event.clientX) - start
         const index = movingIndexRef.current?.index ?? activeHandle
@@ -659,6 +670,10 @@ function Splitter(props: SplitterProps) {
       }
 
       function onUp() {
+        // 同一事件可能从「pointerup + blur」「buttons===0 + 后续 pointerup」等多条路径
+        // 在同一次派发里到达，只收尾一次 —— 否则 onResize / emitLayout 会连跑两遍
+        if (dragEndedRef.current) return
+        dragEndedRef.current = true
         // 松手：补一帧带 onResize 的布局通知，供业务落盘 / 同步
         emitLayout(ptgSizesRef.current, { isUserInteraction: true })
         panesRef.current.forEach(function (pane) {
@@ -670,14 +685,18 @@ function Splitter(props: SplitterProps) {
         movingIndexRef.current = null
       }
 
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onUp)
+      // 统一挂在 document 捕获阶段：先于任何 stopPropagation，漏一次就会卡在
+      // 「拖拽中」（遮罩不走，全局点不动）。不再在 window 冒泡阶段重复挂，
+      // 否则一次 pointerup 会收尾两次。
+      document.addEventListener('pointermove', onMove, true)
+      document.addEventListener('pointerup', onUp, true)
+      document.addEventListener('pointercancel', onUp, true)
+      // blur 只在 window 上派发（不经过 document 捕获链）
       window.addEventListener('blur', onUp)
       return function () {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-        window.removeEventListener('pointercancel', onUp)
+        document.removeEventListener('pointermove', onMove, true)
+        document.removeEventListener('pointerup', onUp, true)
+        document.removeEventListener('pointercancel', onUp, true)
         window.removeEventListener('blur', onUp)
       }
     },
@@ -778,6 +797,7 @@ function Splitter(props: SplitterProps) {
       {isDragging && (
         <div
           data-slot="splitter-mask"
+          {...webviewChromeProps()}
           className="fixed inset-0 z-50"
           style={{ cursor: isVertical ? 'row-resize' : 'col-resize' }}
         />

@@ -11,6 +11,13 @@
 import { Icon } from '@iconify/react/offline'
 import { useAui } from '@assistant-ui/react'
 import { Button } from '@cogito/design/components/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@cogito/design/components/dropdown-menu'
 import { OVERLAY_ELEVATION } from '@cogito/design/lib/surface'
 import { webviewCoverProps } from '@cogito/design/lib/webview-cover'
 import { listen } from '@tauri-apps/api/event'
@@ -19,6 +26,7 @@ import { cn } from 'cn'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { Glide } from '@/components/glide/glide'
 import { attachImageData } from '@/features/agent/attachment'
 import {
   GET_BROWSER_HISTORY,
@@ -83,8 +91,16 @@ function AsideBrowser() {
   const activeLabel = useBrowserStore(function (state) {
     return state.activeLabel
   })
+  const duplicateTab = useBrowserStore(function (state) {
+    return state.duplicateTab
+  })
+  const closeOthers = useBrowserStore(function (state) {
+    return state.closeOthers
+  })
   const [draft, updateDraft] = useState('')
   const [view, updateView] = useState<BrowserView>('page')
+  /** 哪个标签页的「更多操作」菜单开着（右键或 ⋮ 触发） */
+  const [menuLabel, updateMenuLabel] = useState<string | null>(null)
   const [isPicking, updatePicking] = useState(false)
   const pickingLabelRef = useRef<string | null>(null)
   /** 对齐 Chrome：聚焦编辑地址栏时不被页面导航覆盖 */
@@ -101,6 +117,8 @@ function AsideBrowser() {
   /** 用户是否真的动过建议列表：没动过就不让「默认高亮行」劫持回车 */
   const omniboxTouchedRef = useRef(false)
   const sessionHistoryRef = useRef<BrowserNavigationEntry[]>([])
+  /** 从 network 视图切回页面后延后截图的那一次定时器：卸载 / 再次截图时都要清掉 */
+  const captureTimerRef = useRef<number | null>(null)
 
   const activeTab = tabs.find(function (tab) {
     return tab.label === activeLabel
@@ -119,16 +137,17 @@ function AsideBrowser() {
   /** 统一 apply 的代数：过期应答不得回写 store / 清掉 key */
   const applyGenerationRef = useRef(0)
   // 只有 page 视图才量尺寸：其他视图时占位 div 不存在，webview 也应该是隐藏的
-  const { ref: surfaceRef, isPaused, pauseSrc } = useBrowserRect(
+  const {
+    ref: surfaceRef,
+    isPaused,
+    pauseSrc
+  } = useBrowserRect(
     activeTab !== undefined && view === 'page',
-    activeLabel
+    activeLabel,
+    activeTab?.url ?? null
   )
 
-  function deviceApplyKey(
-    label: string,
-    device: DeviceProfile,
-    nextFit: number
-  ): string {
+  function deviceApplyKey(label: string, device: DeviceProfile, nextFit: number): string {
     return [
       label,
       `${device.width}x${device.height}`,
@@ -215,6 +234,10 @@ function AsideBrowser() {
   // 卸载（切页签 / 收起右栏）时让位 + 结束拾取
   useEffect(function () {
     return function () {
+      if (captureTimerRef.current !== null) {
+        window.clearTimeout(captureTimerRef.current)
+        captureTimerRef.current = null
+      }
       haltPicker(pickingLabelRef.current)
       void PUT_BROWSER_VISIBLE(false).catch(reportError)
     }
@@ -265,9 +288,7 @@ function AsideBrowser() {
         const tab = useBrowserStore.getState().tabs.find(function (item) {
           return item.label === event.payload.label
         })
-        useBrowserStore
-          .getState()
-          .writeTabUrl(event.payload.label, event.payload.url, sameDocument)
+        useBrowserStore.getState().writeTabUrl(event.payload.label, event.payload.url, sameDocument)
         void recordBrowserVisit(event.payload.url, tab?.title)
         // 硬导航会卸页面，拾取必须停；同文档 SPA 路由通常保留 DOM，不断拾取
         if (!sameDocument && pickingLabelRef.current === event.payload.label) {
@@ -291,31 +312,34 @@ function AsideBrowser() {
   }, [])
 
   // WebView2 HistoryChanged → 前进/后退灰态
-  useEffect(function () {
-    let disposed = false
-    let unlisten: (() => void) | null = null
-    void listen<{ label: string; canGoBack: boolean; canGoForward: boolean }>(
-      'browser://history',
-      function (event) {
-        // 非活动 tab 丢弃；切过去时会主动拉
-        if (event.payload.label !== activeLabel) return
-        updateCanGoBack(event.payload.canGoBack)
-        updateCanGoForward(event.payload.canGoForward)
-      }
-    )
-      .then(function (fn) {
-        if (disposed) {
-          fn()
-          return
+  useEffect(
+    function () {
+      let disposed = false
+      let unlisten: (() => void) | null = null
+      void listen<{ label: string; canGoBack: boolean; canGoForward: boolean }>(
+        'browser://history',
+        function (event) {
+          // 非活动 tab 丢弃；切过去时会主动拉
+          if (event.payload.label !== activeLabel) return
+          updateCanGoBack(event.payload.canGoBack)
+          updateCanGoForward(event.payload.canGoForward)
         }
-        unlisten = fn
-      })
-      .catch(reportError)
-    return function () {
-      disposed = true
-      unlisten?.()
-    }
-  }, [activeLabel])
+      )
+        .then(function (fn) {
+          if (disposed) {
+            fn()
+            return
+          }
+          unlisten = fn
+        })
+        .catch(reportError)
+      return function () {
+        disposed = true
+        unlisten?.()
+      }
+    },
+    [activeLabel]
+  )
 
   // 切 tab：主动读一次 CanGoBack/Forward
   useEffect(
@@ -400,42 +424,45 @@ function AsideBrowser() {
   )
 
   // 拾取结果 → composer；active 状态与 Rust 对齐
-  useEffect(function () {
-    let disposed = false
-    const stops: Array<() => void> = []
+  useEffect(
+    function () {
+      let disposed = false
+      const stops: Array<() => void> = []
 
-    void listen<PickedBrowserElement>('browser://element-picked', function (event) {
-      const picked = event.payload
-      pickingLabelRef.current = null
-      updatePicking(false)
-      void attachPickedElement(aui, picked)
-        .then(function () {
-          toast.success(`已加入输入框：<${picked.tag}>`)
+      void listen<PickedBrowserElement>('browser://element-picked', function (event) {
+        const picked = event.payload
+        pickingLabelRef.current = null
+        updatePicking(false)
+        void attachPickedElement(aui, picked)
+          .then(function () {
+            toast.success(`已加入输入框：<${picked.tag}>`)
+          })
+          .catch(reportError)
+      })
+        .then(function (fn) {
+          if (disposed) fn()
+          else stops.push(fn)
         })
         .catch(reportError)
-    })
-      .then(function (fn) {
-        if (disposed) fn()
-        else stops.push(fn)
-      })
-      .catch(reportError)
 
-    void listen<BrowserPickerActiveEvent>('browser://element-picker-active', function (event) {
-      if (event.payload.label !== (pickingLabelRef.current ?? activeLabel)) return
-      updatePicking(event.payload.active)
-      if (!event.payload.active) pickingLabelRef.current = null
-    })
-      .then(function (fn) {
-        if (disposed) fn()
-        else stops.push(fn)
+      void listen<BrowserPickerActiveEvent>('browser://element-picker-active', function (event) {
+        if (event.payload.label !== (pickingLabelRef.current ?? activeLabel)) return
+        updatePicking(event.payload.active)
+        if (!event.payload.active) pickingLabelRef.current = null
       })
-      .catch(reportError)
+        .then(function (fn) {
+          if (disposed) fn()
+          else stops.push(fn)
+        })
+        .catch(reportError)
 
-    return function () {
-      disposed = true
-      for (const stop of stops) stop()
-    }
-  }, [aui, activeLabel])
+      return function () {
+        disposed = true
+        for (const stop of stops) stop()
+      }
+    },
+    [aui, activeLabel]
+  )
 
   // Esc 取消拾取
   useEffect(
@@ -577,10 +604,7 @@ function AsideBrowser() {
   function openBlankTab() {
     // 新 tab 必须在 page 视图，否则占位未挂、rect/visible 不上报，webview 建了也看不见
     if (view !== 'page') updateView('page')
-    void useBrowserStore
-      .getState()
-      .openTab()
-      .catch(reportError)
+    void useBrowserStore.getState().openTab().catch(reportError)
   }
 
   /** 自载本应用（embedded 降级壳），供 agent 在右栏调试前端 */
@@ -619,11 +643,7 @@ function AsideBrowser() {
     function shoot() {
       void POST_BROWSER_SCREENSHOT(activeLabel as string)
         .then(function (result) {
-          return attachImageData(
-            aui,
-            `data:${result.mimeType};base64,${result.base64}`,
-            name
-          )
+          return attachImageData(aui, `data:${result.mimeType};base64,${result.base64}`, name)
         })
         .then(function () {
           toast.success('已把当前页面截图加到输入框')
@@ -636,7 +656,30 @@ function AsideBrowser() {
       return
     }
     updateView('page')
-    window.setTimeout(shoot, SHOW_SETTLE_MS)
+    if (captureTimerRef.current !== null) window.clearTimeout(captureTimerRef.current)
+    captureTimerRef.current = window.setTimeout(function () {
+      captureTimerRef.current = null
+      shoot()
+    }, SHOW_SETTLE_MS)
+  }
+
+  /**
+   * 关闭全部标签页。
+   *
+   * 顺序关而不是 `Promise.all`：每个 `close` 都会改 Rust 状态并广播快照，
+   * 并发关会让后一次快照覆盖前一次，UI 出现「关了一半又回来」的抖动。
+   */
+  async function closeAllTabs() {
+    const labels = useBrowserStore.getState().tabs.map(function (tab) {
+      return tab.label
+    })
+    for (const label of labels) {
+      try {
+        await useBrowserStore.getState().closeTab(label)
+      } catch (error) {
+        reportError(error)
+      }
+    }
   }
 
   /** 自检：agent 的四项能力（读 / 网络 / 拦截 / 截图）加真实读取结果 */
@@ -656,7 +699,9 @@ function AsideBrowser() {
         const emulation = probe.emulation.ok
         const channel = probe.emulation.scaleChannel
         const emuText =
-          channel && channel !== 'none' ? `模拟 ${emulation ? '✓' : '✗'}(${channel})` : `模拟 ${emulation ? '✓' : '✗'}`
+          channel && channel !== 'none'
+            ? `模拟 ${emulation ? '✓' : '✗'}(${channel})`
+            : `模拟 ${emulation ? '✓' : '✗'}`
         const summary = [
           `读 ${canRead ? '✓' : '✗'}`,
           `网络 ${network ? '✓' : '✗'}`,
@@ -673,8 +718,7 @@ function AsideBrowser() {
         }
         if (canRead && network && intercept && shot && !emulation) {
           toast.warning(`agent 通道受限：${summary}`, {
-            description:
-              '设备模拟不可用（Emulation 域被拒）：H5 移动端预览会退化成只能改窗口宽度'
+            description: '设备模拟不可用（Emulation 域被拒）：H5 移动端预览会退化成只能改窗口宽度'
           })
           console.warn('browser: 设备模拟探测明细', probe.emulation)
           return
@@ -692,81 +736,131 @@ function AsideBrowser() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {/***** 子 tab：和终端同形态 *****/}
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-1.5 py-1">
-        {tabs.map(function (tab) {
-          const active = tab.label === activeLabel
-          return (
-            <div
-              key={tab.label}
-              className={clsx(
-                'flex shrink-0 items-center gap-0.5 rounded-md',
-                active ? 'bg-muted' : 'hover:bg-muted/60'
-              )}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                title={tab.url}
+      {/***** 标签页：只有这一行横向滚动，且用 Glide.X（滚轮即横向） *****/}
+      <div className="flex shrink-0 items-center gap-1 border-b px-1.5 py-1">
+        <Glide.X
+          className="min-w-0 flex-1"
+          style={{ height: 28 }}>
+          {tabs.map(function (tab) {
+            const active = tab.label === activeLabel
+            const menuOpen = menuLabel === tab.label
+            return (
+              <div
+                key={tab.label}
                 className={clsx(
-                  'h-6 justify-start gap-1.5 rounded-md px-2',
-                  active ? 'text-foreground' : 'text-muted-foreground'
+                  'group/tab flex shrink-0 items-center gap-0.5 rounded-lg pr-0.5',
+                  active ? 'bg-muted' : 'hover:bg-muted/60'
                 )}
-                onClick={function () {
-                  activateTab(tab.label)
+                onContextMenu={function (event) {
+                  // 右键直接开菜单（菜单锚在右侧的 ⋮ 上，位置跟着 tab 走）
+                  event.preventDefault()
+                  updateMenuLabel(tab.label)
                 }}>
-                <span className="max-w-32 truncate">
-                  {formatTabTitle(tab.url, tab.title)}
-                </span>
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="关闭标签页"
-                title="关闭"
-                className="text-muted-foreground hover:text-foreground size-5 shrink-0"
-                onClick={function (event) {
-                  event.stopPropagation()
-                  closeTab(tab.label)
-                }}>
-                <Icon
-                  icon="lucide:x"
-                  className="size-3"
-                />
-              </Button>
-            </div>
-          )
-        })}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  title={tab.url}
+                  className={clsx(
+                    'h-7 justify-start gap-1.5 rounded-lg px-2.5 text-xs',
+                    active ? 'text-foreground' : 'text-muted-foreground'
+                  )}
+                  onClick={function () {
+                    activateTab(tab.label)
+                  }}>
+                  {/* `loaded=false`：上次会话恢复出来的标签，点开才真正建页面 */}
+                  {tab.loaded === false ? (
+                    <span
+                      aria-label="尚未加载"
+                      title="上次会话的标签，点开才创建页面"
+                      className="bg-muted-foreground/50 size-1.5 shrink-0 rounded-full"
+                    />
+                  ) : null}
+                  <span className="max-w-40 truncate">{formatTabTitle(tab.url, tab.title)}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="关闭标签页"
+                  title="关闭"
+                  className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+                  onClick={function (event) {
+                    event.stopPropagation()
+                    closeTab(tab.label)
+                  }}>
+                  <Icon
+                    icon="lucide:x"
+                    className="size-3.5"
+                  />
+                </Button>
+                <DropdownMenu
+                  open={menuOpen}
+                  onOpenChange={function (next) {
+                    updateMenuLabel(next ? tab.label : null)
+                  }}>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="标签页菜单"
+                        title="更多操作（也可右键标签）"
+                        className="text-muted-foreground hover:text-foreground shrink-0 opacity-0 group-hover/tab:opacity-100 aria-expanded:opacity-100"
+                      />
+                    }>
+                    <Icon icon="lucide:ellipsis-vertical" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    className="w-44">
+                    <DropdownMenuItem
+                      onClick={function () {
+                        updateMenuLabel(null)
+                        void duplicateTab(tab.label).catch(reportError)
+                      }}>
+                      复制标签页
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={tabs.length <= 1}
+                      onClick={function () {
+                        updateMenuLabel(null)
+                        void closeOthers(tab.label).catch(reportError)
+                      }}>
+                      关闭其他标签页
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={function () {
+                        updateMenuLabel(null)
+                        void closeAllTabs()
+                      }}>
+                      关闭全部标签页
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )
+          })}
+        </Glide.X>
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
           aria-label="新建标签页"
           title="新建标签页"
-          className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+          className="text-muted-foreground hover:text-foreground shrink-0"
           onClick={openBlankTab}>
-          <Icon
-            icon="lucide:plus"
-            className="size-3.5"
-          />
+          <Icon icon="lucide:plus" />
         </Button>
-        {/* 只在 dev：正式包的右栏是浏览器，不自载本应用的样子 */}
-        {import.meta.env.DEV ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="打开本应用"
-            title="在此面板打开本应用（嵌入调试，无 Tauri IPC）"
-            className="text-muted-foreground hover:text-foreground size-6 shrink-0"
-            onClick={openSelfApp}>
-            <Icon
-              icon="lucide:app-window"
-              className="size-3.5"
-            />
-          </Button>
-        ) : null}
+
+        {/*****
+         * 工具与标签同排：只有左边的 Glide 会横向滚动，这一组永远固定。
+         * 只把高频的留在外面（网络视图 / 设备 / 截图），其余收进「更多」，
+         * 否则窄面板里标签区会被挤到只剩几十像素。
+         *****/}
+        <div className="bg-border mx-0.5 h-4 w-px shrink-0" />
         <Button
           type="button"
           variant="ghost"
@@ -775,7 +869,7 @@ function AsideBrowser() {
           title="网络请求列表（可屏蔽某条请求）"
           disabled={activeTab === undefined}
           className={clsx(
-            'ms-auto size-6 shrink-0',
+            'shrink-0',
             view === 'network'
               ? 'bg-primary/10 text-primary'
               : 'text-muted-foreground hover:text-foreground'
@@ -783,10 +877,7 @@ function AsideBrowser() {
           onClick={function () {
             updateView(view === 'network' ? 'page' : 'network')
           }}>
-          <Icon
-            icon="lucide:activity"
-            className="size-3.5"
-          />
+          <Icon icon="lucide:activity" />
         </Button>
         <AsideBrowserDevice
           device={activeDevice}
@@ -797,70 +888,68 @@ function AsideBrowser() {
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={isPicking ? '取消选择元素' : '选择元素加入输入框'}
-          title={
-            isPicking
-              ? '取消选择元素（Esc）'
-              : '选择页面元素加入输入框（hover 高亮，点击确认）'
-          }
-          disabled={activeTab === undefined}
-          className={clsx(
-            'size-6 shrink-0',
-            isPicking
-              ? 'bg-primary/10 text-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          )}
-          onClick={toggleElementPicker}>
-          <Icon
-            icon="lucide:mouse-pointer-2"
-            className="size-3.5"
-          />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
           aria-label="截图并加入输入框"
           title="截图并加入输入框"
           disabled={activeTab === undefined}
-          className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+          className="text-muted-foreground hover:text-foreground shrink-0"
           onClick={captureIntoComposer}>
-          <Icon
-            icon="lucide:camera"
-            className="size-3.5"
-          />
+          <Icon icon="lucide:camera" />
         </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="打开开发者工具"
-          title="打开这个标签页的 DevTools"
-          disabled={activeTab === undefined}
-          className="text-muted-foreground hover:text-foreground size-6 shrink-0"
-          onClick={function () {
-            if (!activeLabel) return
-            void POST_BROWSER_DEVTOOLS(activeLabel).catch(reportError)
-          }}>
-          <Icon
-            icon="lucide:bug"
-            className="size-3.5"
-          />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="自检 agent 通道"
-          title="自检：agent 能否读取 / 看网络 / 拦截"
-          disabled={activeTab === undefined}
-          className="text-muted-foreground hover:text-foreground size-6 shrink-0"
-          onClick={probeChannel}>
-          <Icon
-            icon="lucide:zap"
-            className="size-3.5"
-          />
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="更多浏览器工具"
+                title="更多工具"
+                className={clsx(
+                  'shrink-0',
+                  isPicking
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              />
+            }>
+            <Icon icon="lucide:ellipsis" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="w-52">
+            <DropdownMenuItem
+              disabled={activeTab === undefined}
+              onClick={toggleElementPicker}>
+              <Icon icon="lucide:mouse-pointer-2" />
+              <span>{isPicking ? '取消选择元素' : '选择页面元素'}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={activeTab === undefined}
+              onClick={function () {
+                if (!activeLabel) return
+                void POST_BROWSER_DEVTOOLS(activeLabel).catch(reportError)
+              }}>
+              <Icon icon="lucide:bug" />
+              <span>打开开发者工具</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={activeTab === undefined}
+              onClick={probeChannel}>
+              <Icon icon="lucide:zap" />
+              <span>自检 agent 通道</span>
+            </DropdownMenuItem>
+            {/* 只在 dev：正式包的右栏是浏览器，不自载本应用的样子 */}
+            {import.meta.env.DEV ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={openSelfApp}>
+                  <Icon icon="lucide:app-window" />
+                  <span>在本面板打开本应用</span>
+                </DropdownMenuItem>
+              </>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {/***** 地址栏 *****/}
@@ -872,7 +961,7 @@ function AsideBrowser() {
        */}
       <form
         onSubmit={submitAddress}
-        className="relative flex shrink-0 items-center gap-0.5 border-b px-1.5 py-1.5">
+        className="relative flex shrink-0 items-center gap-1 border-b px-1.5 py-1">
         <Button
           type="button"
           variant="ghost"
@@ -880,15 +969,12 @@ function AsideBrowser() {
           aria-label="后退"
           title="后退"
           disabled={!canGoBack}
-          className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+          className="text-muted-foreground hover:text-foreground shrink-0"
           onClick={function () {
             if (!activeLabel || !canGoBack) return
             void POST_BROWSER_HISTORY(activeLabel, true).catch(reportError)
           }}>
-          <Icon
-            icon="lucide:arrow-left"
-            className="size-3.5"
-          />
+          <Icon icon="lucide:arrow-left" />
         </Button>
         <Button
           type="button"
@@ -897,15 +983,12 @@ function AsideBrowser() {
           aria-label="前进"
           title="前进"
           disabled={!canGoForward}
-          className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+          className="text-muted-foreground hover:text-foreground shrink-0"
           onClick={function () {
             if (!activeLabel || !canGoForward) return
             void POST_BROWSER_HISTORY(activeLabel, false).catch(reportError)
           }}>
-          <Icon
-            icon="lucide:arrow-right"
-            className="size-3.5"
-          />
+          <Icon icon="lucide:arrow-right" />
         </Button>
         <Button
           type="button"
@@ -914,15 +997,12 @@ function AsideBrowser() {
           aria-label="刷新"
           title="刷新"
           disabled={activeTab === undefined}
-          className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+          className="text-muted-foreground hover:text-foreground shrink-0"
           onClick={function () {
             if (!activeLabel) return
             void POST_BROWSER_RELOAD(activeLabel).catch(reportError)
           }}>
-          <Icon
-            icon="lucide:rotate-cw"
-            className="size-3.5"
-          />
+          <Icon icon="lucide:rotate-cw" />
         </Button>
         <input
           value={draft}
@@ -996,7 +1076,7 @@ function AsideBrowser() {
           placeholder="搜索或输入网址"
           aria-label="地址栏"
           spellCheck={false}
-          className="placeholder:text-muted-foreground/70 bg-muted/40 focus:bg-muted/60 min-w-0 flex-1 rounded-md px-2 py-1 text-xs outline-hidden transition-colors"
+          className="placeholder:text-muted-foreground/70 bg-muted/40 focus:bg-muted/60 h-7 min-w-0 flex-1 rounded-lg px-2.5 text-xs outline-hidden transition-colors"
         />
         <Button
           type="button"
@@ -1004,13 +1084,12 @@ function AsideBrowser() {
           size="icon-sm"
           aria-label={isAddressDirty(draft, activeUrl) ? '前往' : '刷新'}
           title={isAddressDirty(draft, activeUrl) ? '前往（Enter）' : '刷新当前页（Enter）'}
-          className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+          className="text-muted-foreground hover:text-foreground shrink-0"
           onClick={function () {
             submitAddress()
           }}>
           <Icon
             icon={isAddressDirty(draft, activeUrl) ? 'lucide:corner-down-left' : 'lucide:rotate-cw'}
-            className="size-3.5"
           />
         </Button>
         {/* 建议列表是手写浮层，必须自带 `data-webview="false"`：原生子 webview 永远画在 HTML 之上，漏标记 = 整块「历史记录 / 本页历史」被页面盖住（现象：只有没开标签页时才看得到历史）。`overlay-cover.ts` 另有 hit-test 兜底，但显式标记是快路径。 */}
@@ -1080,24 +1159,36 @@ function AsideBrowser() {
                 {describeDevice(activeDevice, fit)}
               </span>
             ) : null}
-            {isPaused ? (
-              <div
-                data-browser-pause=""
-                aria-hidden
-                className="bg-muted pointer-events-none absolute inset-0 overflow-hidden">
-                {pauseSrc ? (
-                  <img
-                    src={pauseSrc}
-                    alt=""
-                    className="size-full object-fill"
-                    draggable={false}
-                  />
-                ) : null}
-                {/* VS Code 的让位压暗是 15%（`browser.css` 的 `.browser-overlay-paused`），
-                    只有通知类浮层才加到 60% 并带文字说明 —— 这里对齐同一个量级，别把页面压黑 */}
-                <div className="bg-background/15 absolute inset-0" />
-              </div>
-            ) : null}
+            {/*****
+             * 让位层常驻：压暗要 200ms 淡入（对齐 VS Code `.browser-overlay-paused` 的
+             * `transition: opacity 200ms ease-in`），节点一闪一没就没法过渡。
+             * `pointer-events-none` + 常驻不影响遮挡判定（它在占位区内部，hit-test 会跳过），
+             * 也不会挡交互。
+             *****/}
+            <div
+              data-browser-pause={isPaused ? '' : undefined}
+              aria-hidden
+              className={clsx(
+                'bg-muted pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-200 ease-in',
+                isPaused ? 'opacity-100' : 'opacity-0'
+              )}>
+              {/*
+                截图是页面的真实比例，盒子尺寸由面板 / 设备档位决定，两者可能差一截
+                （拖 splitter、切设备、旧缓存帧），`object-fill` 会直接拉变形，
+                `object-cover` 会裁掉页面边缘 —— 截图只能等比缩，留白也要留全。
+              */}
+              {pauseSrc ? (
+                <img
+                  src={pauseSrc}
+                  alt=""
+                  className="size-full object-contain"
+                  draggable={false}
+                />
+              ) : null}
+              {/* VS Code 的让位压暗是 15%（`browser.css` 的 `.browser-overlay-paused`），
+                  只有通知类浮层才加到 60% 并带文字说明 —— 这里对齐同一个量级，别把页面压黑 */}
+              <div className="bg-background/15 absolute inset-0" />
+            </div>
           </div>
           {activeTab === undefined ? (
             <div className="text-muted-foreground pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs">
@@ -1107,6 +1198,18 @@ function AsideBrowser() {
               />
               <span>还没有标签页，点 + 或直接输入地址</span>
               <span className="opacity-70">agent 可以读取并操作这里打开的页面</span>
+            </div>
+          ) : activeTab.loaded === false ? (
+            /* 恢复出来的标签是「只有元数据、还没有 webview」的中间态。
+               必须显性画出来：否则这块区域就是一个既没页面也没提示的空 div，
+               看起来像「视图没建 / 点不动」，而实际只是在等 Rust 物化。 */
+            <div className="text-muted-foreground pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs">
+              <Icon
+                icon="lucide:loader-circle"
+                className="size-5 animate-spin opacity-60"
+              />
+              <span>正在创建浏览器视图…</span>
+              <span className="opacity-70">稍等，页面会在这里出现</span>
             </div>
           ) : null}
         </div>

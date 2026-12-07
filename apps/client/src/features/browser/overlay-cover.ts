@@ -23,13 +23,21 @@
  *
  * 也就是说：**任何**画在页面上的 HTML 都该让页面让位，而不是逐处记得打标记。
  */
-import { WEBVIEW_COVER_SELECTOR } from '@cogito/design/lib/webview-cover'
+import { WEBVIEW_CHROME_SELECTOR, WEBVIEW_COVER_SELECTOR } from '@cogito/design/lib/webview-cover'
 
 type HitTest = (x: number, y: number) => readonly Element[]
 
 interface CoverOptions {
   /** 测试注入用：默认走 `document.elementsFromPoint` */
   hitTest?: HitTest
+  /**
+   * 是否允许 hit-test 兜底，默认 `true`。
+   *
+   * 兜底是 9 × `document.elementsFromPoint`，是这条链路上最贵的一步；节流窗口内
+   * 调用方传 `false` 只查显式标记（一次 `querySelectorAll`），避免跟着流式输出
+   * 的每一帧都打满主线程。
+   */
+  probe?: boolean
 }
 
 interface RectLike {
@@ -153,6 +161,8 @@ function findHitTestCover(
       if (element === surface || surface.contains(element)) continue
       // 已经走到占位区的祖先：这点上没有东西盖着
       if (element.contains(surface)) break
+      // 指针捕获 / 拖拽遮罩（`data-webview="true"`）：盖住一切，但页面不需要为它让位
+      if (element.closest(WEBVIEW_CHROME_SELECTOR)) continue
       if (isPassthrough(element)) continue
       return element as HTMLElement
     }
@@ -165,12 +175,31 @@ function findHitTestCover(
  *
  * 顺序：显式标记 → hit-test。标记命中就不再采样，省掉每帧 9 次 hit-test。
  */
+/**
+ * 缓存命中是否仍然成立：还在文档里、没被藏起来 / 没变成穿透、仍然压着占位区。
+ *
+ * 只看几何不够：浮层关掉后常常还留在 DOM 里（`visibility: hidden` / `pointer-events: none` /
+ * `aria-hidden`），残留元素会让「已让位」永久成立，页面就再也回不来了。
+ */
+function isStillCovering(layer: HTMLElement, surface: RectLike): boolean {
+  if (!layer.isConnected) return false
+  if (layer.hidden || layer.getAttribute('aria-hidden') === 'true') return false
+  // 指针捕获 / 拖拽遮罩：盖住一切但不是浮层
+  if (layer.closest(WEBVIEW_CHROME_SELECTOR)) return false
+  const rect = toRectLike(layer.getBoundingClientRect())
+  if (rect.width < 1 || rect.height < 1) return false
+  if (!intersects(rect, surface)) return false
+  if (isPassthrough(layer)) return false
+  return true
+}
+
 function findCoveringOverlay(surface: HTMLElement, options?: CoverOptions): HTMLElement | null {
   const rect = toRectLike(surface.getBoundingClientRect())
   const marked = findMarkedCover(rect)
   if (marked) return marked
+  if (options?.probe === false) return null
   return findHitTestCover(surface, rect, options?.hitTest ?? defaultHitTest)
 }
 
-export { findCoveringOverlay, hasCoverMarker, intersects, samplePoints }
+export { findCoveringOverlay, hasCoverMarker, intersects, isStillCovering, samplePoints }
 export type { CoverOptions, HitTest, RectLike }

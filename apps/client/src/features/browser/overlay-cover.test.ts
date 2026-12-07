@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import { findCoveringOverlay, hasCoverMarker, samplePoints } from './overlay-cover'
+import { findCoveringOverlay, hasCoverMarker, isStillCovering, samplePoints } from './overlay-cover'
 
 interface Box {
   left: number
@@ -122,6 +122,134 @@ describe('findCoveringOverlay', function () {
     expect(findCoveringOverlay(surface, { hitTest })).toBeNull()
     expect(hitTest).not.toHaveBeenCalled()
   })
+
+  it('probe:false 时只查显式标记，不跑 9 点采样', function () {
+    const { surface } = mountSurface()
+    const list = document.createElement('ul')
+    document.body.appendChild(list)
+    const hitTest = vi.fn(function () {
+      return [list, document.body]
+    })
+
+    expect(findCoveringOverlay(surface, { hitTest, probe: false })).toBeNull()
+    expect(hitTest).not.toHaveBeenCalled()
+  })
+
+  it('probe:false 也不影响显式标记的快路径', function () {
+    const { surface } = mountSurface()
+    const layer = markedLayer({ left: 10, top: 150, width: 200, height: 120 })
+
+    expect(findCoveringOverlay(surface, { probe: false })).toBe(layer)
+  })
+
+  it('指针捕获层（data-webview="true"，如 splitter 拖拽遮罩）不算遮挡', function () {
+    const { surface } = mountSurface()
+    const mask = document.createElement('div')
+    mask.setAttribute('data-webview', 'true')
+    document.body.appendChild(mask)
+
+    const hitTest = function () {
+      return [mask, document.body]
+    }
+    expect(findCoveringOverlay(surface, { hitTest })).toBeNull()
+  })
+})
+
+describe('isStillCovering', function () {
+  const surface = {
+    left: 0,
+    top: 100,
+    right: 400,
+    bottom: 400,
+    width: 400,
+    height: 300
+  }
+
+  it('可见且相交 → 仍然遮着', function () {
+    const layer = withRect(document.createElement('div'), {
+      left: 10,
+      top: 150,
+      width: 200,
+      height: 120
+    })
+    document.body.appendChild(layer)
+
+    expect(isStillCovering(layer, surface)).toBe(true)
+  })
+
+  it('浮层关了但节点还留着（visibility: hidden）→ 不再遮着', function () {
+    const layer = withRect(document.createElement('div'), {
+      left: 10,
+      top: 150,
+      width: 200,
+      height: 120
+    })
+    layer.style.visibility = 'hidden'
+    document.body.appendChild(layer)
+
+    expect(isStillCovering(layer, surface)).toBe(false)
+  })
+
+  it('变成穿透（pointer-events: none）→ 不再遮着', function () {
+    const layer = withRect(document.createElement('div'), {
+      left: 10,
+      top: 150,
+      width: 200,
+      height: 120
+    })
+    layer.style.pointerEvents = 'none'
+    document.body.appendChild(layer)
+
+    expect(isStillCovering(layer, surface)).toBe(false)
+  })
+
+  it('hidden / aria-hidden → 不再遮着', function () {
+    const layer = withRect(document.createElement('div'), {
+      left: 10,
+      top: 150,
+      width: 200,
+      height: 120
+    })
+    document.body.appendChild(layer)
+    layer.setAttribute('aria-hidden', 'true')
+
+    expect(isStillCovering(layer, surface)).toBe(false)
+  })
+
+  it('已被移出文档 → 不再遮着', function () {
+    const layer = withRect(document.createElement('div'), {
+      left: 10,
+      top: 150,
+      width: 200,
+      height: 120
+    })
+
+    expect(isStillCovering(layer, surface)).toBe(false)
+  })
+
+  it('矩形不再相交 → 不再遮着', function () {
+    const layer = withRect(document.createElement('div'), {
+      left: 10,
+      top: 600,
+      width: 200,
+      height: 120
+    })
+    document.body.appendChild(layer)
+
+    expect(isStillCovering(layer, surface)).toBe(false)
+  })
+  it('指针捕获层（data-webview="true"）不被当成遗着', function () {
+    const layer = withRect(document.createElement('div'), {
+      left: 0,
+      top: 0,
+      width: 900,
+      height: 900
+    })
+    layer.setAttribute('data-webview', 'true')
+    document.body.appendChild(layer)
+
+    expect(isStillCovering(layer, surface)).toBe(false)
+  })
 })
 
 describe('hasCoverMarker', function () {
@@ -145,7 +273,14 @@ describe('hasCoverMarker', function () {
 
 describe('samplePoints', function () {
   it('够大就采 3×3，全部落在占位区内缩后的范围内', function () {
-    const points = samplePoints({ left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 })
+    const points = samplePoints({
+      left: 0,
+      top: 0,
+      right: 400,
+      bottom: 300,
+      width: 400,
+      height: 300
+    })
 
     expect(points).toHaveLength(9)
     for (const point of points) {

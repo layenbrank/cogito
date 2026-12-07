@@ -11,6 +11,8 @@ import { subscribeWithSelector } from 'zustand/middleware'
 import {
   PUT_BROWSER_TAB_ACTIVE,
   DELETE_BROWSER_TAB,
+  POST_BROWSER_DUPLICATE,
+  POST_BROWSER_CLOSE_OTHERS,
   GET_BROWSER_TABS,
   PUT_BROWSER_URL,
   POST_BROWSER_TAB,
@@ -36,6 +38,10 @@ interface BrowserState {
   deviceByLabel: Record<string, DeviceProfile | null>
   openTab: (url?: string) => Promise<BrowserTab | null>
   closeTab: (label: string) => Promise<void>
+  /** 复制标签页：同一个地址开新 tab，插在原 tab 右边并激活 */
+  duplicateTab: (label: string) => Promise<void>
+  /** 关闭除这个 tab 之外的全部 */
+  closeOthers: (label: string) => Promise<void>
   activateTab: (label: string) => Promise<void>
   navigateActive: (input: string) => Promise<void>
   /** `sameDocument`：SPA 同文档导航，保留 title */
@@ -116,9 +122,11 @@ const useBrowserStore = create<BrowserState>()(
             set(function (state) {
               // Rust 已 insert；若 tabs-changed 抢先 adopt 过，避免重复追加
               const device = tab.device ?? null
-              if (state.tabs.some(function (item) {
-                return item.label === tab.label
-              })) {
+              if (
+                state.tabs.some(function (item) {
+                  return item.label === tab.label
+                })
+              ) {
                 return {
                   activeLabel: tab.label,
                   deviceByLabel: { ...state.deviceByLabel, [tab.label]: device }
@@ -149,7 +157,12 @@ const useBrowserStore = create<BrowserState>()(
       },
 
       closeTab: async function (label) {
-        await DELETE_BROWSER_TAB(label)
+        try {
+          await DELETE_BROWSER_TAB(label)
+        } catch (error) {
+          await recoverMissingTab(error)
+          throw error
+        }
         set(function (state) {
           const tabs = state.tabs.filter(function (tab) {
             return tab.label !== label
@@ -164,15 +177,63 @@ const useBrowserStore = create<BrowserState>()(
 
       activateTab: async function (label) {
         if (get().activeLabel === label) return
-        await PUT_BROWSER_TAB_ACTIVE(label)
+        try {
+          await PUT_BROWSER_TAB_ACTIVE(label)
+        } catch (error) {
+          await recoverMissingTab(error)
+          throw error
+        }
         set({ activeLabel: label })
+      },
+
+      duplicateTab: async function (label) {
+        const tab = await POST_BROWSER_DUPLICATE(label)
+        set(function (state) {
+          // `tabs-changed` 可能抢先 adopt 过整表
+          if (
+            state.tabs.some(function (item) {
+              return item.label === tab.label
+            })
+          ) {
+            return { activeLabel: tab.label }
+          }
+          const index = state.tabs.findIndex(function (item) {
+            return item.label === label
+          })
+          const tabs = state.tabs.slice()
+          tabs.splice(index >= 0 ? index + 1 : tabs.length, 0, tab)
+          return {
+            tabs,
+            activeLabel: tab.label,
+            deviceByLabel: deviceMapOf(tabs)
+          }
+        })
+      },
+
+      closeOthers: async function (label) {
+        await POST_BROWSER_CLOSE_OTHERS(label)
+        set(function (state) {
+          const tabs = state.tabs.filter(function (tab) {
+            return tab.label === label
+          })
+          return {
+            tabs,
+            activeLabel: label,
+            deviceByLabel: deviceMapOf(tabs)
+          }
+        })
       },
 
       navigateActive: async function (input) {
         const label = get().activeLabel
         const url = parseAddress(input)
         if (!label || !url) return
-        await PUT_BROWSER_URL(label, url)
+        try {
+          await PUT_BROWSER_URL(label, url)
+        } catch (error) {
+          await recoverMissingTab(error)
+          throw error
+        }
         get().writeTabUrl(label, url)
       },
 
@@ -196,6 +257,21 @@ const useBrowserStore = create<BrowserState>()(
     }
   })
 )
+
+/**
+ * 「没有这个 tab」= Rust 侧已经把这个标签清掉了（孤儿回收 / 别处关闭），
+ * 前端还留着一条幽灵记录。这时必须回灌一次快照，否则后续每个操作（包括刷新、
+ * 切标签）都会踩同一个错，看起来就是「整个面板坏了」。
+ */
+async function recoverMissingTab(error: unknown): Promise<void> {
+  if (!(error instanceof Error) || !error.message.includes('没有这个 tab')) return
+  try {
+    const snapshot = await GET_BROWSER_TABS()
+    useBrowserStore.getState().adoptSnapshot({ tabs: snapshot.tabs, active: snapshot.active })
+  } catch (hydrateError) {
+    console.warn('browser: 幽灵标签回收后回灌失败', hydrateError)
+  }
+}
 
 /** 订阅 Rust 广播的 tab 变更（agent 开页 / 孤儿清理），只装一次 */
 let tabsChangedBound = false

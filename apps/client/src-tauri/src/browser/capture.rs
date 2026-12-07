@@ -295,6 +295,19 @@ fn shrink_jpeg(bytes: Vec<u8>) -> Vec<u8> {
 }
 
 fn finish(bytes: Vec<u8>, format: &str, mode: &str) -> Result<Value, String> {
+    finish_with(bytes, format, mode, true)
+}
+
+/// `shrink = false`：不再过一次「超阈值就解码 + 缩放 + 重编码」。
+///
+/// 那一步是给「给模型看的图」控体积用的，代价是几百毫秒级的纯 CPU（高 DPI 下
+/// 面板位图本身就很大）；暂停帧只要铺得进面板，体积不重要，不能把它放在让位关键路径上。
+fn finish_with(
+    bytes: Vec<u8>,
+    format: &str,
+    mode: &str,
+    shrink: bool,
+) -> Result<Value, String> {
     let (encoded, mime) = if format == "jpeg" {
         let jpeg = if is_jpeg(&bytes) {
             bytes
@@ -303,7 +316,8 @@ fn finish(bytes: Vec<u8>, format: &str, mode: &str) -> Result<Value, String> {
                 .map_err(|error| format!("解码截图失败：{error}"))?;
             encode_jpeg(&decoded)?
         };
-        (shrink_jpeg(jpeg), "image/jpeg")
+        let jpeg = if shrink { shrink_jpeg(jpeg) } else { jpeg };
+        (jpeg, "image/jpeg")
     } else if is_png(&bytes) {
         (bytes, "image/png")
     } else {
@@ -366,6 +380,32 @@ pub async fn screenshot(
     screenshot_inner(app, label, format, full_page).await
 }
 
+/// 暂停占位帧（浮层让位时铺的那张）。
+///
+/// 与 `screenshot` 的差别只有一个目的：**快**。让位是交互热路径，
+/// 每多一次「解码看看是不是空白帧」或一次重试，菜单就晚一帧出现。
+///
+/// - 直接让 WebView2 交 JPEG（PNG 编码在控件里就慢一截，回来还要解码再编码）；
+/// - 不做空白帧校验与重试：此刻页面本来就是可见的，拿到的就是当前画面；
+///   真失败再退回完整链路（含 CDP / 屏幕兜底）。
+pub(crate) async fn pause_frame(app: &AppHandle, label: &str) -> Result<Value, String> {
+    let revealed = super::lifecycle::reveal_for_capture(app, label);
+    if revealed {
+        wait_paint(app, label).await;
+    }
+    let outcome = match capture_preview_once(app, label, true).await {
+        Ok(bytes) => finish_with(bytes, "jpeg", "preview", false),
+        Err(error) => {
+            log::warn!("browser: 暂停帧快速通道失败（{label}），退回完整链路: {error}");
+            capture_visible(app, label, "jpeg", false).await
+        }
+    };
+    if revealed {
+        super::lifecycle::hide_after_capture(app, label);
+    }
+    outcome
+}
+
 /// 元素截图（jpeg）。调用方负责先撤掉 inspect 高亮。
 pub async fn element_jpeg(app: &AppHandle, label: &str, rect: CssRect) -> Result<Vec<u8>, String> {
     if rect.width < 1.0 || rect.height < 1.0 {
@@ -381,7 +421,7 @@ pub async fn element_jpeg(app: &AppHandle, label: &str, rect: CssRect) -> Result
 }
 
 async fn read_pixel_scale(app: &AppHandle, label: &str, visual_scale: f64) -> f64 {
-    let channel = super::emulate::channel();
+    let channel = super::emulate::channel(label);
     let zoom = read_zoom_factor(app, label).unwrap_or(1.0);
     let emulation = if channel == ScaleChannel::Cdp {
         super::emulate::fit_of(label).unwrap_or(1.0)
@@ -460,7 +500,7 @@ async fn capture_visible(
             )),
         };
     } else {
-        match capture_preview_retry(app, label).await {
+        match capture_preview_retry(app, label, format == "jpeg").await {
             Ok(bytes) => return finish(bytes, format, "preview"),
             Err(error) => {
                 log::warn!(
@@ -548,10 +588,10 @@ async fn capture_cdp(
 }
 
 #[cfg(windows)]
-async fn capture_preview_retry(app: &AppHandle, label: &str) -> Result<Vec<u8>, String> {
+async fn capture_preview_retry(app: &AppHandle, label: &str, jpeg: bool) -> Result<Vec<u8>, String> {
     let mut last = "CapturePreview 没有返回".to_string();
     for attempt in 0..PREVIEW_ATTEMPTS {
-        match capture_preview_once(app, label).await {
+        match capture_preview_once(app, label, jpeg).await {
             Ok(bytes) => match preview_has_content(&bytes) {
                 Ok(true) => return Ok(bytes),
                 Ok(false) => last = "预览帧是空白，等下一帧".into(),
@@ -567,18 +607,32 @@ async fn capture_preview_retry(app: &AppHandle, label: &str) -> Result<Vec<u8>, 
 }
 
 #[cfg(not(windows))]
-async fn capture_preview_retry(_app: &AppHandle, _label: &str) -> Result<Vec<u8>, String> {
+async fn capture_preview_retry(
+    _app: &AppHandle,
+    _label: &str,
+    _jpeg: bool,
+) -> Result<Vec<u8>, String> {
     Err("CapturePreview 只在 Windows WebView2 上可用".into())
 }
 
 #[cfg(windows)]
-async fn capture_preview_once(app: &AppHandle, label: &str) -> Result<Vec<u8>, String> {
+async fn capture_preview_once(app: &AppHandle, label: &str, jpeg: bool) -> Result<Vec<u8>, String> {
     use std::sync::{Arc, Mutex as StdMutex};
 
     use tauri::Manager;
     use webview2_com::CapturePreviewCompletedHandler;
-    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    };
     use windows::Win32::UI::Shell::SHCreateMemStream;
+
+    // 让控件自己出 JPEG：省掉「PNG 解码 + 重编码」，这是暂停帧的主耗时之一
+    let image_format = if jpeg {
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG
+    } else {
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG
+    };
 
     let webview = app
         .get_webview(label)
@@ -617,11 +671,7 @@ async fn capture_preview_once(app: &AppHandle, label: &str) -> Result<Vec<u8>, S
                 Ok(())
             }));
             if let Err(error) = unsafe {
-                core.CapturePreview(
-                    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
-                    &stream,
-                    &handler,
-                )
+                core.CapturePreview(image_format, &stream, &handler)
             } {
                 fail(format!("发起 CapturePreview 失败：{error}"));
             }

@@ -166,25 +166,33 @@ impl ScaleChannel {
     }
 }
 
-fn channel_cell() -> &'static Mutex<ScaleChannel> {
-    static CELL: OnceLock<Mutex<ScaleChannel>> = OnceLock::new();
-    CELL.get_or_init(|| Mutex::new(ScaleChannel::Cdp))
-}
-
-/// 当前生效的缩放通道。探针没跑过时按 `Cdp` 兜底（DevTools 同路径：一次
+/// 每个 tab 生效的缩放通道。探针没跑过时按 `Cdp` 兜底（DevTools 同路径：一次
 /// `setDeviceMetricsOverride` 同时定布局与缩放）；`apply()` 里 scale 被拒会
-/// 自动退到 `Zoom` 并改写这里，所以默认值不生效时也能自愈。
-#[must_use]
-pub fn channel() -> ScaleChannel {
-    *channel_cell()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// 自动退到 `Zoom` 并只改写**这个 tab** 的值，所以默认值不生效时也能自愈。
+///
+/// 必须按 label 存：这是 per-webview 的降级策略，存成进程级单值会让一个 tab 探到
+/// `Zoom` 后把别的 tab 也拖下水（它们的 `scale` 其实能用，却一直走 zoom）。
+fn channels() -> &'static Mutex<HashMap<String, ScaleChannel>> {
+    static CHANNELS: OnceLock<Mutex<HashMap<String, ScaleChannel>>> = OnceLock::new();
+    CHANNELS.get_or_init(Mutex::default)
 }
 
-fn set_channel(next: ScaleChannel) {
-    *channel_cell()
+fn with_channels<T>(action: impl FnOnce(&mut HashMap<String, ScaleChannel>) -> T) -> T {
+    let mut guard = channels()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    action(&mut guard)
+}
+
+#[must_use]
+pub fn channel(label: &str) -> ScaleChannel {
+    with_channels(|map| map.get(label).copied().unwrap_or(ScaleChannel::Cdp))
+}
+
+fn set_channel(label: &str, next: ScaleChannel) {
+    with_channels(|map| {
+        map.insert(label.to_string(), next);
+    });
 }
 
 /// 每个 tab 最后一次应用的 fit：导航重放 / 拾取恢复时要用它，
@@ -227,6 +235,7 @@ pub fn remember_panel(label: &str, width: f64, height: f64) {
 pub fn forget(label: &str) {
     with_fits(|map| map.remove(label));
     with_panels(|map| map.remove(label));
+    with_channels(|map| map.remove(label));
 }
 
 #[must_use]
@@ -474,7 +483,7 @@ async fn apply_fit_only(
         f64::from(device.width) * fit,
         f64::from(device.height) * fit,
     );
-    let channel = channel();
+    let channel = channel(label);
     match channel {
         ScaleChannel::Cdp => {
             cdp::call(
@@ -540,7 +549,7 @@ pub async fn apply(
 
     // `scale` 在部分 WebView2 版本会被拒：失败就退到 zoom 通道自愈，
     // 不用等用户去点一次自检。
-    let mut channel = channel();
+    let mut channel = channel(label);
     let metrics = metrics_params(device, fit, channel);
     if let Err(error) = cdp::call(app, label, "Emulation.setDeviceMetricsOverride", metrics).await {
         if channel != ScaleChannel::Cdp {
@@ -548,7 +557,7 @@ pub async fn apply(
         }
         log::warn!("browser: CDP scale 被拒（{label}），退到 zoom 通道: {error}");
         channel = ScaleChannel::Zoom;
-        set_channel(channel);
+        set_channel(label, channel);
         cdp::call(
             app,
             label,
@@ -770,7 +779,7 @@ pub async fn probe(app: &AppHandle, label: &str) -> Value {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let capability = capability_of(can_emulate, scale_accepted, zoom_ok);
-    set_channel(capability.channel);
+    set_channel(label, capability.channel);
 
     let metrics_ok = metrics.get("ok").and_then(Value::as_bool).unwrap_or(false);
     let readback = metrics.get("readback").cloned().unwrap_or(Value::Null);
@@ -1065,7 +1074,7 @@ mod tests {
     #[test]
     fn channel_prefers_cdp_then_falls_back() {
         // 默认走 CDP：scale 与 DevTools 同路径，被拒时 `apply` 会自愈到 zoom
-        assert_eq!(channel(), ScaleChannel::Cdp);
+        assert_eq!(channel("channel-test-a"), ScaleChannel::Cdp);
         assert_eq!(capability_of(true, true, true).channel, ScaleChannel::Cdp);
         assert_eq!(capability_of(true, false, true).channel, ScaleChannel::Zoom);
         assert_eq!(
@@ -1087,5 +1096,16 @@ mod tests {
         assert_eq!(ScaleChannel::Cdp.as_str(), "cdp");
         assert_eq!(ScaleChannel::Zoom.as_str(), "zoom");
         assert_eq!(ScaleChannel::None.as_str(), "none");
+    }
+
+    #[test]
+    fn channel_is_per_label_and_forgotten_on_close() {
+        // 一个 tab 降级不能影响别的 tab
+        set_channel("channel-test-b", ScaleChannel::Zoom);
+        assert_eq!(channel("channel-test-b"), ScaleChannel::Zoom);
+        assert_eq!(channel("channel-test-c"), ScaleChannel::Cdp);
+
+        forget("channel-test-b");
+        assert_eq!(channel("channel-test-b"), ScaleChannel::Cdp);
     }
 }

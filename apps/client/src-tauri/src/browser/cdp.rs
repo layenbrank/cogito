@@ -5,9 +5,14 @@
 //! 工具面要的形状，且不需要给浏览器 tab 开任何 IPC 权限。
 //!
 //! 线程模型（务必理解，否则改一行就死锁）：
-//! `with_webview` 把闭包投递到主线程并**阻塞等待**执行完；而 CDP 的完成回调
-//! 也要靠主线程的消息循环派发。所以闭包里只注册 handler 然后立刻返回，
-//! 结果通过 oneshot 传出来，`await` 发生在命令自己的线程上。
+//! `with_webview` 只是把闭包**投递**到主线程（`send_user_message`，发后即返，
+//! 不阻塞调用线程），闭包稍后在主线程执行；CDP 的完成回调同样在主线程派发。
+//! 所以闭包里只注册 handler 然后立刻返回，结果通过 oneshot 传出来，
+//! `await` 发生在命令自己的线程上。
+//!
+//! 真正会「阻塞等主线程」的是 `Window::add_child`（内部 `rx.recv()`）——见
+//! `lifecycle` 注释：凡经过它的路径（open / duplicate / materialize）都必须
+//! `spawn_blocking`，不能在主线程或 async worker 上直接调。
 //!
 //! 另外，DevTools 协议是能力也是风险：这里**只暴露固定方法名**给上层，
 //! 不接受前端传任意 `method` 字符串。

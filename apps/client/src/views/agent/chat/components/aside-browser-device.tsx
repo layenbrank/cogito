@@ -111,17 +111,14 @@ function AsideBrowserDevice(props: AsideBrowserDeviceProps) {
             }
             disabled={props.disabled}
             className={clsx(
-              'size-6 shrink-0',
+              'shrink-0',
               props.device
                 ? 'bg-primary/10 text-primary'
                 : 'text-muted-foreground hover:text-foreground'
             )}
           />
         }>
-        <Icon
-          icon="lucide:smartphone"
-          className="size-3.5"
-        />
+        <Icon icon="lucide:smartphone" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
@@ -142,10 +139,7 @@ function AsideBrowserDevice(props: AsideBrowserDeviceProps) {
                 }}>
                 <Icon
                   icon={active ? 'lucide:check' : 'lucide:circle'}
-                  className={clsx(
-                    'size-3.5',
-                    active ? 'text-primary' : 'text-muted-foreground/40'
-                  )}
+                  className={clsx('size-3.5', active ? 'text-primary' : 'text-muted-foreground/40')}
                 />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{preset.name}</span>

@@ -476,6 +476,8 @@ export const CHANNELS = {
     OPEN: 'browser:open',
     CLOSE: 'browser:close',
     ACTIVATE: 'browser:activate',
+    DUPLICATE: 'browser:duplicate',
+    CLOSE_OTHERS: 'browser:close-others',
     NAVIGATE: 'browser:navigate',
     CURRENT_URL: 'browser:current-url',
     RELOAD: 'browser:reload',
