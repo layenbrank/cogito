@@ -6,10 +6,10 @@ import styles from './magnifier.module.scss'
 
 /** 放大镜显示尺寸（px） */
 const SIZE = 172
-/** 放大倍数 */
-const ZOOM = 8
-/** 采样源尺寸 = 显示尺寸 / 放大倍数 */
-const SOURCE_SIZE = SIZE / ZOOM
+/** 放大倍数上下界与步进 */
+const ZOOM_MIN = 2
+const ZOOM_MAX = 16
+const ZOOM_STEP = 2
 /** 距离鼠标偏移 */
 const OFFSET = 20
 
@@ -54,6 +54,7 @@ export default function Magnifier({ sourceImage, visible }: MagnifierProps) {
   const [rgb, setRgb] = useState<[number, number, number] | null>(null)
   const [colorFormat, setColorFormat] = useState<ColorFormat>('hex')
   const [copied, setCopied] = useState(false)
+  const [zoom, setZoom] = useState(8)
   const rafRef = useRef(0)
 
   if (!visible && (pos !== null || rgb !== null)) {
@@ -68,11 +69,12 @@ export default function Magnifier({ sourceImage, visible }: MagnifierProps) {
     if (!ctx) return
     ctx.imageSmoothingEnabled = false
     ctx.clearRect(0, 0, SIZE, SIZE)
+    const sourceSize = SIZE / zoom
     const scaleX = sourceImage.naturalWidth / window.innerWidth
     const scaleY = sourceImage.naturalHeight / window.innerHeight
-    const sx = samplePos.x * scaleX - SOURCE_SIZE / 2
-    const sy = samplePos.y * scaleY - SOURCE_SIZE / 2
-    ctx.drawImage(sourceImage, sx, sy, SOURCE_SIZE, SOURCE_SIZE, 0, 0, SIZE, SIZE)
+    const sx = samplePos.x * scaleX - sourceSize / 2
+    const sy = samplePos.y * scaleY - sourceSize / 2
+    ctx.drawImage(sourceImage, sx, sy, sourceSize, sourceSize, 0, 0, SIZE, SIZE)
     try {
       const data = ctx.getImageData(SIZE / 2, SIZE / 2, 1, 1).data
       const next: [number, number, number] = [data[0], data[1], data[2]]
@@ -121,9 +123,9 @@ export default function Magnifier({ sourceImage, visible }: MagnifierProps) {
         cancelAnimationFrame(rafRef.current)
       }
     },
-    // sourceImage 仅用于 paint 闭包；可见性变化时重绑即可
+    // sourceImage / zoom 用于 paint 闭包；可见性与倍率变化时重绑
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visible, sourceImage]
+    [visible, sourceImage, zoom]
   )
 
   useEffect(
@@ -133,6 +135,16 @@ export default function Magnifier({ sourceImage, visible }: MagnifierProps) {
         if (e.key === 'Shift') {
           setColorFormat(function (f) {
             return f === 'hex' ? 'rgb' : 'hex'
+          })
+        }
+        if (e.key === '+' || e.key === '=') {
+          setZoom(function (z) {
+            return Math.min(ZOOM_MAX, z + ZOOM_STEP)
+          })
+        }
+        if (e.key === '-' || e.key === '_') {
+          setZoom(function (z) {
+            return Math.max(ZOOM_MIN, z - ZOOM_STEP)
           })
         }
         if (e.key === 'c' || e.key === 'C') {
@@ -236,6 +248,10 @@ export default function Magnifier({ sourceImage, visible }: MagnifierProps) {
                   <span className={styles.hintItem}>
                     <kbd className={styles.kbd}>C</kbd>
                     <span>复制</span>
+                  </span>
+                  <span className={styles.hintItem}>
+                    <kbd className={styles.kbd}>+/-</kbd>
+                    <span>{zoom}×</span>
                   </span>
                 </div>
               )}

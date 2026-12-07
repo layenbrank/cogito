@@ -75,6 +75,17 @@ function constrainRatioPoint(origin: Point, pt: Point, shiftKey: boolean): Point
   return { x: origin.x + sx * size, y: origin.y + sy * size }
 }
 
+/** 拖拽框选：按 Shift 约束为正方形（以起点为锚，返回规范化矩形） */
+function constrainRatioRect(origin: Point, pt: Point, shiftKey: boolean) {
+  const end = constrainRatioPoint(origin, pt, shiftKey)
+  return {
+    x: Math.min(origin.x, end.x),
+    y: Math.min(origin.y, end.y),
+    w: Math.abs(end.x - origin.x),
+    h: Math.abs(end.y - origin.y)
+  }
+}
+
 function clampPointToSelection(
   pt: Point,
   selection: (Point & { w: number; h: number }) | null
@@ -94,6 +105,7 @@ export {
   RATIO_GRAPHICS,
   clampPointToSelection,
   constrainRatioPoint,
+  constrainRatioRect,
   expandSelectionIDs,
   removeSelectionGroup
 }

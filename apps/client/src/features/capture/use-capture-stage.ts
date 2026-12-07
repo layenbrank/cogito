@@ -18,6 +18,7 @@ import {
   RATIO_GRAPHICS,
   clampPointToSelection,
   constrainRatioPoint,
+  constrainRatioRect,
   type Point
 } from '@/features/capture/capture-selection'
 import { makeHoverProbe, type HoverProbe } from '@/features/capture/hover-probe'
@@ -106,6 +107,10 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
   const screenSizeRef = useRef(initialScreenSize)
   const indexRef = useRef<RegionIndex>({ groups: [] })
   const indexedRef = useRef<CaptureRegion[] | null>(null)
+  /** 空格平移：按住空格拖拽时整体移动选区（偏移在本次拖拽内累计） */
+  const spaceHeldRef = useRef(false)
+  const panLastRef = useRef<Point | null>(null)
+  const panOffsetRef = useRef<Point>({ x: 0, y: 0 })
 
   function readPointer(event: StageEvent): Point | null {
     const stage = event.target.getStage()
@@ -166,6 +171,22 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
   function selectionCenter(selection: Selection): Point | null {
     if (!selection) return null
     return { x: selection.x + selection.w / 2, y: selection.y + selection.h / 2 }
+  }
+
+  /** 把矩形夹回屏幕内（宽高至少 1px） */
+  function clampRectToScreen(rect: { x: number; y: number; w: number; h: number }) {
+    const w = Math.max(1, rect.w)
+    const h = Math.max(1, rect.h)
+    return {
+      x: Math.max(0, Math.min(rect.x, window.innerWidth - w)),
+      y: Math.max(0, Math.min(rect.y, window.innerHeight - h)),
+      w,
+      h
+    }
+  }
+
+  function shiftRect(rect: { x: number; y: number; w: number; h: number }, offset: Point) {
+    return clampRectToScreen({ ...rect, x: rect.x + offset.x, y: rect.y + offset.y })
   }
 
   /** 候选的描述文案：元素看控件类型 + 名称，窗口看标题 */
@@ -272,6 +293,15 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
   }
 
   function handlePress(event: StageEvent) {
+    // 右键：框选阶段取消当前悬停/选区（不进入标注），其余阶段交给右键菜单
+    if (event.evt.button === 2) {
+      if (options.phase === 'selecting') {
+        snapCandidateRef.current = null
+        options.onUpdateSelection(null)
+        writeHoverLabel('')
+      }
+      return
+    }
     const pt = readPointer(event)
     if (!pt) return
 
@@ -295,6 +325,8 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
     beginRef.current = pt
     isDraggingRef.current = true
     hasMovedRef.current = false
+    panOffsetRef.current = { x: 0, y: 0 }
+    panLastRef.current = null
 
     if (options.phase === 'selecting') {
       // 单击直接采用「当前悬停层」（滚轮可能已经换过层）；关闭检测时不吸附
@@ -372,12 +404,30 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
       ) {
         hasMovedRef.current = true
       }
-      scheduleSelection({
-        x: Math.min(beginRef.current.x, pt.x),
-        y: Math.min(beginRef.current.y, pt.y),
-        w: Math.abs(pt.x - beginRef.current.x),
-        h: Math.abs(pt.y - beginRef.current.y)
-      })
+      const nextSelection = event.evt.shiftKey
+        ? constrainRatioRect(beginRef.current, pt, true)
+        : {
+            x: Math.min(beginRef.current.x, pt.x),
+            y: Math.min(beginRef.current.y, pt.y),
+            w: Math.abs(pt.x - beginRef.current.x),
+            h: Math.abs(pt.y - beginRef.current.y)
+          }
+      let shifted = nextSelection
+      // 空格平移：整体移动选区，偏移在本次拖拽内累计（松开空格继续缩放也不跳）
+      if (spaceHeldRef.current) {
+        const last = panLastRef.current ?? pt
+        if (panLastRef.current) {
+          panOffsetRef.current = {
+            x: panOffsetRef.current.x + (pt.x - last.x),
+            y: panOffsetRef.current.y + (pt.y - last.y)
+          }
+        }
+        panLastRef.current = pt
+        shifted = shiftRect(nextSelection, panOffsetRef.current)
+      } else {
+        panLastRef.current = null
+      }
+      scheduleSelection(shifted)
       return
     }
 
@@ -449,12 +499,17 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
         return
       }
       snapCandidateRef.current = null
-      options.onUpdateSelection({
-        x: Math.min(beginRef.current.x, pt.x),
-        y: Math.min(beginRef.current.y, pt.y),
-        w: Math.abs(dx),
-        h: Math.abs(dy)
-      })
+      const finalSelection = event.evt.shiftKey
+        ? constrainRatioRect(beginRef.current, pt, true)
+        : {
+            x: Math.min(beginRef.current.x, pt.x),
+            y: Math.min(beginRef.current.y, pt.y),
+            w: Math.abs(dx),
+            h: Math.abs(dy)
+          }
+      options.onUpdateSelection(shiftRect(finalSelection, panOffsetRef.current))
+      panOffsetRef.current = { x: 0, y: 0 }
+      panLastRef.current = null
       options.onUpdatePhase('editing')
       return
     }
@@ -536,6 +591,76 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
     requestProbe(point)
   }
 
+  // 方向键微调选区：编辑阶段，Shift=10px；落在输入控件（文字编辑）上时不抢按键
+  useEffect(
+    function () {
+      if (options.phase !== 'editing') return
+      function onKeyDown(event: KeyboardEvent) {
+        const target = event.target as HTMLElement | null
+        if (target) {
+          const tag = target.tagName
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) return
+        }
+        const sel = optionsRef.current.selection
+        if (!sel) return
+        const step = event.shiftKey ? 10 : 1
+        let dx = 0
+        let dy = 0
+        if (event.key === 'ArrowLeft') dx = -step
+        else if (event.key === 'ArrowRight') dx = step
+        else if (event.key === 'ArrowUp') dy = -step
+        else if (event.key === 'ArrowDown') dy = step
+        else return
+        event.preventDefault()
+        optionsRef.current.onUpdateSelection({
+          x: Math.max(0, Math.min(sel.x + dx, window.innerWidth - sel.w)),
+          y: Math.max(0, Math.min(sel.y + dy, window.innerHeight - sel.h)),
+          w: sel.w,
+          h: sel.h
+        })
+      }
+      window.addEventListener('keydown', onKeyDown)
+      return function () {
+        window.removeEventListener('keydown', onKeyDown)
+      }
+    },
+    [options.phase]
+  )
+
+  // 空格平移：拖拽选区期间按住空格 = 整体移动选区（Snipaste 手感）
+  useEffect(
+    function () {
+      if (options.phase !== 'selecting') return
+      function onKeyDown(event: KeyboardEvent) {
+        if (event.code !== 'Space' || spaceHeldRef.current) return
+        const target = event.target as HTMLElement | null
+        if (
+          target &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+        ) {
+          return
+        }
+        event.preventDefault()
+        spaceHeldRef.current = true
+        panLastRef.current = pointerRef.current
+      }
+      function onKeyUp(event: KeyboardEvent) {
+        if (event.code !== 'Space') return
+        spaceHeldRef.current = false
+        panLastRef.current = null
+      }
+      window.addEventListener('keydown', onKeyDown)
+      window.addEventListener('keyup', onKeyUp)
+      return function () {
+        window.removeEventListener('keydown', onKeyDown)
+        window.removeEventListener('keyup', onKeyUp)
+        spaceHeldRef.current = false
+        panLastRef.current = null
+      }
+    },
+    [options.phase]
+  )
+
   function resetDragState() {
     isDraggingRef.current = false
     isPressedRef.current = false
@@ -543,6 +668,8 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
     hasMovedRef.current = false
     snapCandidateRef.current = null
     lastAppliedRef.current = ''
+    panOffsetRef.current = { x: 0, y: 0 }
+    panLastRef.current = null
     cancelScheduledSelection()
     probeRef.current?.cancel()
     writeHoverLabel('')
