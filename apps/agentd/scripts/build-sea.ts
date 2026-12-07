@@ -111,7 +111,8 @@ function bundle(): void {
       '-f',
       'cjs',
       '--platform',
-      'node'
+      'node',
+      '--no-codeSplitting'
     ],
     { cwd: AGENTD_DIR, stdio: 'inherit' }
   )
