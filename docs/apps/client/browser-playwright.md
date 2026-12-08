@@ -151,10 +151,10 @@ pnpm --filter @cogito/agentd browse:probe -- --port 19999 --stress
 3. 有 ws 地址但 `pages` 为空：应用里还没打开任何 tab（`/json/list` 只列已创建的 page）。
 4. label 一项 FAIL：tab 是注入逻辑上线之前开的，重开一个即可。
 
-## 打包：playwright-core 要进 SEA，必须补两份数据文件
+## 打包：playwright-core 进 SEA，两份数据在**构建期**内联
 
 agentd 最终是 Node SEA 单文件（`dist/main.cjs` → `dist/agentd.blob`），里面没有
-`node_modules`。`playwright-core` 有两处在**运行期**从磁盘读自身数据：
+`node_modules`。`playwright-core` 有两处在**运行期**从包目录读自身数据：
 
 ```js
 const packageRoot = path.join(__dirname, '..')
@@ -162,16 +162,26 @@ require(path.join(packageRoot, 'package.json'))     // 只要 version
 require(path.join(packageRoot, 'browsers.json'))    // 下载浏览器的注册表
 ```
 
-打包后 `__dirname` 是 exe 所在目录，`packageRoot` 跑到安装目录之外 → `MODULE_NOT_FOUND`。
-实测（`rolldown -f cjs` 打 6.3 MB 单文件）确认：**补上这两份数据就能正常工作**，
-`chromium.connectOverCDP` 能一直走到网络层。
+打包后 `__dirname` 是 exe 目录，`packageRoot` 落到安装目录之外。**实测的关键坑**：这两处是
+**动态绝对路径**的 `require`，rolldown 打 CJS 时把它编成自家的 `__require`，运行到
+「注入脚本 / Registry」链路时直接抛 `No such built-in module: <那个绝对路径>`（这**不是**
+Node 原生错误 —— 原生报的是 `Cannot find module`）。早期用 `Module._load` 钩子改写的方案
+在这里**拦不到**，因为请求根本没走 Node 的 `require`。
 
-做法见 `apps/agentd/src/browser/playwright-shim.ts`：把两份数据内联，`Module._load`
-钩子把「算出来的路径」映射过去。约束：
+所以在**构建期**解决：`apps/agentd/rolldown.config.ts` 里一个 `transform` 插件，只对
+`playwright-core` 的模块，把上面两处 `require(<p>.join(packageRoot, "*.json"))` 换成内联
+对象字面量（`<p>` 用 `[\w$.]+` 覆盖 `path` / `node_path` / `import_path8.default` 等重命名），
+运行期不再碰磁盘。
 
-- 必须先于 `playwright-core` 求值 → `session.ts` 用动态 `import()`；
-- 升级 playwright 后内联数据要跟着改，`playwright-shim.test.ts` 会因版本号不一致而红；
-- `browsers.json` 只需要「结构成立」，我们永不下载浏览器（接的是现成的 WebView2）。
+约束：
+
+- 内联数据单一源在 `apps/agentd/src/browser/playwright-data.ts`；升级 playwright 后改这里，
+  `playwright-shim.test.ts` 会因版本号不一致而红；
+- 只内联**包根**那两处；`browser.referenceDir` / `linkTarget` 这类「每个浏览器 / 别家包」的
+  `package.json` / `browsers.json` **不碰**（install/launch 才走，我们永不触发，换成
+  playwright 包数据是错误的）；
+- `browsers.json` 只需「结构成立」，我们永不下载浏览器（接的是现成的 WebView2）；
+- `playwright-shim.ts` 保留 `Module._load` 兜底（万一某版 rolldown 又还原成 Node `require`）。
 
 另有一条硬结论：**不要对 `connectOverCDP` 返回的 Browser 调 `close()`** —— 语义是
 「关闭浏览器并确保进程终止」，会把 WebView2 一起带走。断开连接只能靠丢弃引用。
