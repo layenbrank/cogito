@@ -1,11 +1,10 @@
-import { forwardRef, useRef, useState } from 'react'
+import { forwardRef, useRef } from 'react'
 import type Konva from 'konva'
 
 import {
   SelectionDimOnly,
   SelectionOverlayView
 } from '@/features/capture/components/selection-overlay-view.tsx'
-import type { HandleType } from '@/features/capture/components/selection-clamp'
 import { useSelectionOverlayHandlers } from '@/features/capture/components/use-selection-overlay-handlers.ts'
 
 interface Point {
@@ -69,7 +68,6 @@ export const SelectionOverlay = forwardRef<SelectionOverlayHandle, SelectionOver
     const dimFill = dimOpacity !== undefined ? `rgba(0, 0, 0, ${dimOpacity})` : DIM_FILL
 
     const borderGroupRef = useRef<Konva.Group>(null)
-    const [hoveredHandle, setHoveredHandle] = useState<HandleType | null>(null)
 
     const handlers = useSelectionOverlayHandlers({
       ref,
@@ -98,7 +96,7 @@ export const SelectionOverlay = forwardRef<SelectionOverlayHandle, SelectionOver
     const badgeWidth =
       Math.round(sizeText.length * 8) + (badgeText.length > sizeText.length ? label!.length * 12 + 6 : 0) + 12
 
-    const borderCursor = hoveredHandle ? 'default' : 'move'
+    const borderCursor = 'move'
 
     return (
       <SelectionOverlayView
@@ -114,10 +112,6 @@ export const SelectionOverlay = forwardRef<SelectionOverlayHandle, SelectionOver
         borderCursor={borderCursor}
         borderGroupRef={borderGroupRef}
         onBorderMouseDown={handlers.onBorderMouseDown}
-        onHandleDown={function (type, e) {
-          handlers.onHandleDown(type, e, selection)
-        }}
-        onHoverHandle={setHoveredHandle}
       />
     )
   }

@@ -1,17 +1,17 @@
 import type Konva from 'konva'
 
-/** 四角 L 手柄（iOS 玻璃质感 + 直角，非圆角） */
+/** 四角手柄（白色圆角小方块，hover 描边高亮） */
 type CornerKind = 'nw' | 'ne' | 'se' | 'sw'
 
-/** L 臂长 */
-const CORNER_ARM = 14
-/** L 描边厚度 */
-const CORNER_STROKE = 4.5
+/** Transformer 锚点圆点半径 */
+const CORNER_DOT_RADIUS = 4.5
 /**
  * Transformer 锚点命中区。
  * Konva 默认 offset = size/2，节点 position 落在角点上。
  */
 const ANCHOR_SIZE = 32
+/** 选区四角手柄命中区（远大于视觉，降低拖拽误触成本） */
+const CORNER_HIT = 40
 /** 旋转手柄视觉直径（小于四角 L，避免抢视觉） */
 const ROTATE_ANCHOR_SIZE = 12
 /** 旋转手柄命中区（略大于视觉，好拖） */
@@ -23,71 +23,54 @@ const GLASS_BODY = 'rgba(255, 255, 255, 0.72)'
 const GLASS_EDGE = 'rgba(255, 255, 255, 0.95)'
 const GLASS_SHADOW = 'rgba(0, 0, 0, 0.32)'
 
+/** 锚点主体：白色 + 柔和描边，深浅背景下都清晰 */
+const HANDLE_BODY = 'rgba(255, 255, 255, 0.98)'
+const HANDLE_EDGE = 'rgba(0, 0, 0, 0.4)'
+
 /** 选区 / Transformer 边框 */
 const BORDER_STROKE = 'rgba(255, 255, 255, 0.85)'
 const BORDER_WIDTH = 1.5
 
 /** 边中点短条 */
-const EDGE_LEN = 16
-const EDGE_THICK = 4
+const EDGE_LEN = 20
+const EDGE_THICK = 5
+/** 边中点手柄命中区（比视觉大，好抓） */
+const EDGE_HIT_W = 36
+const EDGE_HIT_H = 20
 
-/**
- * 直角 L 路径（原点 = 角点）。lineJoin 用 miter，不要 round。
- */
-function strokeSharpCornerL(ctx: Konva.Context, corner: CornerKind, arm = CORNER_ARM) {
-  ctx.beginPath()
-  switch (corner) {
-    case 'nw':
-      ctx.moveTo(arm, 0)
-      ctx.lineTo(0, 0)
-      ctx.lineTo(0, arm)
-      break
-    case 'ne':
-      ctx.moveTo(-arm, 0)
-      ctx.lineTo(0, 0)
-      ctx.lineTo(0, arm)
-      break
-    case 'se':
-      ctx.moveTo(-arm, 0)
-      ctx.lineTo(0, 0)
-      ctx.lineTo(0, -arm)
-      break
-    case 'sw':
-      ctx.moveTo(arm, 0)
-      ctx.lineTo(0, 0)
-      ctx.lineTo(0, -arm)
-      break
-  }
+interface CornerDotOptions {
+  radius?: number
+  edgeWidth?: number
+  body?: string
+  edge?: string
 }
 
-/** 玻璃质感直角 L：阴影 → 主体 → 亮边 */
-function paintSharpGlassL(
-  ctx: Konva.Context,
-  corner: CornerKind,
-  arm = CORNER_ARM,
-  stroke = CORNER_STROKE
-) {
-  ctx.save()
-  ctx.lineCap = 'butt'
-  ctx.lineJoin = 'miter'
-  ctx.miterLimit = 4
+/**
+ * 白色圆点手柄：白底 + 深色描边 + 投影，中心落在选区角点 / 锚点上。
+ * hover 外圈提示环由调用方另行绘制。
+ */
+function paintCornerDot(ctx: Konva.Context, opts: CornerDotOptions = {}) {
+  const radius = opts.radius ?? CORNER_DOT_RADIUS
+  const edgeWidth = opts.edgeWidth ?? 1.5
+  const body = opts.body ?? HANDLE_BODY
+  const edge = opts.edge ?? HANDLE_EDGE
 
+  ctx.save()
   ctx.shadowColor = GLASS_SHADOW
-  ctx.shadowBlur = 5
+  ctx.shadowBlur = 4
   ctx.shadowOffsetY = 1
-  ctx.strokeStyle = GLASS_BODY
-  ctx.lineWidth = stroke
-  strokeSharpCornerL(ctx, corner, arm)
-  ctx.stroke()
+  ctx.beginPath()
+  ctx.arc(0, 0, radius, 0, Math.PI * 2)
+  ctx.closePath()
+  ctx.fillStyle = body
+  ctx.fill()
 
   ctx.shadowColor = 'transparent'
   ctx.shadowBlur = 0
   ctx.shadowOffsetY = 0
-  ctx.strokeStyle = GLASS_EDGE
-  ctx.lineWidth = Math.max(1, stroke * 0.3)
-  strokeSharpCornerL(ctx, corner, arm)
+  ctx.lineWidth = edgeWidth
+  ctx.strokeStyle = edge
   ctx.stroke()
-
   ctx.restore()
 }
 
@@ -163,7 +146,7 @@ function rotateAnchor(anchor: Konva.Rect) {
 }
 
 /**
- * Transformer `anchorStyleFunc`：四角直角玻璃 L，旋转为小号玻璃圆钮。
+ * Transformer `anchorStyleFunc`：四角白色圆点，旋转为小号圆钮。
  * 须 fillEnabled，否则 hit 画布无写入、无法拖拽。
  */
 function cornerAnchor(anchor: Konva.Rect) {
@@ -194,7 +177,7 @@ function cornerAnchor(anchor: Konva.Rect) {
   anchor.sceneFunc(function (ctx) {
     ctx.save()
     ctx.translate(size / 2, size / 2)
-    paintSharpGlassL(ctx, corner)
+    paintCornerDot(ctx)
     ctx.restore()
   })
 
@@ -256,17 +239,21 @@ export {
   ANCHOR_SIZE,
   BORDER_STROKE,
   BORDER_WIDTH,
-  CORNER_ARM,
-  CORNER_STROKE,
+  CORNER_DOT_RADIUS,
+  CORNER_HIT,
+  EDGE_HIT_H,
+  EDGE_HIT_W,
   EDGE_LEN,
   EDGE_THICK,
   GLASS_BODY,
   GLASS_EDGE,
+  HANDLE_BODY,
+  HANDLE_EDGE,
   ROTATE_OFFSET,
   findCornerOrigin,
   findEdgeHandleBox,
-  paintSharpGlassL,
+  paintCornerDot,
   cornerAnchor
 }
 
-export type { CornerKind }
+export type { CornerDotOptions, CornerKind }

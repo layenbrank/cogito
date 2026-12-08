@@ -3,33 +3,9 @@ import type Konva from 'konva'
 import type { RefObject } from 'react'
 
 import {
-  ANCHOR_SIZE,
   BORDER_STROKE,
-  BORDER_WIDTH,
-  CORNER_ARM,
-  CORNER_STROKE,
-  GLASS_BODY,
-  GLASS_EDGE,
-  findCornerOrigin,
-  findEdgeHandleBox,
-  paintSharpGlassL,
-  type CornerKind
+  BORDER_WIDTH
 } from '@/features/capture/components/corner-handle'
-import type { HandleType } from '@/features/capture/components/selection-clamp'
-
-const CORNER_HANDLES: CornerKind[] = ['nw', 'ne', 'se', 'sw']
-const EDGE_HANDLES: Array<'n' | 'e' | 's' | 'w'> = ['n', 'e', 's', 'w']
-
-const HANDLE_CURSORS: Record<HandleType, string> = {
-  nw: 'nwse-resize',
-  n: 'ns-resize',
-  ne: 'nesw-resize',
-  e: 'ew-resize',
-  se: 'nwse-resize',
-  s: 'ns-resize',
-  sw: 'nesw-resize',
-  w: 'ew-resize'
-}
 
 interface SelectionOverlayViewProps {
   embedded: boolean
@@ -44,8 +20,6 @@ interface SelectionOverlayViewProps {
   borderCursor: string
   borderGroupRef: RefObject<Konva.Group | null>
   onBorderMouseDown: (e: Konva.KonvaEventObject<MouseEvent>) => void
-  onHandleDown: (type: HandleType, e: Konva.KonvaEventObject<MouseEvent>) => void
-  onHoverHandle: (type: HandleType | null) => void
 }
 
 function SelectionDimOnly(props: {
@@ -72,7 +46,6 @@ function SelectionDimOnly(props: {
 function SelectionOverlayView(props: SelectionOverlayViewProps) {
   const Shell = props.embedded ? Group : Layer
   const { x, y, w, h } = props.selection
-  const hit = ANCHOR_SIZE
 
   return (
     <Shell listening={!props.isSelecting} name="selection-overlay-layer">
@@ -93,8 +66,8 @@ function SelectionOverlayView(props: SelectionOverlayViewProps) {
         <Rect
           width={w}
           height={h}
-          fill="transparent"
-          stroke="transparent"
+          fill="rgba(255, 255, 255, 0.01)"
+          stroke="rgba(255, 255, 255, 0.01)"
           strokeWidth={10}
           listening={props.rectInteractive}
           draggable={false}
@@ -128,70 +101,6 @@ function SelectionOverlayView(props: SelectionOverlayViewProps) {
             fill="#ffffff"
           />
         </Group>
-
-        {!props.isSelecting &&
-          CORNER_HANDLES.map(function (corner) {
-            const origin = findCornerOrigin(corner, w, h)
-            return (
-              <Group key={corner} x={origin.x} y={origin.y}>
-                <Shape
-                  listening={false}
-                  perfectDrawEnabled={false}
-                  sceneFunc={function (ctx) {
-                    paintSharpGlassL(ctx, corner, CORNER_ARM, CORNER_STROKE)
-                  }}
-                />
-                <Rect
-                  x={-hit / 2}
-                  y={-hit / 2}
-                  width={hit}
-                  height={hit}
-                  fill="transparent"
-                  cursor={HANDLE_CURSORS[corner]}
-                  onMouseDown={function (e) {
-                    props.onHandleDown(corner, e)
-                  }}
-                  onMouseEnter={function () {
-                    props.onHoverHandle(corner)
-                  }}
-                  onMouseLeave={function () {
-                    props.onHoverHandle(null)
-                  }}
-                />
-              </Group>
-            )
-          })}
-
-        {!props.isSelecting &&
-          EDGE_HANDLES.map(function (type) {
-            const box = findEdgeHandleBox(type, w, h)
-            return (
-              <Rect
-                key={type}
-                x={box.x}
-                y={box.y}
-                width={box.width}
-                height={box.height}
-                cornerRadius={0}
-                fill={GLASS_BODY}
-                stroke={GLASS_EDGE}
-                strokeWidth={0.75}
-                shadowColor="rgba(0, 0, 0, 0.28)"
-                shadowBlur={3}
-                shadowOffsetY={1}
-                cursor={HANDLE_CURSORS[type]}
-                onMouseDown={function (e) {
-                  props.onHandleDown(type, e)
-                }}
-                onMouseEnter={function () {
-                  props.onHoverHandle(type)
-                }}
-                onMouseLeave={function () {
-                  props.onHoverHandle(null)
-                }}
-              />
-            )
-          })}
       </Group>
     </Shell>
   )

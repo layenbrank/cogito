@@ -1,0 +1,79 @@
+/* 手柄覆盖层：整层不接收事件，只有手柄本身可交互 */
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.handle {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  pointer-events: auto;
+  background: transparent;
+}
+
+/* 视觉：白色圆角小方块，中心对准角点/边中点 */
+.handle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  transform: translate(-50%, -50%);
+  border-radius: 2.5px;
+  background: rgba(255, 255, 255, 0.98);
+  border: 1px solid rgba(0, 0, 0, 0.4);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+/* 边中点：短条，区分四角方块 */
+.handle[data-corner='false'][data-type='n']::after,
+.handle[data-corner='false'][data-type='s']::after {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.handle[data-corner='false'][data-type='e']::after,
+.handle[data-corner='false'][data-type='w']::after {
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+}
+
+/* 全部为「调整大小」箭头：四角对角、边中点正交 */
+.handle[data-type='nw'],
+.handle[data-type='se'] {
+  cursor: nwse-resize;
+}
+
+.handle[data-type='ne'],
+.handle[data-type='sw'] {
+  cursor: nesw-resize;
+}
+
+.handle[data-type='n'],
+.handle[data-type='s'] {
+  cursor: ns-resize;
+}
+
+.handle[data-type='e'],
+.handle[data-type='w'] {
+  cursor: ew-resize;
+}
+
+/* hover / 拖拽高亮：描边转主题蓝，不改变尺寸 */
+.handle:hover::after,
+.handle[data-dragging='true']::after {
+  border-color: #3b82f6;
+  border-width: 1.5px;
+  box-shadow: 0 1px 4px rgba(59, 130, 246, 0.35);
+}
