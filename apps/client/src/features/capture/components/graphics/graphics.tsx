@@ -68,7 +68,9 @@ const PIXELATE_FILTERS: Filter[] = [Konva.Filters.Pixelate]
 /** 聚光灯遮罩颜色（半透明黑色） */
 const DIM_FILL = 'rgba(0, 0, 0, 0.55)'
 /** 最小命中检测宽度（px），让细线条更容易被点击/拖拽 */
-const MIN_HIT_WIDTH = 15
+const MIN_HIT_WIDTH = 10
+/** 无自然命中面的区域型图形（滤镜/文字）：需要额外的透明命中块才能点选/拖拽 */
+const AREA_HIT_TYPES = new Set<GraphicsEnum>(['mosaic', 'blur', 'text'])
 /** 荧光笔默认颜色（仅在调色板未给出时回退） */
 const HIGHLIGHT_COLOR = '#FFE600'
 /** 荧光笔默认描边宽度（px） */
@@ -559,7 +561,7 @@ export default function Graphics(props: GraphicsProps & InteractiveProps) {
       annotationLocked={isLocked}
       // 锁定仍 listening：右键能选中（取消群组等）；左键在 onMouseDown 穿透
       listening={interactive === true}
-      opacity={isLocked ? 0.85 : 1}
+      opacity={isEditing ? 0 : isLocked ? 0.85 : 1}
       onMouseDown={handleMouseDown}
       onClick={handleSelect}
       onTap={handleSelect}
@@ -568,6 +570,17 @@ export default function Graphics(props: GraphicsProps & InteractiveProps) {
       onDragStart={handleDragStart}
       onDragMove={handleDragMove}
       onDragEnd={handleDragEnd}>
+      {(isSelected || AREA_HIT_TYPES.has(graphicsProps.type)) && localBounds && (
+        <Rect
+          x={localBounds.x}
+          y={localBounds.y}
+          width={localBounds.w}
+          height={localBounds.h}
+          fill="rgba(0, 0, 0, 0.001)"
+          listening={interactive === true}
+          perfectDrawEnabled={false}
+        />
+      )}
       <Renderer {...graphicsProps} />
       {isSelected && !isEditing && !hideSelectFrame && localBounds && (
         <Rect

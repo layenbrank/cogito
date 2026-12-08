@@ -27,8 +27,8 @@ interface AnnotationProps {
   /** 裁剪选区：不为空时，标注层会裁剪到该区域内 */
   clipRect: { x: number; y: number; w: number; h: number } | null
   onSelect: (id: string | null, options?: { additive?: boolean }) => void
-  /** 橡皮筋多选结果（可为空数组表示失焦） */
-  onSelectMany?: (ids: string[]) => void
+  /** 橡皮筋多选结果；additive（Shift）并入已有选中，空数组 = 什么都没框到 */
+  onSelectMany?: (ids: string[], options?: { additive?: boolean }) => void
   onChange: (next: GraphicsProps, options?: { history?: boolean }) => void
   /** 多节点 Transform 结束批量回写 */
   onBatchChange?: (nexts: GraphicsProps[]) => void

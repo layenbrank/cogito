@@ -1,12 +1,5 @@
 import type Konva from 'konva'
-import {
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-  type Ref
-} from 'react'
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import type { KonvaNodeEvents } from 'react-konva'
 
 import type { GraphicsProps } from '@/features/capture/components/graphics/types'
@@ -30,7 +23,7 @@ interface AnnotationControllerProps {
   sourceImage: HTMLImageElement | null
   clipRect: { x: number; y: number; w: number; h: number } | null
   onSelect: (id: string | null, options?: { additive?: boolean }) => void
-  onSelectMany?: (ids: string[]) => void
+  onSelectMany?: (ids: string[], options?: { additive?: boolean }) => void
   onChange: (next: GraphicsProps, options?: { history?: boolean }) => void
   onBatchChange?: (nexts: GraphicsProps[]) => void
   onRelease: KonvaNodeEvents['onMouseUp']
@@ -49,10 +42,7 @@ interface AnnotationHandle {
   startEditing(id: string, initialText?: string): void
 }
 
-function useAnnotationController(
-  props: AnnotationControllerProps,
-  ref: Ref<AnnotationHandle>
-) {
+function useAnnotationController(props: AnnotationControllerProps, ref: Ref<AnnotationHandle>) {
   const {
     annotations,
     clipRect,
@@ -201,6 +191,12 @@ function useAnnotationController(
         tr.getLayer()?.batchDraw()
         return
       }
+      // 工具激活（正在连续绘制）时不挂变换手柄：手柄会挡住下一次起笔
+      if (graphicsActive) {
+        tr.nodes([])
+        tr.getLayer()?.batchDraw()
+        return
+      }
       if (selectedIDs.length === 0) {
         tr.nodes([])
         tr.getLayer()?.batchDraw()
@@ -221,7 +217,7 @@ function useAnnotationController(
       tr.nodes(nodes)
       tr.getLayer()?.batchDraw()
     },
-    [selectedIDs, annotationsById, editingID]
+    [selectedIDs, annotationsById, editingID, graphicsActive]
   )
 
   const handlers = useAnnotationHandlers({

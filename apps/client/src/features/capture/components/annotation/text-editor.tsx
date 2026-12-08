@@ -64,8 +64,9 @@ function TextEditor(props: TextEditorProps) {
         const containerRect = stage.container().getBoundingClientRect()
         const absPos = textNode.absolutePosition()
         const fontSize = annotation.fontSize ?? 16
-        const textWidth = textNode.width() || 80
-        const textHeight = fontSize * 1.4
+        // 真实字形尺寸：getTextWidth/getHeight 才是渲染宽高（width() 对自动宽度返回 0）
+        const textWidth = Number(textNode.getTextWidth()) || 80
+        const textHeight = Number(textNode.getHeight()) || fontSize * 1.4
 
         onUpdateLayout({
           color: annotation.color,
@@ -73,18 +74,19 @@ function TextEditor(props: TextEditorProps) {
             position: 'fixed',
             left: `${containerRect.left + absPos.x}px`,
             top: `${containerRect.top + absPos.y}px`,
-            minWidth: `${Math.max(textWidth, 80)}px`,
+            width: `${Math.max(textWidth + 2, 40)}px`,
             minHeight: `${textHeight}px`,
             margin: 0,
-            padding: '2px 4px',
+            padding: 0,
             fontSize: `${fontSize}px`,
-            lineHeight: 1.2,
+            lineHeight: 1,
             fontFamily: 'sans-serif',
             color: annotation.color,
-            background: 'rgba(255, 255, 255, 0.92)',
-            border: '1px dashed #4080ff',
+            background: 'transparent',
+            border: '1px dashed rgba(64, 128, 255, 0.55)',
             outline: 'none',
-            resize: 'both',
+            resize: 'none',
+            overflow: 'hidden',
             boxSizing: 'border-box',
             zIndex: 10000
           }

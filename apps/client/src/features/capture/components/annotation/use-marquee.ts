@@ -23,7 +23,9 @@ interface UseAnnotationMarqueeOptions {
   annotationsRef: RefObject<GraphicsProps[]>
   clipRectRef: RefObject<{ x: number; y: number; w: number; h: number } | null>
   onSelectRef: RefObject<(id: string | null, options?: { additive?: boolean }) => void>
-  onSelectManyRef: RefObject<((ids: string[]) => void) | undefined>
+  onSelectManyRef: RefObject<
+    ((ids: string[], options?: { additive?: boolean }) => void) | undefined
+  >
 }
 
 interface AnnotationMarqueeApi {
@@ -35,7 +37,7 @@ interface AnnotationMarqueeApi {
 
 interface MarqueeHandlers {
   move: (native: MouseEvent) => void
-  up: () => void
+  up: (native: MouseEvent) => void
 }
 
 function useAnnotationMarquee(options: UseAnnotationMarqueeOptions): AnnotationMarqueeApi {
@@ -87,7 +89,7 @@ function useAnnotationMarquee(options: UseAnnotationMarqueeOptions): AnnotationM
         marqueeBoxRef.current = box
         updateMarqueeBox(box)
       },
-      up() {
+      up(native: MouseEvent) {
         const current = optionsRef.current
         if (!marqueeStartRef.current) return
         marqueeStartRef.current = null
@@ -96,8 +98,9 @@ function useAnnotationMarquee(options: UseAnnotationMarqueeOptions): AnnotationM
         const box = marqueeBoxRef.current
         marqueeBoxRef.current = null
         updateMarqueeBox(null)
-        const diag = box ? Math.hypot(box.w, box.h) : 0
-        if (!box || diag < MIN_MARQUEE_PX) return
+        if (!box) return
+        // 未达框选阈值 = 误触，什么都不做（失焦由 use-handlers 的点击判定负责）
+        if (Math.hypot(box.w, box.h) < MIN_MARQUEE_PX) return
         const ids = findMarqueeHitIDs(
           current.annotationsRef.current,
           box,
@@ -107,11 +110,10 @@ function useAnnotationMarquee(options: UseAnnotationMarqueeOptions): AnnotationM
         window.setTimeout(function () {
           ignoreSelectClickRef.current = false
         }, 0)
+        // 框选结果：普通替换、Shift 并入（use-capture-actions.handleSelectMany）
         if (current.onSelectManyRef.current) {
-          current.onSelectManyRef.current(ids)
-        } else if (ids.length === 0) {
-          current.onSelectRef.current(null)
-        } else {
+          current.onSelectManyRef.current(ids, { additive: native.shiftKey === true })
+        } else if (ids.length > 0) {
           current.onSelectRef.current(ids[ids.length - 1] ?? null)
         }
       }

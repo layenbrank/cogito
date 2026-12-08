@@ -1,5 +1,5 @@
 import { clsx } from 'clsx'
-import type { CSSProperties, RefObject } from 'react'
+import { useState, type CSSProperties, type RefObject } from 'react'
 
 import { copyText } from '@/features/capture/clipboard'
 import { CaptureErrorSurface, CaptureLoadingMask } from '@/features/capture/capture-status'
@@ -9,6 +9,7 @@ import Magnifier from '@/features/capture/components/magnifier'
 import { OcrSurface } from '@/features/capture/components/ocr-surface'
 import { OcrTextOverlay } from '@/features/capture/components/ocr-text-overlay'
 import { LongCaptureBar } from '@/features/capture/components/long-capture-bar'
+import { SelectionHandles } from '@/features/capture/components/selection-handles'
 import Utility from '@/features/capture/components/utility'
 import type { useCaptureActions } from '@/features/capture/use-capture-actions'
 import type { Phase } from '@/features/capture/use-capture-stage'
@@ -59,6 +60,8 @@ interface CaptureStageViewProps {
   actions: CaptureActions
   onUpdateSelection: (selection: { x: number; y: number; w: number; h: number } | null) => void
   phase: Phase
+  /** 框选拖拽中（用于隐藏放大镜） */
+  stageDragging: boolean
   hoverLabel: string | undefined
   graphics: GraphicsEnum | null
   canRedo: boolean
@@ -94,11 +97,15 @@ interface CaptureStageViewProps {
 
 function CaptureStageView(props: CaptureStageViewProps) {
   const onClose = props.onClose ?? function () {}
+  /** 正在拖手柄调选区（用于临时隐藏工具栏，避免压住手柄） */
+  const [resizing, setResizing] = useState(false)
 
   // 长截屏采集/拼接/完成态：藏掉冻结帧与工具栏，只保留底部控制条（overlay 已穿透）
   if (props.longCapture.state !== 'idle') {
     return (
-      <div className={styles.capture} style={workAreaVars(props.workArea)}>
+      <div
+        className={styles.capture}
+        style={workAreaVars(props.workArea)}>
         <LongCaptureBar
           state={props.longCapture.state}
           frames={props.longCapture.frames}
@@ -137,7 +144,8 @@ function CaptureStageView(props: CaptureStageViewProps) {
               onClose={onClose}
               onMove={props.handleMove}
               onWheel={function (event) {
-                if (props.handleWheel(event.evt.deltaY, event.evt.shiftKey)) event.evt.preventDefault()
+                if (props.handleWheel(event.evt.deltaY, event.evt.shiftKey))
+                  event.evt.preventDefault()
               }}
               clipRect={props.selection}
               onPress={props.handlePress}
@@ -146,7 +154,11 @@ function CaptureStageView(props: CaptureStageViewProps) {
               annotations={props.annotations}
               sourceImage={props.sourceImage}
               onRelease={props.handleRelease}
-              onSelect={props.actions.handleSelect}
+              onSelect={function (id, options) {
+                props.actions.handleSelect(id, options)
+                // 工具激活时轻点已有标注：选中它并退出工具，进入可编辑态
+                if (id && props.graphics) props.actions.handleUpdateGraphics(null)
+              }}
               onSelectMany={props.actions.handleSelectMany}
               interactive={props.captureStatus === 'ready'}
               onChange={props.actions.handleAnnotationChange}
@@ -163,14 +175,24 @@ function CaptureStageView(props: CaptureStageViewProps) {
             />
           </div>
 
+          <SelectionHandles
+            selection={props.phase === 'selecting' ? null : props.selection}
+            visible={props.captureStatus === 'ready'}
+            onUpdateSelection={props.onUpdateSelection}
+            onDraggingChange={setResizing}
+          />
+
           <Magnifier
             sourceImage={props.sourceImage}
-            visible={props.phase === 'selecting' && props.captureStatus === 'ready'}
+            visible={
+              props.phase === 'selecting' && props.captureStatus === 'ready' && !props.stageDragging
+            }
             onClose={onClose}
           />
 
           {props.captureStatus === 'ready' && (
             <Utility
+              hidden={resizing}
               color={props.color}
               filled={props.filled}
               canRedo={props.canRedo}

@@ -137,6 +137,10 @@ function AnnotationStage(props: AnnotationStageProps) {
     [hasClip, clipX, clipY, clipW, clipH]
   )
 
+  // 文字只允许移动/旋转：四角自由缩放会拉伸字形
+  const selectionIsText =
+    selectedIDs.length === 1 && annotationsById.get(selectedIDs[0] ?? '')?.type === 'text'
+
   return (
     <CanvasStage
       konvaStageRef={stageRef}
@@ -326,7 +330,9 @@ function AnnotationStage(props: AnnotationStageProps) {
             rotateAnchorOffset={ROTATE_OFFSET}
             rotationSnaps={[0, 90, 180, 270]}
             rotationSnapTolerance={15}
-            enabledAnchors={['top-left', 'top-right', 'bottom-left', 'bottom-right']}
+            enabledAnchors={
+              selectionIsText ? [] : ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+            }
             ignoreStroke={true}
             keepRatio={false}
             flipEnabled={false}

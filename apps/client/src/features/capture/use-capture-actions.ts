@@ -113,6 +113,8 @@ function useCaptureActions(input: CaptureActionsInput) {
     input.onUpdateGraphics(next)
     if (next) {
       input.onUpdatePhase('annotating')
+      // 进工具清空选中：工具激活期间不挂变换手柄（见 use-controller），
+      // 旧选中留着只会在退出工具时突然冒出一堆多选
       commitSelection([])
       return
     }
@@ -141,16 +143,14 @@ function useCaptureActions(input: CaptureActionsInput) {
     syncToolbarFromAnnotation(current)
   }
 
-  function handleSelectMany(ids: string[]) {
-    if (ids.length === 0) {
-      commitSelection([])
-      return
-    }
-    const expanded = expandSelectionIDs(ids, input.annotations)
-    if (expanded.length === 0) {
-      commitSelection([])
-      return
-    }
+  function handleSelectMany(ids: string[], options?: { additive?: boolean }) {
+    const additive = options?.additive === true
+    // 普通框选替换选中，Shift 框选并入；什么都没框到时保持原选中不动
+    const merged = additive ? [...input.selectedIDs, ...ids] : ids
+    if (merged.length === 0) return
+
+    const expanded = expandSelectionIDs(merged, input.annotations)
+    if (expanded.length === 0) return
     commitSelection(expanded)
     const primaryID = expanded[expanded.length - 1]
     const current = primaryID

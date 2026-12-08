@@ -57,7 +57,11 @@ interface UseCaptureStageOptions {
   onUpdateAnnotations: Dispatch<SetStateAction<GraphicsProps[]>>
   onUpdateSelection: Dispatch<SetStateAction<Selection>>
   onUpdatePhase: (phase: Phase) => void
-  commitHistory: (next: GraphicsProps[]) => void
+  commitHistory: (next: GraphicsProps[], selectedIDs?: string[]) => void
+  /** 框选拖拽开始/结束（用于框选时隐藏放大镜等浮层） */
+  onDraggingChange?: (dragging: boolean) => void
+  /** 新建（单发工具）图形完成后的回调：上层据此自动选中刚画好的图形 */
+  onCreated?: (id: string) => void
 }
 
 interface CaptureStageApi {
@@ -315,15 +319,15 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
 
     if (options.phase === 'editing') return
 
-    const clickedOnEmpty = event.target === event.target.getStage()
-    if (options.phase === 'annotating' && !clickedOnEmpty) return
-
-    // 按下即停掉探测：穿透会让拖拽丢事件
+    // 工具激活时任意位置都能起笔（含已有标注内部）：
+    // - 拖拽 = 画新图形（连续画）
+    // - 轻点已有标注 = 选中它（由标注层 click 处理并退出工具）
     probeRef.current?.cancel()
 
     isPressedRef.current = true
     beginRef.current = pt
     isDraggingRef.current = true
+    if (options.phase === 'selecting') options.onDraggingChange?.(true)
     hasMovedRef.current = false
     panOffsetRef.current = { x: 0, y: 0 }
     panLastRef.current = null
@@ -393,6 +397,7 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
       if (event.evt.buttons === 0) {
         // 按下后拖到窗外松开：收不到 mouseup，这里兜底取消
         isDraggingRef.current = false
+        options.onDraggingChange?.(false)
         isPressedRef.current = false
         cancelledRef.current = true
         cancelScheduledSelection()
@@ -475,6 +480,7 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
     const pressed = isPressedRef.current
     const moved = hasMovedRef.current
     isPressedRef.current = false
+    if (options.phase === 'selecting') options.onDraggingChange?.(false)
     isDraggingRef.current = false
     cancelledRef.current = false
     hasMovedRef.current = false
@@ -548,7 +554,12 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
         }
       })
       options.onUpdateAnnotations(next)
-      options.commitHistory(next)
+      const isMultiPoint = options.graphics ? MULTI_POINT_GRAPHICS.has(options.graphics) : false
+      // 单发工具画完即选中（可移动）；画笔/荧光笔保持连续，不抢选中
+      options.commitHistory(next, isMultiPoint ? [] : [draftID])
+      if (!isMultiPoint) {
+        options.onCreated?.(draftID)
+      }
       if (isSinglePoint && options.graphics === 'text') {
         options.annotationRef.current?.startEditing(draftID, '')
       }
@@ -663,6 +674,7 @@ function useCaptureStage(options: UseCaptureStageOptions): CaptureStageApi {
 
   function resetDragState() {
     isDraggingRef.current = false
+    options.onDraggingChange?.(false)
     isPressedRef.current = false
     cancelledRef.current = false
     hasMovedRef.current = false

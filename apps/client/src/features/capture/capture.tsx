@@ -44,6 +44,8 @@ function Capture(props: CaptureProps = {}) {
     w: number
     h: number
   } | null>(null)
+  /** 框选拖拽中（用于拖拽时隐藏放大镜等浮层） */
+  const [stageDragging, onUpdateStageDragging] = useState(false)
   /**
    * 标注默认样式从设置层取初值。组件随截屏态挂载/卸载，硬编码默认值就会变成
    * 「每次截屏都要重新调颜色」——所以初值必须是持久层里那份。
@@ -144,7 +146,12 @@ function Capture(props: CaptureProps = {}) {
       onUpdateAnnotations,
       onUpdateSelection,
       onUpdatePhase,
-      commitHistory
+      commitHistory,
+      onDraggingChange: onUpdateStageDragging,
+      onCreated: function () {
+        // 画完不退出工具、也不强制选中：保持当前工具可以连续画多个。
+        // 想编辑某个标注：轻点它（工具激活时轻点 = 选中并退出工具）。
+      }
     })
 
   /**
@@ -317,6 +324,7 @@ function Capture(props: CaptureProps = {}) {
         workArea={workArea}
         actions={actions}
         onUpdateSelection={onUpdateSelection}
+        stageDragging={stageDragging}
         phase={phase}
         hoverLabel={hoverLabel}
         graphics={graphics}

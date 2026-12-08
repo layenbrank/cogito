@@ -1,5 +1,5 @@
 import type Konva from 'konva'
-import type { RefObject } from 'react'
+import { useRef, type RefObject } from 'react'
 
 import {
   clampPointToClip,
@@ -55,6 +55,11 @@ interface UseAnnotationHandlersInput {
 }
 
 function useAnnotationHandlers(input: UseAnnotationHandlersInput) {
+  /** 有选中时空白处按下的起点：松手无位移才算「点空白」→ 失焦 */
+  const pendingEmptyPressRef = useRef<{ x: number; y: number } | null>(null)
+  /** 工具激活时一次按下的起点：区分「拖拽画图」与「轻点选中」 */
+  const toolPressOriginRef = useRef<{ x: number; y: number } | null>(null)
+
   function handleTransformerEnd() {
     const tr = input.transformerRef.current
     if (!tr) return
@@ -110,7 +115,7 @@ function useAnnotationHandlers(input: UseAnnotationHandlersInput) {
   function handleEditCommit(value: string) {
     const id = input.editingID
     input.setEditingID(null)
-    input.onSelect(null)
+    input.onSelect(id)
     if (!id) return
     if (value === input.originalText) return
     const annotation = input.annotations.find(function (a) {
@@ -137,6 +142,31 @@ function useAnnotationHandlers(input: UseAnnotationHandlersInput) {
 
   function handleStageMouseUp(event: Konva.KonvaEventObject<MouseEvent>) {
     input.selectionOverlayRef.current?.handleStageMouseUp()
+
+    // 拖拽画图结束：屏蔽随后由 Konva 合成的 click，避免刚画完就误选中旧标注
+    const origin = toolPressOriginRef.current
+    toolPressOriginRef.current = null
+    if (origin && input.graphicsActive) {
+      const toolStage = input.stageRef.current ?? event.target.getStage()
+      const toolPt = toolStage?.getPointerPosition()
+      if (toolPt && (Math.abs(toolPt.x - origin.x) > 4 || Math.abs(toolPt.y - origin.y) > 4)) {
+        input.ignoreSelectClickRef.current = true
+        window.setTimeout(function () {
+          input.ignoreSelectClickRef.current = false
+        }, 0)
+      }
+    }
+
+    const pending = pendingEmptyPressRef.current
+    pendingEmptyPressRef.current = null
+    if (pending) {
+      const stage = input.stageRef.current ?? event.target.getStage()
+      const pt = stage?.getPointerPosition()
+      // 有位移就是「拖选区 / 拖空白」，绝不当成点击去失焦
+      if (pt && Math.abs(pt.x - pending.x) < 4 && Math.abs(pt.y - pending.y) < 4) {
+        input.onSelect(null)
+      }
+    }
     input.onRelease?.(event)
   }
 
@@ -148,35 +178,44 @@ function useAnnotationHandlers(input: UseAnnotationHandlersInput) {
 
     const blocked = isMarqueeBlockedTarget(event.target)
     const onSelected = isSelectedAnnotationTarget(event.target, input.selectedIDs, input.annotations)
+    const clickedOnEmpty = !findAnnotationNode(event.target)
+    const stage = input.stageRef.current ?? event.target.getStage()
+    const pt = stage?.getPointerPosition()
+    const hasSelection = input.selectedIDs.length > 0
+    const editingID = input.editingID
+
+    // 点空白关闭文字编辑框
+    if (input.interactive && clickedOnEmpty && !blocked && editingID) {
+      handleEditCancel()
+    }
+
+    // 有选中时点空白：记下起点，松手无位移才失焦（拖拽 / 框选不动已有选中）。
+    // Shift 点空白是「叠加点选」语义，不在这里失焦。
+    pendingEmptyPressRef.current =
+      pt &&
+      input.interactive &&
+      clickedOnEmpty &&
+      !blocked &&
+      hasSelection &&
+      !editingID &&
+      event.evt.shiftKey !== true
+        ? { x: pt.x, y: pt.y }
+        : null
+
+    // 工具激活：记下起点，松手时位移大 → 后面合成的 click 不当作「点选中」
+    toolPressOriginRef.current = input.graphicsActive && pt ? { x: pt.x, y: pt.y } : null
+
     const canMarquee =
       input.interactive &&
       input.phase !== 'selecting' &&
       !input.graphicsActive &&
       input.annotations.length > 0 &&
       !blocked &&
+      !editingID &&
       (!onSelected || event.evt.shiftKey === true)
 
-    if (canMarquee) {
-      const stage = input.stageRef.current ?? event.target.getStage()
-      const pt = stage?.getPointerPosition()
-      if (pt && stage) {
-        if (input.editingID) {
-          handleEditCancel()
-        }
-        input.beginMarquee(clampPointToClip(pt, input.clipRectRef.current))
-      }
-      input.onPress?.(event)
-      return
-    }
-
-    if (input.interactive && !input.graphicsActive) {
-      const clickedOnEmpty = !findAnnotationNode(event.target)
-      if (clickedOnEmpty && !blocked) {
-        if (input.editingID) {
-          handleEditCancel()
-        }
-        input.onSelect(null)
-      }
+    if (canMarquee && pt && stage) {
+      input.beginMarquee(clampPointToClip(pt, input.clipRectRef.current))
     }
     input.onPress?.(event)
   }

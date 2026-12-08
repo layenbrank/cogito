@@ -39,6 +39,8 @@ interface UtilityProps {
   onClose: () => void
   onRefresh: () => void
   onLongCapture: () => void
+  /** 正在拖拽/调选区：隐藏但不卸载，避免退场动画闪烁与误吞点击 */
+  hidden?: boolean
 }
 
 function Utility(props: UtilityProps) {
@@ -89,7 +91,7 @@ function Utility(props: UtilityProps) {
           style={{
             top: position.top,
             left: position.left,
-            pointerEvents: 'all'
+            pointerEvents: props.hidden ? 'none' : 'all'
           }}
           initial={{
             y: 6,
@@ -99,7 +101,7 @@ function Utility(props: UtilityProps) {
           animate={{
             y: 0,
             scale: 1,
-            opacity: 1
+            opacity: props.hidden ? 0 : 1
           }}
           exit={{
             y: 4,
