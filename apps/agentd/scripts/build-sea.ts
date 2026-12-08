@@ -103,17 +103,7 @@ function bundle(): void {
   console.log(`${LOG_PREFIX} 打包 dist/main.cjs`)
   execFileSync(
     process.execPath,
-    [
-      packageCli('rolldown', 'bin/cli.mjs'),
-      'src/main.ts',
-      '-o',
-      'dist/main.cjs',
-      '-f',
-      'cjs',
-      '--platform',
-      'node',
-      '--no-codeSplitting'
-    ],
+    [packageCli('rolldown', 'bin/cli.mjs'), '-c', 'rolldown.config.ts'],
     { cwd: AGENTD_DIR, stdio: 'inherit' }
   )
   if (!existsSync(BUNDLE)) throw new Error(`${LOG_PREFIX} 未生成 ${BUNDLE}`)

@@ -21,6 +21,6 @@
 
     "types": ["node"]
   },
-  "include": ["src", "scripts", "eslint.config.ts"],
+  "include": ["src", "scripts", "eslint.config.ts", "rolldown.config.ts"],
   "exclude": ["**/node_modules/**", "**/dist/**"]
 }
