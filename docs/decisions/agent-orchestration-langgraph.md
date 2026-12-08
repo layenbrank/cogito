@@ -167,7 +167,7 @@ goose 离开渲染侧后这条链断开。默认走「改为图内 subgraph」�
 | [`durable-execution-engine.md`](./durable-execution-engine.md) | 服务端可靠执行不变；本记录 §2.3 划清 checkpoint 的边界 |
 | [`approval-channel.md`](./approval-channel.md) | 服务端审批通道不变；桌面端闸门唯一性见 §3 |
 | [`security-boundary.md`](./security-boundary.md) | 记录过 `goose://status` 三态事件；该契约将同构替换为 `agentd://status`，实施时需同步修订 |
-| [`../../apps/client/src/features/agent/acp/session.ts`](../../apps/client/src/features/agent/acp/session.ts) | 现行桌面端会话控制器（迁移基线） |
+| [`../../apps/client/src/features/agent/port/session.ts`](../../apps/client/src/features/agent/port/session.ts) | 现行桌面端会话控制器（迁移基线） |
 | [`../../apps/service/src/orchestrations/agent.rs`](../../apps/service/src/orchestrations/agent.rs) | 服务端编排（边界参照物，不合并） |
 
 上游事实：

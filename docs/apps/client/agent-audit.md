@@ -126,7 +126,7 @@ F-013（模式两个真相，需产品定优先级）。
 | 缺陷 | 状态 | 落点 |
 | --- | --- | --- |
 | F-013 模式两个真相 | ✅ 已修（**快照优先**，见下） | `runThreadPrompt` 新增 `agentMode`（本轮模式，来自消息快照）；`resolveSessionMode(threadID, agentMode)`、`decideApprovalForThread(…, agentMode?)`、`isReadOnlySession(threadID, agentMode?)`、`findRunGooseMode(threadID, agentMode?)` 全链路认同一个值。`port/model.ts` 传 `runMode`，目标续跑传 `'goal'`，`ThreadSession.agentMode` 供 `resumeThreadRun` 用（用户中途切档不该把在跑的那轮判成拒绝），收尾清空 |
-| `truncated` 之后不重建 | ✅ 已修（R5-D3） | `POST /threads/:id/replay` → `session/load` 重放 → `kind:'replay'` 事件 → 客户端按 `messageId` **覆盖**正文（`ChatStreamEvent.replace`）。触发：本轮 `sync.truncated` 记意图、收尾后补；恢复订阅时立刻补；409/502 降为诊断（`agent.session.replay`）。前提实测与取舍见 [agent-r5-hardening.md](../decisions/agent-r5-hardening.md) D3 |
+| `truncated` 之后不重建 | ✅ 已修（R5-D3） | `POST /threads/:id/replay` → `session/load` 重放 → `kind:'replay'` 事件 → 客户端按 `messageId` **覆盖**正文（`ChatStreamEvent.replace`）。触发：本轮 `sync.truncated` 记意图、收尾后补；恢复订阅时立刻补；409/502 降为诊断（`agent.session.replay`）。前提实测与取舍见 [agent-r5-hardening.md](../../decisions/agent-r5-hardening.md) D3 |
 | `AGENTD_ALLOWED_ROOTS` 未注入真实根 | ⚠️ 决策：**不注入** | 见 0.6 |
 
 ### F-013「模式两个真相」的取舍
@@ -152,7 +152,7 @@ F-013（模式两个真相，需产品定优先级）。
 
 所以现在只把事实留清楚：`sync.truncated` 打一条带 thread id 的诊断告警（`agent.session.events`），
 用户的闭环是「重发一次」。可执行的回放方案（`POST /threads/:id/replay` → `session/load` → `replay` 事件）
-写在 [agent-r5-hardening.md](../decisions/agent-r5-hardening.md) D3，**前提已实测**
+写在 [agent-r5-hardening.md](../../decisions/agent-r5-hardening.md) D3，**前提已实测**
 （`messageId` 跨重放稳定、工具结果也重放、粒度按消息聚合，探针 `apps/agentd/scripts/probe-replay.ts`）。
 
 ### `AGENTD_ALLOWED_ROOTS` 不由 Tauri 注入

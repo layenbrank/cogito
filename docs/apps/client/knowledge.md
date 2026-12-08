@@ -5,7 +5,7 @@
 
 > 旧 RAG 路径（强制云端向量、待发布门禁作主流程）已退出 Wiki 主线。编辑器仍是 **TipTap**；对话仍是 **ACP dock**（不 fork llm_wiki 的 Milkdown / 内嵌 Chat Agent）。
 >
-> 2026-11 改版的设计取舍（为什么是 staging-only、一页一概念、两栏 + 抽屉、容器叫「空间」、Rust 为 type 唯一源……）见 [决策记录](../decisions/knowledge-wiki-editor-first.md) 。
+> 2026-11 改版的设计取舍（为什么是 staging-only、一页一概念、两栏 + 抽屉、容器 叫「空间」、Rust 为 type 唯一源……）见 [决策记录](../../decisions/knowledge-wiki-editor-first.md) 。
 
 ## 目录（每个 knowledge base 根下）
 

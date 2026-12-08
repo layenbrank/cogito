@@ -43,7 +43,7 @@ graph LR
 | R2 | 两端共用一份 run 状态机，修掉丢帧与假死 ✅ | F-008 / F-009 / F-011 / F-014 / F-029 | run-state-machine |
 | R3 | 删死代码、收敛重复实现、对齐文档 ✅ | F-025 / F-027 / F-031 / F-032 / F-033 | 全部 |
 | R4 | 目标/计划/后台轮与上下文估算 ✅ | F-015…F-024 / F-026 / F-030 / F-034 / F-037 / F-038 / F-013 | — |
-| R5 | 加固（不做终端沙箱；做回放通道 + cwd 可信侧约束的设计） | F-027 残余风险 | policy-enforcement / [r5-hardening](../decisions/agent-r5-hardening.md) |
+| R5 | 加固（不做终端沙箱；做回放通道 + cwd 可信侧约束的设计） | F-027 残余风险 | policy-enforcement / [r5-hardening](../../decisions/agent-r5-hardening.md) |
 
 ## R0 · 安全与崩溃（1–2 天）
 
@@ -53,7 +53,7 @@ graph LR
 - 新增内部写入路径（不经 `/goose/invoke`），只允许写 `never_allow`，写后使 `hardenedSessions` 失效；
 - `/goose/sessions/:id/config` 增加 `configId` 白名单；
 - 逐项评估 `session/close` / `session/load` 是否应暴露 → **结论**：`session/load` 只在
-  `POST /threads/:id/replay` 里用（见 [r5-hardening](../decisions/agent-r5-hardening.md) D3），不再当通用 passthrough；
+  `POST /threads/:id/replay` 里用（见 [r5-hardening](../../decisions/agent-r5-hardening.md) D3），不再当通用 passthrough；
   `session/close` 仍只由 agentd 内部（换 cwd / 换 MCP 指纹 / 关会话）调用。
 
 **验收**：单测断言该方法经 `/goose/invoke` 返回 404；集成测试断言写入 `never_allow` 后无法被公开路径撤销。
@@ -198,7 +198,7 @@ client 与 extension 同用例输出一致；`pnpm --filter @cogito/client exec 
 | `truncated` 正文重建 ✅ | **已修（R5-D3）**：`POST /threads/:id/replay` + `replay` 事件 + `ChatStreamEvent.replace`；服务端 5 例、协议 1 例、映射 3 例、适配器 3 例 | 缺段后正文/卡片能补回且不重复；409/502 不影响本轮 |
 | `AGENTD_ALLOWED_ROOTS` ⚠️ | **决定不注入**：渲染进程持有 token，静态根表换不来安全边界，还会误拒 home / 运行期新增工作区；任务目录下拉只列工作区内目录，本就没有越界输入 | 环境变量保留为托管部署开关；真约束进 R5 |
 
-## R5 · 加固（形状已定，见 [ADR](../decisions/agent-r5-hardening.md)）
+## R5 · 加固（形状已定，见 [ADR](../../decisions/agent-r5-hardening.md)）
 
 - **不做**「给可见终端套沙箱」：那等于砍掉产品承诺（用户自己的可见终端），风险已由审批 + 硬禁 + MCP 白名单覆盖；
 - `cwd` 约束若要做，只能在可信侧（Rust 独占 admin token + `PUT /admin/roots`），不在渲染进程声明的根表上做；

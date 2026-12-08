@@ -6,7 +6,7 @@
 > 结论：**闸门（等待 + 判定）放在 durable 编排里**，人的决定由 api 落台账后投进实例的
 > **邮箱**（`enqueue_event`），编排 `select` 「邮箱消息 vs 超时定时器」二者之一。
 
-> 这条 ADR 修正了 P9c 留下的一个说法：[`../apps/service/guide/agent-runtime.md`](../apps/service/guide/agent-runtime.md)
+> 这条 ADR 修正了 P9c 留下的一个说法：[`../../apps/service/guide/agent-runtime.md`](../../apps/service/guide/agent-runtime.md)
 > 当时写「将来要接写操作，durable 的 `raise_event` 已经具备承载能力」——**能力具备，但语义不对**，
 > 见 §2.2。落地在 P10a（cogito 侧审批闸门 + `agent_approval` 台账 + 审批接口），
 > compute 侧只负责「申报这次调用要人批」。P10b 补上第二条落地路径——**拿审批行换写令牌**，
@@ -139,7 +139,7 @@ P10a 走的是「编排拿到决定后**自己**执行」——适用 `memory_wr
 早先的推进记录里记的是用户面的 `/api/v1/assets/{assetID}/visibility`，实现时改到服务面，理由三条：
 
 - **调用方是 compute，不是用户会话**。放用户面就得让叶子服务持有用户 JWT——把用户的长期凭据塞进
-  计算车间，正是服务身份面存在的意义（见 [`architecture-capabilities.md`](../apps/service/guide/architecture-capabilities.md)）。
+  计算车间，正是服务身份面存在的意义（见 [`architecture-capabilities.md`](../../apps/service/guide/architecture-capabilities.md)）。
   而 P10b 的授权输入（真凭实据的审批原文 + 批准人）在签发那刻就齐了，端点连请求体都没有，
   它本来就是服务面的形状。
 - **与读内容同族**：`GET /service/assets/{id}/content` 已经在这里，可见性判定共用同一段逻辑
