@@ -45,27 +45,66 @@
 
 ### Client（Tauri 桌面应用）
 
-| 文档                                                                                   | 说明                                                    |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| [zustand-dexie-rxjs.md](./apps/client/zustand-dexie-rxjs.md)                           | Zustand + Dexie + RxJS 数据层                           |
-| [components-api.md](./apps/client/components-api.md)                                   | 业务组件 API                                            |
-| [components-semantic.md](./apps/client/components-semantic.md)                         | 组件语义化 class                                        |
-| [tauri-remote.md](./apps/client/tauri-remote.md)                                       | 远程 URL：外跳 opener，不再用 Webview `remote.urls`     |
-| [tauri-command-database/](./apps/client/tauri-command-database/README.md)              | Tauri command / database 分层；Schema Reminder 统一改动 |
-| [updater-sidecar-file-lock.md](./apps/client/updater-sidecar-file-lock.md)             | Windows 更新时 corex-serve 文件锁：根因与双保险方案     |
-| [capture-sharpness-and-selection.md](./apps/client/capture-sharpness-and-selection.md) | 截图清晰度与选区                                        |
-| [agent-dock.md](./apps/client/agent-dock.md)                                           | Agent 底栏 / 输出与运行记录                             |
-| [agent-terminal.md](./apps/client/agent-terminal.md)                                   | 会话终端折叠、正在执行列表、agent 用右栏终端跑命令      |
-| [agent-review.md](./apps/client/agent-review.md)                                       | 右栏审阅：Git 工作台                                    |
-| [plan-mode.md](./apps/client/plan-mode.md)                                             | 计划模式：正文是唯一执行依据                            |
-| [tools.md](./apps/client/tools.md)                                                     | 在线工具（FFmpeg / Pandoc）按需下载、校验、落点与卸载   |
-| [assistant-ui-elements.md](./apps/client/assistant-ui-elements.md)                     | assistant-ui 元素接入对照                               |
+#### 数据层与外壳
 
-| [agent-terminal-audit.md](./apps/client/agent-terminal-audit.md) | Agent / 终端 / 自动化链路审计与修复：改动清单 + 验收清单 |
-| [agent-audit.md](./apps/client/agent-audit.md) | Agent 全模块功能逻辑审查：模块地图、真相源、F-001…F-040 缺陷清单、基线失败 |
-| [agent-fix-roadmap.md](./apps/client/agent-fix-roadmap.md) | Agent 修复路线图：R0 安全 → R1 持久化 → R2 单一状态机 → R3 收敛 → R4 体验 |
-| [dev-two-instances.md](./apps/client/dev-two-instances.md) | 正式包 + dev 实例同时跑：identifier / 管道 / 端口隔离 |
-| [agent-panel-fixes.md](./apps/client/agent-panel-fixes.md) | 右栏 / composer 十项修复：决策、候选方案、验证与遗留债务 |
+| 文档                                                                       | 说明                                                    |
+| -------------------------------------------------------------------------- | ------------------------------------------------------- |
+| [apis.md](./apps/client/apis.md)                                           | 接口层 `src/apis`：Rust command / HTTP 的唯一出口       |
+| [persist.md](./apps/client/persist.md)                                     | 前端持久化分层：Store / Keyring / SQLite 各管什么       |
+| [zustand-dexie-rxjs.md](./apps/client/zustand-dexie-rxjs.md)               | Zustand + Dexie + RxJS 数据层                           |
+| [components-api.md](./apps/client/components-api.md)                       | 业务组件 API                                            |
+| [components-semantic.md](./apps/client/components-semantic.md)             | 组件语义化 class                                        |
+| [tauri-remote.md](./apps/client/tauri-remote.md)                           | 远程 URL：外跳 opener，不再用 Webview `remote.urls`     |
+| [tauri-command-database/](./apps/client/tauri-command-database/README.md)  | Tauri command / database 分层；Schema Reminder 统一改动 |
+| [updater-sidecar-file-lock.md](./apps/client/updater-sidecar-file-lock.md) | Windows 更新时 corex-serve 文件锁：根因与双保险方案     |
+| [build-fingerprint.md](./apps/client/build-fingerprint.md)                 | 宿主构建指纹：先确认跑的是哪份二进制                    |
+| [bundle.md](./apps/client/bundle.md)                                       | 桌面端产物体积策略与首屏预算                            |
+| [crash-diagnostics.md](./apps/client/crash-diagnostics.md)                 | `0xc0000374` 堆破坏：排查记录与结论                     |
+| [dev-two-instances.md](./apps/client/dev-two-instances.md)                 | 正式包 + dev 实例同时跑：identifier / 管道 / 端口隔离   |
+
+#### Agent（对话、终端、任务、编排）
+
+| 文档                                                             | 说明                                                                 |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [agent-orchestration.md](./apps/client/agent-orchestration.md)   | agentd 编排层：拓扑、能力对照、取消与超时语义（决策见对应 ADR）      |
+| [agent-auth.md](./apps/client/agent-auth.md)                     | 鉴权与模型供应商分流：Cogito 登录 / 个人 Key / CLI 登录别混          |
+| [agent-run-status.md](./apps/client/agent-run-status.md)         | 回合尾注：四类结束结局各给一句人话                                   |
+| [agent-dock.md](./apps/client/agent-dock.md)                     | 磁贴内对话坞：一个坞、不跳页                                         |
+| [agent-terminal.md](./apps/client/agent-terminal.md)             | 会话终端折叠、正在执行列表、agent 用右栏终端跑命令                   |
+| [agent-review.md](./apps/client/agent-review.md)                 | 右栏审阅：Git 工作台                                                 |
+| [agent-tasks.md](./apps/client/agent-tasks.md)                   | 任务（automation 域）：定义 / 触发 / 执行记录                        |
+| [agent-composer-aside.md](./apps/client/agent-composer-aside.md) | 输入区与右栏 IA：边写边做的事 vs 翻找类                              |
+| [plan-mode.md](./apps/client/plan-mode.md)                       | 计划模式：正文是唯一执行依据                                         |
+| [bridge-token.md](./apps/client/bridge-token.md)                 | 桥令牌：为什么落盘、怎么用（桥本体见 Extension · agent-bridge）       |
+| [agent-audit.md](./apps/client/agent-audit.md)                   | Agent 全链路审查快照（F-001…F-040）；多数 ADR 的缺陷编号出处         |
+| [agent-fix-roadmap.md](./apps/client/agent-fix-roadmap.md)       | 修复路线图 R0–R5（R0–R4 已落地，R5 见 `decisions/agent-r5-hardening`） |
+
+#### 右栏浏览器
+
+| 文档                                                     | 说明                                        |
+| -------------------------------------------------------- | ------------------------------------------- |
+| [browser-playwright.md](./apps/client/browser-playwright.md) | browse：Playwright 驱动的自动化执行者   |
+| [browser-address-bar.md](./apps/client/browser-address-bar.md) | 地址栏语义：改地址不加载的正解        |
+| [browser-overlay.md](./apps/client/browser-overlay.md)   | 浮层让位：原生子 webview 之上的 HTML 怎么画 |
+| [browser-picker.md](./apps/client/browser-picker.md)     | 元素拾取（CDP `Overlay`）                   |
+| [browser-device.md](./apps/client/browser-device.md)     | 设备模拟：H5 移动端调试                     |
+
+#### 空间、图库与其它
+
+| 文档                                                                   | 说明                                      |
+| ---------------------------------------------------------------------- | ----------------------------------------- |
+| [knowledge.md](./apps/client/knowledge.md)                             | 空间（LLM Wiki 范式）：原文不可变、Wiki 由 LLM 维护 |
+| [knowledge-user-guide.md](./apps/client/knowledge-user-guide.md)       | 空间使用说明（用户向）                    |
+| [knowledge-editor-gap-analysis.md](./apps/client/knowledge-editor-gap-analysis.md) | 编辑器能力对照与差距清单（含待办） |
+| [gallery.md](./apps/client/gallery.md)                                 | 图库重构方案：文件是真相，索引是派生物    |
+| [gallery-decisions.md](./apps/client/gallery-decisions.md)             | 图库重构的取舍与被否候选                  |
+| [magnetic-tile-styles.md](./apps/client/magnetic-tile-styles.md)       | 磁贴样式适配：档位 × 组件 × 断言          |
+| [code-window.md](./apps/client/code-window.md)                         | 代码窗口（`/code`）                       |
+| [tools.md](./apps/client/tools.md)                                     | 在线工具（FFmpeg / Pandoc）按需下载与卸载 |
+| [assistant-ui-elements.md](./apps/client/assistant-ui-elements.md)     | assistant-ui 元素接入对照                 |
+| [composer-chip-wire-format.md](./apps/client/composer-chip-wire-format.md) | composer chip 线格式与破坏性变更      |
+| [attachment-preview.md](./apps/client/attachment-preview.md)           | 附件缩略图：为什么自己拿 `<img>`          |
+| [capture-sharpness-and-selection.md](./apps/client/capture-sharpness-and-selection.md) | 截图清晰度与选区 |
 
 ### Extension（浏览器扩展）
 
@@ -81,11 +120,13 @@
 
 ## 指南（guides/）
 
-| 文档                                                  | 说明                   |
-| ----------------------------------------------------- | ---------------------- |
-| [vite.md](./guides/vite.md)                           | Vite 配置约定          |
-| [zustand.md](./guides/zustand.md)                     | Zustand 基础用法       |
-| [agent-conventions.md](./guides/agent-conventions.md) | Agent 会话高频约定备忘 |
+| 文档                                                                  | 说明                                    |
+| --------------------------------------------------------------------- | --------------------------------------- |
+| [vite.md](./guides/vite.md)                                           | Vite 配置约定                           |
+| [zustand.md](./guides/zustand.md)                                     | Zustand 基础用法                        |
+| [type-discipline.md](./guides/type-discipline.md)                     | 类型纪律：边界处解码，内部不造 `any`     |
+| [agent-conventions.md](./guides/agent-conventions.md)                 | Agent 会话高频约定备忘（通用）          |
+| [agent-conventions.project.md](./guides/agent-conventions.project.md) | 本项目特有约定（窗口壳、磁贴、路由…）   |
 
 ## 运维（ops/）
 
@@ -94,6 +135,7 @@
 | [ci-cd.md](./ops/ci-cd.md)                                     | CI/CD：Secrets 概念、两类签名、工作流与发版操作                      |
 | [testing.md](./ops/testing.md)                                 | Vitest / Jest 约定与示例入口                                         |
 | [pnpm-and-native-mirrors.md](./ops/pnpm-and-native-mirrors.md) | pnpm 配置与 Electron 镜像                                            |
+| [distribution-publish.md](./ops/distribution-publish.md)       | 分发产物发布流程                                                     |
 | [cloudflare-tunnel-nginx.md](./ops/cloudflare-tunnel-nginx.md) | Cloudflare Tunnel + 本机 nginx：把内网服务发布到公网（含配置与排障） |
 
 ### Microsoft Store（ops/store/）
@@ -130,6 +172,10 @@
 | [agent-approval-service.md](./decisions/agent-approval-service.md)               | 审批与追问升级为一等持久请求：状态机、重放、幂等结案、多客户端广播                                  |
 | [agent-run-state-machine.md](./decisions/agent-run-state-machine.md)             | run 状态机收敛为单一实现：`runTurn` 上提到 `@cogito/agent-runtime`                                  |
 | [agent-policy-enforcement.md](./decisions/agent-policy-enforcement.md)           | 策略与执行分离：硬禁用不可被公开接口撤销，agentd 侧工具闸门与输入校验                               |
+| [agent-r5-hardening.md](./decisions/agent-r5-hardening.md)                       | R5「加固」的正确形状：不给可见终端套沙箱（状态：提议）                                              |
+| [automation-hardening.md](./decisions/automation-hardening.md)                   | 定时任务加固：取舍与不变量                                                                          |
+| [agentd-enterprise-arch.md](./decisions/agentd-enterprise-arch.md)               | agentd 企业级架构取舍                                                                               |
+| [security-boundary.md](./decisions/security-boundary.md)                         | 安全边界：本机 agent / 桥 / 云端各信任什么                                                          |
 | [agent-goal-mode.md](./decisions/agent-goal-mode.md)                             | 目标模式：状态机与驱动循环搬进 agentd，完成由 `cogito_goal_update` 工具信号决定                     |
 | [knowledge-wiki-editor-first.md](./decisions/knowledge-wiki-editor-first.md)     | 知识库：staging-only 写入、一页一概念、15 种内置 type、index 收敛到 Rust；编辑器优先布局（D1–D24） |
 
