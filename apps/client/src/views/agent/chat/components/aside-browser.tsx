@@ -78,6 +78,7 @@ import { useBrowserStore } from '@/features/browser/store'
 import { recordBrowserVisit } from '@/features/browser/visit-history'
 import { findSelfDebugUrl } from '@/features/window/shell-mode'
 import { OMNIBAR_UI } from '@/features/command-bar/constants'
+import { useHorizontalWheelScroll } from '@/hooks/use-horizontal-wheel-scroll'
 
 import { AsideBrowserDevice } from './aside-browser-device'
 import { AsideBrowserNetwork } from './aside-browser-network'
@@ -117,6 +118,9 @@ function AsideBrowser() {
   })
   const [draft, updateDraft] = useState('')
   const [view, updateView] = useState<BrowserView>('page')
+  /** 标签栏容器：滚轮横滚 + dnd-kit 的 autoScroll 都作用在它身上 */
+  const tabTrackRef = useRef<HTMLDivElement>(null)
+  useHorizontalWheelScroll(tabTrackRef)
   /** 哪个标签页的「更多操作」菜单开着（右键或 ⋮ 触发） */
   const [menuLabel, updateMenuLabel] = useState<string | null>(null)
 
@@ -847,7 +851,9 @@ function AsideBrowser() {
              * `grid-flow-col` 保证永远是单行（tab 条不能换行成两排）；
              * 轨道总宽超过容器时由 overflow-x 滚动，而不是把标签压到 104 以下。
              *****/}
-            <div className="grid min-w-0 flex-1 auto-cols-[minmax(104px,240px)] grid-flow-col items-center gap-1 overflow-x-auto overflow-y-hidden">
+            <div
+              ref={tabTrackRef}
+              className="grid min-w-0 flex-1 auto-cols-[minmax(104px,240px)] grid-flow-col items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain">
               {tabs.map(function (tab) {
                 return (
                   <AsideBrowserTab
