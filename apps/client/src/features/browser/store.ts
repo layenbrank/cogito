@@ -14,7 +14,7 @@ import {
   POST_BROWSER_DUPLICATE,
   POST_BROWSER_CLOSE_OTHERS,
   GET_BROWSER_TABS,
-  PUT_BROWSER_TABS_ORDER,
+  PUT_BROWSER_TABS_SORT,
   PUT_BROWSER_URL,
   POST_BROWSER_TAB,
   type BrowserSnapshot,
@@ -234,7 +234,7 @@ const useBrowserStore = create<BrowserState>()(
        * Rust 随后广播的 `tabs-changed` 会带回同样的顺序，两边不会打架。
        * 失败就回灌快照，别让 UI 停在一个 Rust 不认的顺序上。
        */
-      toSortable: async function (labels) {
+      async toSortable(labels) {
         set(function (state) {
           const byLabel = new Map(
             state.tabs.map(function (tab) {
@@ -253,7 +253,7 @@ const useBrowserStore = create<BrowserState>()(
           return { tabs }
         })
         try {
-          await PUT_BROWSER_TABS_ORDER(labels)
+          await PUT_BROWSER_TABS_SORT(labels)
         } catch (error) {
           console.warn('browser: 标签排序失败，回灌快照', error)
           try {

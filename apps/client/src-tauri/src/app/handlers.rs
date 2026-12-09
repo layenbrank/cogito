@@ -69,7 +69,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         browser::command::browser_activate,
         browser::command::browser_duplicate,
         browser::command::browser_close_others,
-        browser::command::browser_update_tabs_order,
+        browser::command::browser_sort_tabs,
         browser::command::browser_layout,
         browser::command::browser_visible,
         browser::command::browser_navigate,

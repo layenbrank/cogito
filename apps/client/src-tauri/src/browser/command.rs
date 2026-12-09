@@ -75,21 +75,17 @@ pub fn browser_close_others(
     lifecycle::close_others(&app, state.inner(), &label)
 }
 
-/// 拖拽后整表设置标签顺序：按给定的 label 序列落状态 + 广播 + 存盘。
-///
-/// 叫 `update-tabs-order` 而不是 `reorder-*`：这是一次**整表替换**（前端把拖拽后的
-/// 完整顺序发上来），不是「把某一个挪到某一位」的增量操作；同文件里
-/// `update-device` / `update-intercept` 也是这个含义。
+/// 拖拽后按给定 label 序列整表设置标签顺序：落状态 + 广播 + 存盘。
 ///
 /// 同步命令在这里是安全的：全程只改 `tabs` 的排列，不碰 webview。
 /// 会阻塞主线程的只有 `Window::add_child`（见 `browser_open` 的注释）。
-#[tauri::command(rename = "browser:update-tabs-order")]
-pub fn browser_update_tabs_order(
+#[tauri::command(rename = "browser:sort-tabs")]
+pub fn browser_sort_tabs(
     app: AppHandle,
     state: State<'_, BrowserState>,
     labels: Vec<String>,
 ) -> Result<(), String> {
-    state.reorder(&labels);
+    state.sort_by_labels(&labels);
     // 让所有订阅方跟上新顺序（也是前端乐观重排的最终权威）
     lifecycle::broadcast(&app, state.inner());
     // 顺序属于「下次启动要还原」的一部分

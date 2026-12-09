@@ -478,8 +478,8 @@ export const CHANNELS = {
     ACTIVATE: 'browser:activate',
     DUPLICATE: 'browser:duplicate',
     CLOSE_OTHERS: 'browser:close-others',
-    /** 整表设置标签顺序（拖拽排序后） */
-    UPDATE_ORDER: 'browser:update-tabs-order',
+    /** 拖拽后整表设置标签顺序 */
+    SORT_TABS: 'browser:sort-tabs',
     NAVIGATE: 'browser:navigate',
     CURRENT_URL: 'browser:current-url',
     RELOAD: 'browser:reload',
