@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger
 } from '@cogito/design/components/dropdown-menu'
 import { clsx } from 'clsx'
+import type { KeyboardEventHandler, PointerEventHandler } from 'react'
 
 import type { BrowserTab } from '@/apis/browser'
 import { formatTabTitle } from '@/features/browser/address'
@@ -56,6 +57,14 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: tab.label
   })
+  /**
+   * dnd-kit 给的是 `Function` 表，收窄成具体元素事件处理器才能单独取用：
+   * 指针拖拽原样绑上，键盘拖拽则要往 `onKeyDown` 里让出 Enter（留给「激活标签」）。
+   */
+  const sortListeners = (listeners ?? {}) as {
+    onPointerDown?: PointerEventHandler<HTMLDivElement>
+    onKeyDown?: KeyboardEventHandler<HTMLDivElement>
+  }
 
   return (
     <div
@@ -66,51 +75,56 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
       }}
       className={clsx(
         // 宽度由容器的 grid 轨道决定（minmax(104, 240)），这里只负责内部排列
-        'group/tab relative flex h-7 min-w-0 items-center rounded-lg',
+        'group/tab relative flex h-7 min-w-0 items-center gap-1 rounded-lg pr-1 pl-2.5',
         props.active ? 'bg-muted' : 'hover:bg-muted/60',
         isDragging ? 'z-10 shadow-sm opacity-60' : null
       )}
       {...attributes}
-      {...listeners}
       role="tab"
       aria-selected={props.active}
+      title={tab.url}
+      onPointerDown={sortListeners.onPointerDown}
+      onClick={function () {
+        if (props.isClickSuppressed()) return
+        props.onActivate(tab.label)
+      }}
+      onKeyDown={function (event) {
+        // Enter 激活；Space 让给 dnd-kit 起拖（KeyboardSensor 的默认键位）
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          if (props.isClickSuppressed()) return
+          props.onActivate(tab.label)
+          return
+        }
+        sortListeners.onKeyDown?.(event)
+      }}
       onContextMenu={function (event) {
-        // 右键直接开菜单（菜单锚在右侧的 ⋮ 上，位置跟着 tab 走）
         event.preventDefault()
         props.onMenuOpenChange(tab.label, true)
       }}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        title={tab.url}
+      {/* `loaded=false`：上次会话恢复出来的标签，点开才真正建页面 */}
+      {tab.loaded === false ? (
+        <span
+          aria-label="尚未加载"
+          title="上次会话的标签，点开才创建页面"
+          className="bg-muted-foreground/50 size-1.5 shrink-0 rounded-full"
+        />
+      ) : null}
+      <span
         className={clsx(
-          // pr-7 给「关闭」留位；hover 时再让出「更多」那 24px（pr-14 = 4+24+4+24）
-          'h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-lg px-2.5 pr-7 text-xs transition-[padding] duration-150 group-hover/tab:pr-14',
+          'min-w-0 flex-1 truncate text-xs',
           props.active ? 'text-foreground' : 'text-muted-foreground'
-        )}
-        onClick={function () {
-          if (props.isClickSuppressed()) return
-          props.onActivate(tab.label)
-        }}>
-        {/* `loaded=false`：上次会话恢复出来的标签，点开才真正建页面 */}
-        {tab.loaded === false ? (
-          <span
-            aria-label="尚未加载"
-            title="上次会话的标签，点开才创建页面"
-            className="bg-muted-foreground/50 size-1.5 shrink-0 rounded-full"
-          />
-        ) : null}
-        <span className="min-w-0 truncate">{formatTabTitle(tab.url, tab.title)}</span>
-      </Button>
+        )}>
+        {formatTabTitle(tab.url, tab.title)}
+      </span>
 
       {/*
-       * 关闭按钮**常显**：它就在 tab 里，hover 它等于 hover tab，
-       * 早先写的 `group-hover/tab:opacity-0` 会把它自己弄成透明。
+       * 整个 tab 里**只有这一个真按钮**。
        *
-       * 颜色用 `--primary` 而不是 `muted-foreground`：后者在 `bg-muted` 的
-       * 选中态上几乎看不见。hover 一并覆写 ghost 变体的 `hover:bg-accent` /
-       * `hover:text-accent-foreground`，否则一 hover 反而变淡。
+       * 之前标题也是 Button、右边还有一颗 ⋮，三个 ghost 按钮各带一层 hover 底色，
+       * 鼠标进去会同时出现「tab 底色 + 标题底块 + 图标底块」，看起来像三个控件拼的。
+       * 现在标题是纯文本，激活交给容器（role="tab" 本身可点）；
+       * 关闭按钮也去掉 ghost 的 hover 背景，只让图标自己在 `--primary` 上加深。
        */}
       <Button
         type="button"
@@ -118,7 +132,7 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
         size="icon-sm"
         aria-label="关闭标签页"
         title="关闭"
-        className="text-primary hover:bg-primary/10 hover:text-primary absolute top-0.5 right-1 size-6"
+        className="text-primary hover:bg-transparent hover:text-primary-active size-6 shrink-0"
         onClick={function (event) {
           event.stopPropagation()
           props.onClose(tab.label)
@@ -134,22 +148,22 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
         onOpenChange={function (next) {
           props.onMenuOpenChange(tab.label, next)
         }}>
+        {/*
+         * 零宽锚点：菜单本来就由右键触发（`onContextMenu` 置位），
+         * 这里只需要一个定位参照，不必再渲染一颗看得见、可 hover 的按钮。
+         */}
         <DropdownMenuTrigger
+          nativeButton={false}
           render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="标签页菜单"
-              title="更多操作（也可右键标签）"
-              // 不 hover 时既透明又不可点：它压在标题尾部，否则会截走本该「激活标签」的点击
-              className="text-muted-foreground hover:text-foreground pointer-events-none absolute top-0.5 right-8 size-6 opacity-0 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 aria-expanded:pointer-events-auto aria-expanded:opacity-100"
+            <span
+              aria-hidden
+              tabIndex={-1}
+              className="pointer-events-none absolute inset-y-0 right-0 w-0"
             />
-          }>
-          <Icon icon="lucide:ellipsis-vertical" />
-        </DropdownMenuTrigger>
+          }
+        />
         <DropdownMenuContent
-          align="start"
+          align="end"
           className="w-44">
           <DropdownMenuItem
             onClick={function () {
