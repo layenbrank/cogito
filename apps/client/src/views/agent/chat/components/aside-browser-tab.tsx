@@ -125,9 +125,14 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
        * 鼠标进去会同时出现「tab 底色 + 标题底块 + 图标底块」，看起来像三个控件拼的。
        * 现在标题是纯文本，激活交给容器（role="tab" 本身可点）。
        *
-       * 配色走 destructive 色阶：默认 80% 透明度（一眼认出是「关闭」而不是装饰），
-       * hover 收满到纯红、按下再沉一档。hover / active 的背景色也一并压掉 ——
-       * ghost 变体自带的底块在这条窄标签上会和 tab 底色打架。
+       * 关闭按钮的三态必须肉眼可分：
+       * - 常态：淡红描边图标，安静但认得出是「关闭」
+       * - hover：**实心红底 + 白色图标**，翻色而不是只调透明度
+       * - 按下：底色沉一档（`--destructive-active`）
+       * 只有指针真落在这一颗 24px 按钮上才会翻色，滑过标签别处不会闪。
+       *
+       * `dark:` 那两句不是冗余：ghost 变体自带 `dark:hover:bg-muted/50`，
+       * 不带 dark 前缀的 `hover:bg-destructive` 压不住它，深色模式下会变回灰底。
        */}
       <Button
         type="button"
@@ -135,7 +140,7 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
         size="icon-sm"
         aria-label="关闭标签页"
         title="关闭"
-        className="text-destructive/80 hover:bg-transparent hover:text-destructive active:bg-transparent active:text-destructive-active size-6 shrink-0"
+        className="text-destructive/70 hover:bg-destructive hover:text-destructive-foreground active:bg-destructive-active active:text-destructive-foreground dark:hover:bg-destructive size-6 shrink-0"
         onClick={function (event) {
           event.stopPropagation()
           props.onClose(tab.label)

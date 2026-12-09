@@ -61,6 +61,27 @@ describe('AsideBrowserTab', function () {
     expect(within(tab).getByText('Quickstart | Void').tagName).toBe('SPAN')
   })
 
+  it('关闭按钮 hover 三态可分辨：常态淡红、hover 翻成实心红底', function () {
+    renderTab()
+
+    const close = screen.getByRole('button', { name: '关闭标签页' })
+    const tokens = close.className.split(/\s+/)
+
+    // 常态是淡红描边（不是和背景同色）
+    expect(tokens).toContain('text-destructive/70')
+    // cn() 走 twMerge：ghost 变体自带的 `hover:bg-muted` 必须被顶掉，
+    // 否则 hover 只会出现一块浅灰底，跟标签底色几乎没差
+    expect(tokens).toContain('hover:bg-destructive')
+    expect(tokens).not.toContain('hover:bg-muted')
+    expect(tokens).toContain('hover:text-destructive-foreground')
+    // ghost 还带 `dark:hover:bg-muted/50`：不带 dark 前缀的规则压不住它，
+    // 深色模式下会变回灰底
+    expect(tokens).toContain('dark:hover:bg-destructive')
+    expect(tokens).not.toContain('dark:hover:bg-muted/50')
+    // 按下再沉一档
+    expect(tokens).toContain('active:bg-destructive-active')
+  })
+
   it('点标签激活，点关闭只关闭（stopPropagation 不激活）', function () {
     const props = renderTab()
 
