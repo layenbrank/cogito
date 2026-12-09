@@ -4,10 +4,12 @@
  * 单独成文件是因为 `useSortable` 是 hook —— 不能写在 `tabs.map()` 的回调里。
  *
  * 两个尺寸上的取舍：
- * - 宽度交给 `flex-1 basis-0`：tab 少时各自变宽（吃掉面板的空余），多了就平分，
- *   再窄就用 `min-w` 顶住并让容器横向滚动 —— 与 Chrome 一致，但不再有
- *   「因为 `flex-shrink: 0` 所以永远只有内容宽、右边全是死空间」的问题。
- * - 关闭 / 「更多」都**绝对定位**、不参与 flex 宽度分配：曾经 `⋮` 常驻占位
+ * - 宽度交给**容器**的 grid 轨道：`auto-cols-[minmax(104px,240px)]` 就是
+ *   `clamp(104px, 均分, 240px)`，标签自己不带任何宽度约束 ——
+ *   1 个标签时长到 240、3 个在 600px 里各 200、6 个顶到 104 后由容器横向滚。
+ *   （不用 `repeat(auto-fit, ...)`：它按容器宽推列数，标签一多就会换行，
+ *   tab 条不能变成两行。）
+ * - 关闭 / 「更多」都**绝对定位**、不参与宽度分配：曾经 `⋮` 常驻占位
  *   （`opacity-0` 也占 24px），每个 tab 右侧白扔一截宽度。
  *   **两者不能共位**：关闭按钮就在 tab 内部，hover 它等于 hover tab，
  *   早先给关闭写 `group-hover/tab:opacity-0` 等于让它把自己弄透明、点不到。
@@ -63,8 +65,8 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
         transition: transition ?? undefined
       }}
       className={clsx(
-        // 宽度 = clamp(104, 可用宽/标签数, 240)：少时不吃满整条，多了均分，再窄就滚
-        'group/tab relative flex h-7 max-w-[240px] min-w-[104px] flex-1 basis-0 items-center rounded-lg',
+        // 宽度由容器的 grid 轨道决定（minmax(104, 240)），这里只负责内部排列
+        'group/tab relative flex h-7 min-w-0 items-center rounded-lg',
         props.active ? 'bg-muted' : 'hover:bg-muted/60',
         isDragging ? 'z-10 shadow-sm opacity-60' : null
       )}

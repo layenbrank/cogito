@@ -841,7 +841,12 @@ function AsideBrowser() {
           <SortableContext
             items={tabLabels}
             strategy={horizontalListSortingStrategy}>
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden">
+            {/*****
+             * 宽度约束写在**容器**上：`auto-cols-[minmax(104px,240px)]` = clamp(104, 均分, 240)。
+             * `grid-flow-col` 保证永远是单行（tab 条不能换行成两排）；
+             * 轨道总宽超过容器时由 overflow-x 滚动，而不是把标签压到 104 以下。
+             *****/}
+            <div className="grid min-w-0 flex-1 auto-cols-[minmax(104px,240px)] grid-flow-col items-center gap-1 overflow-x-auto overflow-y-hidden">
               {tabs.map(function (tab) {
                 return (
                   <AsideBrowserTab
