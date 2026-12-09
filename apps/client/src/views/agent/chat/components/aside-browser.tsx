@@ -13,12 +13,14 @@ import { useAui } from '@assistant-ui/react'
 import { Button } from '@cogito/design/components/button'
 import {
   DndContext,
+  DragOverlay,
   KeyboardSensor,
   PointerSensor,
   closestCenter,
   useSensor,
   useSensors,
-  type DragEndEvent
+  type DragEndEvent,
+  type DragStartEvent
 } from '@dnd-kit/core'
 import { restrictToHorizontalAxis, restrictToParentElement } from '@dnd-kit/modifiers'
 import {
@@ -82,7 +84,7 @@ import { useHorizontalWheelScroll } from '@/hooks/use-horizontal-wheel-scroll'
 
 import { AsideBrowserDevice } from './aside-browser-device'
 import { AsideBrowserNetwork } from './aside-browser-network'
-import { AsideBrowserTab } from './aside-browser-tab'
+import { AsideBrowserTab, AsideBrowserTabOverlay } from './aside-browser-tab'
 
 function reportError(error: unknown) {
   toast.error(error instanceof Error ? error.message : String(error))
@@ -124,8 +126,10 @@ function AsideBrowser() {
   /** 哪个标签页的「更多操作」菜单开着（右键或 ⋮ 触发） */
   const [menuLabel, updateMenuLabel] = useState<string | null>(null)
 
-  /**
-   * 拖拽排序的传感器：指针要真移动 6px 才算拖，否则「点一下标签」和
+  /** 拖动中的标签：用于渲染 `DragOverlay` 里那个跟着指针走的副本 */
+  const [draggingLabel, updateDraggingLabel] = useState<string | null>(null)
+
+  /** 拖拽排序的传感器：指针要真移动 6px 才算拖，否则「点一下标签」和
    * 「右键开菜单」都可能被当成拖拽的开头。
    */
   const tabSensors = useSensors(
@@ -149,6 +153,10 @@ function AsideBrowser() {
     },
     [tabs]
   )
+  /** 拖动中的标签（overlay 的内容）；拖拽途中被关掉就自然变回 undefined */
+  const draggingTab = tabs.find(function (tab) {
+    return tab.label === draggingLabel
+  })
   const [isPicking, updatePicking] = useState(false)
   const pickingLabelRef = useRef<string | null>(null)
   /** 对齐 Chrome：聚焦编辑地址栏时不被页面导航覆盖 */
@@ -782,12 +790,14 @@ function AsideBrowser() {
       .catch(reportError)
   }
 
-  function handleTabDragStart() {
+  function handleTabDragStart(event: DragStartEvent) {
     suppressTabClickRef.current = true
+    updateDraggingLabel(String(event.active.id))
   }
 
   function handleTabDragCancel() {
     suppressTabClickRef.current = false
+    updateDraggingLabel(null)
   }
 
   /**
@@ -797,6 +807,8 @@ function AsideBrowser() {
    * 本地先排（不等 IPC）、Rust 再落盘，两边一致。
    */
   function handleTabDragEnd(event: DragEndEvent) {
+    // overlay 先收，它不该参与落位之后的任何一帧
+    updateDraggingLabel(null)
     // click 紧跟在 pointerup 之后派发：等这一轮事件走完再解除抑制
     window.setTimeout(function () {
       suppressTabClickRef.current = false
@@ -874,6 +886,13 @@ function AsideBrowser() {
               })}
             </div>
           </SortableContext>
+          {/*****
+           * `dropAnimation` 关掉：放下时源节点已瞬间落到新位置，
+           * 再让 overlay 飞回去会出现两个标签同时闪一下。
+           *****/}
+          <DragOverlay dropAnimation={null}>
+            {draggingTab === undefined ? null : <AsideBrowserTabOverlay tab={draggingTab} />}
+          </DragOverlay>
         </DndContext>
         <Button
           type="button"

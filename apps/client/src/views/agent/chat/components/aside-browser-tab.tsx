@@ -77,7 +77,10 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
         // 宽度由容器的 grid 轨道决定（minmax(104, 240)），这里只负责内部排列
         'group/tab relative flex h-7 min-w-0 items-center gap-1 rounded-lg pr-1 pl-2.5',
         props.active ? 'bg-muted' : 'hover:bg-muted/60',
-        isDragging ? 'z-10 shadow-sm opacity-60' : null
+        // 拖动时**只留原地一个半透明占位**：真正跟手的是 `DragOverlay` 渲染的副本。
+        // 不能让源节点自己 `z-10` 飘起来 —— 它还在 grid 流里，会盖住相邻标签，
+        // 两边的 × 叠在一起（截图里那两个叉就是这么来的）。
+        isDragging ? 'opacity-40' : null
       )}
       {...attributes}
       role="tab"
@@ -202,5 +205,32 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
   )
 }
 
-export { AsideBrowserTab }
-export type { AsideBrowserTabProps }
+interface AsideBrowserTabOverlayProps {
+  tab: BrowserTab
+}
+
+/**
+ * 拖拽时跟着指针走的副本（交给 `DragOverlay`）。
+ *
+ * 尺寸由 `DragOverlay` 按源节点 rect 铺满，所以这里只管 `h-full w-full`。
+ * 视觉上要比真标签「浮起来」：不透明 + 阴影 + 一圈描边，与原地那个
+ * 半透明占位形成对比，用户能看清「我拿着的」和「它原本在的」是两回事。
+ */
+function AsideBrowserTabOverlay(props: AsideBrowserTabOverlayProps) {
+  return (
+    <div className="bg-muted ring-border flex h-full w-full cursor-grabbing items-center gap-1 rounded-lg pr-1 pl-2.5 shadow-lg ring-1">
+      <span className="text-foreground min-w-0 flex-1 truncate text-xs">
+        {formatTabTitle(props.tab.url, props.tab.title)}
+      </span>
+      <span className="text-destructive/70 flex size-6 shrink-0 items-center justify-center">
+        <Icon
+          icon="lucide:x"
+          className="size-3.5"
+        />
+      </span>
+    </div>
+  )
+}
+
+export { AsideBrowserTab, AsideBrowserTabOverlay }
+export type { AsideBrowserTabProps, AsideBrowserTabOverlayProps }
