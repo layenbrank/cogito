@@ -113,8 +113,8 @@ function AsideBrowser() {
   const closeOthers = useBrowserStore(function (state) {
     return state.closeOthers
   })
-  const reorderTabs = useBrowserStore(function (state) {
-    return state.reorderTabs
+  const toSortable = useBrowserStore(function (state) {
+    return state.toSortable
   })
   const [draft, updateDraft] = useState('')
   const [view, updateView] = useState<BrowserView>('page')
@@ -793,7 +793,7 @@ function AsideBrowser() {
   /**
    * 拖完把新顺序交给 store。
    *
-   * 只在这里算一次「从哪挪到哪」，具体排序与落盘都在 `reorderTabs` 里：
+   * 只在这里算一次「从哪挪到哪」，具体排序与落盘都在 `toSortable` 里：
    * 本地先排（不等 IPC）、Rust 再落盘，两边一致。
    */
   function handleTabDragEnd(event: DragEndEvent) {
@@ -810,7 +810,7 @@ function AsideBrowser() {
     const [moved] = labels.splice(from, 1)
     if (moved === undefined) return
     labels.splice(to, 0, moved)
-    void reorderTabs(labels)
+    void toSortable(labels)
   }
 
   function handleTabMenuOpenChange(label: string, open: boolean) {

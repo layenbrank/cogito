@@ -44,7 +44,7 @@ interface BrowserState {
   /** 关闭除这个 tab 之外的全部 */
   closeOthers: (label: string) => Promise<void>
   /** 拖拽排序：本地先重排（跟手），再让 Rust 落盘 */
-  reorderTabs: (labels: string[]) => Promise<void>
+  toSortable: (labels: string[]) => Promise<void>
   activateTab: (label: string) => Promise<void>
   navigateActive: (input: string) => Promise<void>
   /** `sameDocument`：SPA 同文档导航，保留 title */
@@ -234,7 +234,7 @@ const useBrowserStore = create<BrowserState>()(
        * Rust 随后广播的 `tabs-changed` 会带回同样的顺序，两边不会打架。
        * 失败就回灌快照，别让 UI 停在一个 Rust 不认的顺序上。
        */
-      reorderTabs: async function (labels) {
+      toSortable: async function (labels) {
         set(function (state) {
           const byLabel = new Map(
             state.tabs.map(function (tab) {

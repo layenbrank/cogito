@@ -121,7 +121,7 @@ describe('closeTab', function () {
   })
 })
 
-describe('reorderTabs', function () {
+describe('toSortable', function () {
   function seed() {
     useBrowserStore.getState().adoptSnapshot({
       tabs: [
@@ -142,7 +142,7 @@ describe('reorderTabs', function () {
   it('按给定顺序重排', async function () {
     seed()
 
-    await useBrowserStore.getState().reorderTabs(['browser-c', 'browser-a', 'browser-b'])
+    await useBrowserStore.getState().toSortable(['browser-c', 'browser-a', 'browser-b'])
 
     expect(labels()).toEqual(['browser-c', 'browser-a', 'browser-b'])
     // 重排不动活动标签：拖拽只改顺序，不该顺带切页
@@ -153,7 +153,7 @@ describe('reorderTabs', function () {
     seed()
 
     // 拖拽途中 agent 新开了一个（它不在这次拖拽算出的 labels 里）
-    await useBrowserStore.getState().reorderTabs(['browser-c', 'browser-a'])
+    await useBrowserStore.getState().toSortable(['browser-c', 'browser-a'])
 
     expect(labels()).toEqual(['browser-c', 'browser-a', 'browser-b'])
   })
@@ -161,7 +161,7 @@ describe('reorderTabs', function () {
   it('未知 label 直接忽略', async function () {
     seed()
 
-    await useBrowserStore.getState().reorderTabs(['browser-x', 'browser-b'])
+    await useBrowserStore.getState().toSortable(['browser-x', 'browser-b'])
 
     expect(labels()).toEqual(['browser-b', 'browser-a', 'browser-c'])
   })
