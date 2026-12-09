@@ -152,10 +152,29 @@ const VISIBLE_SCRIPT = String.raw`
   }
 `
 
-/** frame 已经 detach / 还在导航：这一帧跳过，不算失败 */
+/**
+ * 把「函数字面量 + 参数」拼成一条立即调用表达式，供 `frame.evaluate` 在表达式模式下执行。
+ *
+ * 导出是为了单测：真跑要走 Playwright（得真实浏览器），但拼接规则可以纯函数验证。
+ */
+export function buildImmediateCallExpression(script: string, arg: unknown): string {
+  return `(${script})(${JSON.stringify(arg ?? null)})`
+}
+
+/**
+ * 在某一 frame 里跑注入脚本。
+ *
+ * `script` 是 `(arg) => {...}` 形式的**函数字面量字符串**。Playwright 的
+ * `frame.evaluate` 收到字符串时走「表达式模式」：它只会求值这个表达式（得到一个函数，
+ * 无法序列化返回），**不会**把 `arg` 传进去。所以用 `buildImmediateCallExpression`
+ * 拼成「立即调用」表达式，等价于真正把函数跑一遍、拿到可序列化的结果。
+ *
+ * 之前直接 `frame.evaluate(script, arg)` + `catch 吞错`，后果是每次 read 都**静默**
+ * 返回空（outline 空、正文空、断言恒 false），比旧版的报错更难发现。
+ */
 async function inFrame<T>(frame: Frame, script: string, arg: unknown): Promise<T | null> {
   try {
-    return (await frame.evaluate(script, arg)) as T
+    return (await frame.evaluate(buildImmediateCallExpression(script, arg))) as T
   } catch {
     return null
   }
