@@ -7,8 +7,11 @@
  * - 宽度交给 `flex-1 basis-0`：tab 少时各自变宽（吃掉面板的空余），多了就平分，
  *   再窄就用 `min-w` 顶住并让容器横向滚动 —— 与 Chrome 一致，但不再有
  *   「因为 `flex-shrink: 0` 所以永远只有内容宽、右边全是死空间」的问题。
- * - 关闭按钮与「更多」按钮都**绝对定位**：曾经 `⋮` 常驻占位（`opacity-0` 也占
- *   24px），每个 tab 右侧白扔一截宽度。现在两者叠在同一位置，hover 时互换。
+ * - 关闭 / 「更多」都**绝对定位**、不参与 flex 宽度分配：曾经 `⋮` 常驻占位
+ *   （`opacity-0` 也占 24px），每个 tab 右侧白扔一截宽度。
+ *   **两者不能共位**：关闭按钮就在 tab 内部，hover 它等于 hover tab，
+ *   早先给关闭写 `group-hover/tab:opacity-0` 等于让它把自己弄透明、点不到。
+ *   所以关闭常显在最右，「更多」hover 时才出现在它左边，标题同时让位。
  */
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -80,8 +83,8 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
         size="sm"
         title={tab.url}
         className={clsx(
-          // pr-7 给右上角那颗绝对定位按钮留位，别再额外塞一个隐形按钮占宽
-          'h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-lg px-2.5 pr-7 text-xs',
+          // pr-7 给「关闭」留位；hover 时再让出「更多」那 24px（pr-14 = 4+24+4+24）
+          'h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-lg px-2.5 pr-7 text-xs transition-[padding] duration-150 group-hover/tab:pr-14',
           props.active ? 'text-foreground' : 'text-muted-foreground'
         )}
         onClick={function () {
@@ -99,13 +102,17 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
         <span className="min-w-0 truncate">{formatTabTitle(tab.url, tab.title)}</span>
       </Button>
 
+      {/*
+       * 关闭按钮**常显**：它就在 tab 里，hover 它等于 hover tab，
+       * 早先写的 `group-hover/tab:opacity-0` 会把它自己弄成透明。
+       */}
       <Button
         type="button"
         variant="ghost"
         size="icon-sm"
         aria-label="关闭标签页"
         title="关闭"
-        className="text-muted-foreground hover:text-foreground absolute top-0.5 right-1 size-6 group-hover/tab:opacity-0"
+        className="text-muted-foreground hover:text-foreground absolute top-0.5 right-1 size-6"
         onClick={function (event) {
           event.stopPropagation()
           props.onClose(tab.label)
@@ -129,7 +136,8 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
               size="icon-xs"
               aria-label="标签页菜单"
               title="更多操作（也可右键标签）"
-              className="text-muted-foreground hover:text-foreground absolute top-0.5 right-1 size-6 opacity-0 group-hover/tab:opacity-100 aria-expanded:opacity-100"
+              // 不 hover 时既透明又不可点：它压在标题尾部，否则会截走本该「激活标签」的点击
+              className="text-muted-foreground hover:text-foreground pointer-events-none absolute top-0.5 right-8 size-6 opacity-0 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 aria-expanded:pointer-events-auto aria-expanded:opacity-100"
             />
           }>
           <Icon icon="lucide:ellipsis-vertical" />
