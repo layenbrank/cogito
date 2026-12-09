@@ -60,7 +60,8 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
         transition: transition ?? undefined
       }}
       className={clsx(
-        'group/tab relative flex h-7 min-w-[104px] flex-1 basis-0 items-center rounded-lg',
+        // 宽度 = clamp(104, 可用宽/标签数, 240)：少时不吃满整条，多了均分，再窄就滚
+        'group/tab relative flex h-7 max-w-[240px] min-w-[104px] flex-1 basis-0 items-center rounded-lg',
         props.active ? 'bg-muted' : 'hover:bg-muted/60',
         isDragging ? 'z-10 shadow-sm opacity-60' : null
       )}
