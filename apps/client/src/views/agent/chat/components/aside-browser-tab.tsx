@@ -3,17 +3,17 @@
  *
  * 单独成文件是因为 `useSortable` 是 hook —— 不能写在 `tabs.map()` 的回调里。
  *
- * 两个尺寸上的取舍：
+ * 两个取舍：
  * - 宽度交给**容器**的 grid 轨道：`auto-cols-[minmax(104px,240px)]` 就是
  *   `clamp(104px, 均分, 240px)`，标签自己不带任何宽度约束 ——
  *   1 个标签时长到 240、3 个在 600px 里各 200、6 个顶到 104 后由容器横向滚。
  *   （不用 `repeat(auto-fit, ...)`：它按容器宽推列数，标签一多就会换行，
  *   tab 条不能变成两行。）
- * - 关闭 / 「更多」都**绝对定位**、不参与宽度分配：曾经 `⋮` 常驻占位
- *   （`opacity-0` 也占 24px），每个 tab 右侧白扔一截宽度。
- *   **两者不能共位**：关闭按钮就在 tab 内部，hover 它等于 hover tab，
- *   早先给关闭写 `group-hover/tab:opacity-0` 等于让它把自己弄透明、点不到。
- *   所以关闭常显在最右，「更多」hover 时才出现在它左边，标题同时让位。
+ * - 标签本身是**唯一的可交互单元**（`role="tab"`，点击 / Enter 激活，可拖拽），
+ *   内部只留一个真按钮「关闭」。标题是纯文本，菜单走右键（Trigger 是零宽锚点）——
+ *   曾经标题 / 关闭 / 更多是三个 button，各带一层 hover 底色，鼠标进去像三块控件拼的。
+ * - 拖拽时**不移动源节点**（只留半透明占位），跟手的是 `DragOverlay` 渲染的副本，
+ *   见文件末尾的 `AsideBrowserTabOverlay`。
  */
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -26,6 +26,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@cogito/design/components/dropdown-menu'
+import { OVERLAY_ELEVATION } from '@cogito/design/lib/surface'
 import { clsx } from 'clsx'
 import type { KeyboardEventHandler, PointerEventHandler } from 'react'
 
@@ -213,15 +214,24 @@ interface AsideBrowserTabOverlayProps {
  * 拖拽时跟着指针走的副本（交给 `DragOverlay`）。
  *
  * 尺寸由 `DragOverlay` 按源节点 rect 铺满，所以这里只管 `h-full w-full`。
- * 视觉上要比真标签「浮起来」：不透明 + 阴影 + 一圈描边，与原地那个
- * 半透明占位形成对比，用户能看清「我拿着的」和「它原本在的」是两回事。
+ *
+ * 视觉上要「浮起来」，但不能自造阴影 —— 直接用仓库统一的浮层语言
+ * （`OVERLAY_ELEVATION` 的扩散阴影 + `bg-popover` 面板色），这样它和下拉菜单、
+ * 气泡是同一层级的观感，也不会有 `0 0 0 1px` 那种假描边。
+ * 外加一段 150ms 的 `fade-in + zoom-in-95`：拿起来的瞬间从 95% 弹到 100%，
+ * 和原地那个 40% 的半透明占位形成「拿着的」vs「它原本在的」的对比。
  */
 function AsideBrowserTabOverlay(props: AsideBrowserTabOverlayProps) {
   return (
-    <div className="bg-muted ring-border flex h-full w-full cursor-grabbing items-center gap-1 rounded-lg pr-1 pl-2.5 shadow-lg ring-1">
-      <span className="text-foreground min-w-0 flex-1 truncate text-xs">
+    <div
+      className={clsx(
+        OVERLAY_ELEVATION,
+        'bg-popover text-popover-foreground animate-in fade-in-0 zoom-in-95 flex h-full w-full cursor-grabbing items-center gap-1 rounded-lg pr-1 pl-2.5 duration-150'
+      )}>
+      <span className="min-w-0 flex-1 truncate text-xs">
         {formatTabTitle(props.tab.url, props.tab.title)}
       </span>
+      {/* 纯装饰：浮层里的 × 不参与交互，点击落不到它身上 */}
       <span className="text-destructive/70 flex size-6 shrink-0 items-center justify-center">
         <Icon
           icon="lucide:x"
