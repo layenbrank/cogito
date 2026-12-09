@@ -20,7 +20,7 @@ import {
   useSensors,
   type DragEndEvent
 } from '@dnd-kit/core'
-import { restrictToHorizontalAxis } from '@dnd-kit/modifiers'
+import { restrictToHorizontalAxis, restrictToParentElement } from '@dnd-kit/modifiers'
 import {
   SortableContext,
   horizontalListSortingStrategy,
@@ -834,7 +834,8 @@ function AsideBrowser() {
         <DndContext
           sensors={tabSensors}
           collisionDetection={closestCenter}
-          modifiers={[restrictToHorizontalAxis]}
+          // 只许左右拖，且不许拖出标签栏（父元素 = 那排 grid 容器）
+          modifiers={[restrictToHorizontalAxis, restrictToParentElement]}
           onDragStart={handleTabDragStart}
           onDragEnd={handleTabDragEnd}
           onDragCancel={handleTabDragCancel}>
