@@ -14,6 +14,7 @@ import {
   POST_BROWSER_DUPLICATE,
   POST_BROWSER_CLOSE_OTHERS,
   GET_BROWSER_TABS,
+  PUT_BROWSER_TABS_ORDER,
   PUT_BROWSER_URL,
   POST_BROWSER_TAB,
   type BrowserSnapshot,
@@ -42,6 +43,8 @@ interface BrowserState {
   duplicateTab: (label: string) => Promise<void>
   /** 关闭除这个 tab 之外的全部 */
   closeOthers: (label: string) => Promise<void>
+  /** 拖拽排序：本地先重排（跟手），再让 Rust 落盘 */
+  reorderTabs: (labels: string[]) => Promise<void>
   activateTab: (label: string) => Promise<void>
   navigateActive: (input: string) => Promise<void>
   /** `sameDocument`：SPA 同文档导航，保留 title */
@@ -222,6 +225,44 @@ const useBrowserStore = create<BrowserState>()(
             deviceByLabel: deviceMapOf(tabs)
           }
         })
+      },
+
+      /**
+       * 拖拽排序。
+       *
+       * 先本地排（拖完立刻定住，不等 IPC 往返），再让 Rust 按同一顺序落盘 ——
+       * Rust 随后广播的 `tabs-changed` 会带回同样的顺序，两边不会打架。
+       * 失败就回灌快照，别让 UI 停在一个 Rust 不认的顺序上。
+       */
+      reorderTabs: async function (labels) {
+        set(function (state) {
+          const byLabel = new Map(
+            state.tabs.map(function (tab) {
+              return [tab.label, tab] as const
+            })
+          )
+          const tabs: BrowserTab[] = []
+          for (const label of labels) {
+            const tab = byLabel.get(label)
+            if (!tab) continue
+            tabs.push(tab)
+            byLabel.delete(label)
+          }
+          // 拖拽途中新开的 tab 不在 labels 里：留在末尾，别丢
+          for (const tab of byLabel.values()) tabs.push(tab)
+          return { tabs }
+        })
+        try {
+          await PUT_BROWSER_TABS_ORDER(labels)
+        } catch (error) {
+          console.warn('browser: 标签排序失败，回灌快照', error)
+          try {
+            const snapshot = await GET_BROWSER_TABS()
+            get().adoptSnapshot({ tabs: snapshot.tabs, active: snapshot.active })
+          } catch (hydrateError) {
+            console.warn('browser: 排序失败后回灌也失败', hydrateError)
+          }
+        }
       },
 
       navigateActive: async function (input) {

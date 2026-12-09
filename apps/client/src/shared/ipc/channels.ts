@@ -478,6 +478,7 @@ export const CHANNELS = {
     ACTIVATE: 'browser:activate',
     DUPLICATE: 'browser:duplicate',
     CLOSE_OTHERS: 'browser:close-others',
+    REORDER: 'browser:reorder-tabs',
     NAVIGATE: 'browser:navigate',
     CURRENT_URL: 'browser:current-url',
     RELOAD: 'browser:reload',

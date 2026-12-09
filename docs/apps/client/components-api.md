@@ -430,6 +430,11 @@ export default function Demo() {
 - `Glide.X`：`root` → `wrapper(-90°)` → `inner(+90°, flex)`；通过 `--glide-width` / `--glide-height` CSS 变量同步尺寸
 - `Glide.Y`：`root` → `wrapper(overflow-y)` → `inner`
 
+**不要和 `@dnd-kit` 混用**：`inner` 上的 `rotate(90deg)` 会连带把 dnd-kit 下发的 `translate`
+旋转 90°（拖起来往上下跑），而 `.xInner > * { flex-shrink: 0 }` 又让子项无法压缩/均分。
+需要拖拽排序的横向列表（如右栏浏览器标签）用原生 `overflow-x-auto` + flex，
+拖拽走 `@dnd-kit/sortable`。
+
 ---
 
 ## fallback-cn

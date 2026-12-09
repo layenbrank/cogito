@@ -41,6 +41,11 @@ async function POST_BROWSER_CLOSE_OTHERS(label: string): Promise<void> {
   await invoke(CHANNELS.BROWSER.CLOSE_OTHERS, { label })
 }
 
+/** 拖拽排序：按给定 label 顺序重排（Rust 侧是顺序真相源，会跟着落盘） */
+async function PUT_BROWSER_TABS_ORDER(labels: string[]): Promise<void> {
+  await invoke(CHANNELS.BROWSER.REORDER, { labels })
+}
+
 async function PUT_BROWSER_TAB_ACTIVE(label: string): Promise<void> {
   await invoke(CHANNELS.BROWSER.ACTIVATE, { label })
 }
@@ -386,6 +391,7 @@ export {
   POST_BROWSER_TAB,
   POST_BROWSER_DUPLICATE,
   POST_BROWSER_CLOSE_OTHERS,
+  PUT_BROWSER_TABS_ORDER,
   GET_BROWSER_PROBE,
   GET_BROWSER_PAGE,
   POST_BROWSER_RELOAD,

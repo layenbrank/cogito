@@ -75,6 +75,24 @@ pub fn browser_close_others(
     lifecycle::close_others(&app, state.inner(), &label)
 }
 
+/// 拖拽重排标签页：按给定的 label 顺序落状态 + 广播 + 存盘。
+///
+/// 同步命令在这里是安全的：全程只改 `tabs` 的排列，不碰 webview。
+/// 会阻塞主线程的只有 `Window::add_child`（见 `browser_open` 的注释）。
+#[tauri::command(rename = "browser:reorder-tabs")]
+pub fn browser_reorder_tabs(
+    app: AppHandle,
+    state: State<'_, BrowserState>,
+    labels: Vec<String>,
+) -> Result<(), String> {
+    state.reorder(&labels);
+    // 让所有订阅方跟上新顺序（也是前端乐观重排的最终权威）
+    lifecycle::broadcast(&app, state.inner());
+    // 顺序属于「下次启动要还原」的一部分
+    crate::browser::persist::schedule_save(&app);
+    Ok(())
+}
+
 #[tauri::command(rename = "browser:layout")]
 pub fn browser_layout(
     app: AppHandle,

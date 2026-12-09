@@ -12,6 +12,21 @@ import { Icon } from '@iconify/react/offline'
 import { useAui } from '@assistant-ui/react'
 import { Button } from '@cogito/design/components/button'
 import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent
+} from '@dnd-kit/core'
+import { restrictToHorizontalAxis } from '@dnd-kit/modifiers'
+import {
+  SortableContext,
+  horizontalListSortingStrategy,
+  sortableKeyboardCoordinates
+} from '@dnd-kit/sortable'
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -23,10 +38,9 @@ import { webviewCoverProps } from '@cogito/design/lib/webview-cover'
 import { listen } from '@tauri-apps/api/event'
 import { clsx } from 'clsx'
 import { cn } from 'cn'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { Glide } from '@/components/glide/glide'
 import { attachImageData } from '@/features/agent/attachment'
 import {
   GET_BROWSER_HISTORY,
@@ -67,6 +81,7 @@ import { OMNIBAR_UI } from '@/features/command-bar/constants'
 
 import { AsideBrowserDevice } from './aside-browser-device'
 import { AsideBrowserNetwork } from './aside-browser-network'
+import { AsideBrowserTab } from './aside-browser-tab'
 
 function reportError(error: unknown) {
   toast.error(error instanceof Error ? error.message : String(error))
@@ -97,10 +112,39 @@ function AsideBrowser() {
   const closeOthers = useBrowserStore(function (state) {
     return state.closeOthers
   })
+  const reorderTabs = useBrowserStore(function (state) {
+    return state.reorderTabs
+  })
   const [draft, updateDraft] = useState('')
   const [view, updateView] = useState<BrowserView>('page')
   /** 哪个标签页的「更多操作」菜单开着（右键或 ⋮ 触发） */
   const [menuLabel, updateMenuLabel] = useState<string | null>(null)
+
+  /**
+   * 拖拽排序的传感器：指针要真移动 6px 才算拖，否则「点一下标签」和
+   * 「右键开菜单」都可能被当成拖拽的开头。
+   */
+  const tabSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  )
+  /**
+   * 拖完 pointerup 之后还会跟一下 click（dnd-kit 不替我们吞），
+   * 那一下不能当成「激活这个标签」—— 否则拖走 A 反倒把 A 选中了。
+   */
+  const suppressTabClickRef = useRef(false)
+  const readTabClickSuppressed = useCallback(function () {
+    return suppressTabClickRef.current
+  }, [])
+  /** `SortableContext` 的 items：只在 tabs 变化时才重算引用 */
+  const tabLabels = useMemo(
+    function () {
+      return tabs.map(function (tab) {
+        return tab.label
+      })
+    },
+    [tabs]
+  )
   const [isPicking, updatePicking] = useState(false)
   const pickingLabelRef = useRef<string | null>(null)
   /** 对齐 Chrome：聚焦编辑地址栏时不被页面导航覆盖 */
@@ -734,116 +778,91 @@ function AsideBrowser() {
       .catch(reportError)
   }
 
+  function handleTabDragStart() {
+    suppressTabClickRef.current = true
+  }
+
+  function handleTabDragCancel() {
+    suppressTabClickRef.current = false
+  }
+
+  /**
+   * 拖完把新顺序交给 store。
+   *
+   * 只在这里算一次「从哪挪到哪」，具体排序与落盘都在 `reorderTabs` 里：
+   * 本地先排（不等 IPC）、Rust 再落盘，两边一致。
+   */
+  function handleTabDragEnd(event: DragEndEvent) {
+    // click 紧跟在 pointerup 之后派发：等这一轮事件走完再解除抑制
+    window.setTimeout(function () {
+      suppressTabClickRef.current = false
+    }, 0)
+    const over = event.over
+    if (over === null || event.active.id === over.id) return
+    const labels = tabLabels.slice()
+    const from = labels.indexOf(String(event.active.id))
+    const to = labels.indexOf(String(over.id))
+    if (from < 0 || to < 0) return
+    const [moved] = labels.splice(from, 1)
+    if (moved === undefined) return
+    labels.splice(to, 0, moved)
+    void reorderTabs(labels)
+  }
+
+  function handleTabMenuOpenChange(label: string, open: boolean) {
+    updateMenuLabel(open ? label : null)
+  }
+
+  function handleDuplicateTab(label: string) {
+    void duplicateTab(label).catch(reportError)
+  }
+
+  function handleCloseOthersTab(label: string) {
+    void closeOthers(label).catch(reportError)
+  }
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {/***** 标签页：只有这一行横向滚动，且用 Glide.X（滚轮即横向） *****/}
+      {/*****
+       * 标签页：可拖拽排序（dnd-kit）。
+       *
+       * 这里不再用 `Glide.X`：它在内层套了 `rotate(90deg)`，dnd-kit 下发的
+       * `translate` 会被那个旋转带偏 90°（拖动时标签往上下跑）；而且
+       * `.xInner > * { flex-shrink: 0 }` 让 tab 永远只有内容宽、右边全是死空间。
+       *****/}
       <div className="flex shrink-0 items-center gap-1 border-b px-1.5 py-1">
-        <Glide.X
-          className="min-w-0 flex-1"
-          style={{ height: 28 }}>
-          {tabs.map(function (tab) {
-            const active = tab.label === activeLabel
-            const menuOpen = menuLabel === tab.label
-            return (
-              <div
-                key={tab.label}
-                className={clsx(
-                  'group/tab flex shrink-0 items-center gap-0.5 rounded-lg pr-0.5',
-                  active ? 'bg-muted' : 'hover:bg-muted/60'
-                )}
-                onContextMenu={function (event) {
-                  // 右键直接开菜单（菜单锚在右侧的 ⋮ 上，位置跟着 tab 走）
-                  event.preventDefault()
-                  updateMenuLabel(tab.label)
-                }}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  title={tab.url}
-                  className={clsx(
-                    'h-7 justify-start gap-1.5 rounded-lg px-2.5 text-xs',
-                    active ? 'text-foreground' : 'text-muted-foreground'
-                  )}
-                  onClick={function () {
-                    activateTab(tab.label)
-                  }}>
-                  {/* `loaded=false`：上次会话恢复出来的标签，点开才真正建页面 */}
-                  {tab.loaded === false ? (
-                    <span
-                      aria-label="尚未加载"
-                      title="上次会话的标签，点开才创建页面"
-                      className="bg-muted-foreground/50 size-1.5 shrink-0 rounded-full"
-                    />
-                  ) : null}
-                  <span className="max-w-40 truncate">{formatTabTitle(tab.url, tab.title)}</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="关闭标签页"
-                  title="关闭"
-                  className="text-muted-foreground hover:text-foreground size-6 shrink-0"
-                  onClick={function (event) {
-                    event.stopPropagation()
-                    closeTab(tab.label)
-                  }}>
-                  <Icon
-                    icon="lucide:x"
-                    className="size-3.5"
+        <DndContext
+          sensors={tabSensors}
+          collisionDetection={closestCenter}
+          modifiers={[restrictToHorizontalAxis]}
+          onDragStart={handleTabDragStart}
+          onDragEnd={handleTabDragEnd}
+          onDragCancel={handleTabDragCancel}>
+          <SortableContext
+            items={tabLabels}
+            strategy={horizontalListSortingStrategy}>
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden">
+              {tabs.map(function (tab) {
+                return (
+                  <AsideBrowserTab
+                    key={tab.label}
+                    tab={tab}
+                    active={tab.label === activeLabel}
+                    menuOpen={menuLabel === tab.label}
+                    canCloseOthers={tabs.length > 1}
+                    onActivate={activateTab}
+                    onClose={closeTab}
+                    onDuplicate={handleDuplicateTab}
+                    onCloseOthers={handleCloseOthersTab}
+                    onCloseAll={closeAllTabs}
+                    onMenuOpenChange={handleTabMenuOpenChange}
+                    isClickSuppressed={readTabClickSuppressed}
                   />
-                </Button>
-                <DropdownMenu
-                  open={menuOpen}
-                  onOpenChange={function (next) {
-                    updateMenuLabel(next ? tab.label : null)
-                  }}>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label="标签页菜单"
-                        title="更多操作（也可右键标签）"
-                        className="text-muted-foreground hover:text-foreground shrink-0 opacity-0 group-hover/tab:opacity-100 aria-expanded:opacity-100"
-                      />
-                    }>
-                    <Icon icon="lucide:ellipsis-vertical" />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="start"
-                    className="w-44">
-                    <DropdownMenuItem
-                      onClick={function () {
-                        updateMenuLabel(null)
-                        void duplicateTab(tab.label).catch(reportError)
-                      }}>
-                      复制标签页
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      disabled={tabs.length <= 1}
-                      onClick={function () {
-                        updateMenuLabel(null)
-                        void closeOthers(tab.label).catch(reportError)
-                      }}>
-                      关闭其他标签页
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={function () {
-                        updateMenuLabel(null)
-                        void closeAllTabs()
-                      }}>
-                      关闭全部标签页
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            )
-          })}
-        </Glide.X>
+                )
+              })}
+            </div>
+          </SortableContext>
+        </DndContext>
         <Button
           type="button"
           variant="ghost"

@@ -144,6 +144,27 @@ impl BrowserState {
         true
     }
 
+    /// 按前端给的顺序整体重排（标签拖拽排序）。
+    ///
+    /// 以 `labels` 为准，但**只对已知 label 生效**：拖拽途中并发新增的 tab
+    /// （agent 开页 / 别处的 tabs-changed）不在 `labels` 里，追加到末尾而不是
+    /// 被丢掉 —— 否则用户正拖着标签，一个斜杠命令就能让新页面凭空消失。
+    pub fn reorder(&self, labels: &[String]) {
+        let mut inner = self.lock();
+        if labels.is_empty() || inner.tabs.len() <= 1 {
+            return;
+        }
+        let mut ordered: Vec<BrowserTab> = Vec::with_capacity(inner.tabs.len());
+        for label in labels {
+            if let Some(index) = inner.tabs.iter().position(|tab| &tab.label == label) {
+                ordered.push(inner.tabs.remove(index));
+            }
+        }
+        // 剩下的是 labels 里没提到的：追加在末尾，顺序保持原样
+        ordered.append(&mut inner.tabs);
+        inner.tabs = ordered;
+    }
+
     /// 某个 label 是否是一个「已恢复但还没建 webview」的 tab
     pub fn is_pending(&self, label: &str) -> bool {
         self.lock()
