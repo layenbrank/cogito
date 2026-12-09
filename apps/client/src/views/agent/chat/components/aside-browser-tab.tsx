@@ -107,6 +107,10 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
       {/*
        * 关闭按钮**常显**：它就在 tab 里，hover 它等于 hover tab，
        * 早先写的 `group-hover/tab:opacity-0` 会把它自己弄成透明。
+       *
+       * 颜色用 `--primary` 而不是 `muted-foreground`：后者在 `bg-muted` 的
+       * 选中态上几乎看不见。hover 一并覆写 ghost 变体的 `hover:bg-accent` /
+       * `hover:text-accent-foreground`，否则一 hover 反而变淡。
        */}
       <Button
         type="button"
@@ -114,7 +118,7 @@ function AsideBrowserTab(props: AsideBrowserTabProps) {
         size="icon-sm"
         aria-label="关闭标签页"
         title="关闭"
-        className="text-muted-foreground hover:text-foreground absolute top-0.5 right-1 size-6"
+        className="text-primary hover:bg-primary/10 hover:text-primary absolute top-0.5 right-1 size-6"
         onClick={function (event) {
           event.stopPropagation()
           props.onClose(tab.label)
