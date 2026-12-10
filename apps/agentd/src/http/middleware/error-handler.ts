@@ -11,7 +11,7 @@
 import type { NextFunction, Request, Response } from 'express'
 import type { Logger } from 'pino'
 
-import { toErrorResponse } from '../errors'
+import { toErrorResponse } from '@/http/errors'
 
 type ErrorHandler = (error: unknown, req: Request, res: Response, next: NextFunction) => void
 

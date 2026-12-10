@@ -12,11 +12,11 @@
 
 import type { Express, Request, Response } from 'express'
 
-import type { EventStream } from '../../application/events/event-stream'
-import type { RunEvent } from '../../events'
-import { parseAfterQuery, validateEpoch } from '../../validation'
-import { sendError } from '../errors'
-import { writeSse } from '../sse'
+import type { EventStream } from '@/application/events/event-stream'
+import type { RunEvent } from '@/events'
+import { parseAfterQuery, validateEpoch } from '@/validation'
+import { sendError } from '@/http/errors'
+import { writeSse } from '@/http/sse'
 
 interface EventRouteDeps {
   /** 事件流编排；为 null 时端点 503（前端据此显示「正在启动」） */

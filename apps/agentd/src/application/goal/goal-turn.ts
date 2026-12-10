@@ -29,9 +29,9 @@
 
 import { randomUUID } from 'node:crypto'
 
-import type { GoalTurnInput, GoalTurnResult } from '../../goal/runner'
-import type { RunLease, RunRegistry } from '../runs/run-registry'
-import type { RunOutcome } from '../runs/run-service'
+import type { GoalTurnInput, GoalTurnResult } from '@/goal/runner'
+import type { RunLease, RunRegistry } from '@/application/runs/run-registry'
+import type { RunOutcome } from '@/application/runs/run-service'
 
 /** 目标循环里的 goose 档位：让 goose 每个工具都问，由前端确定性判定 */
 const GOAL_TURN_MODE = 'approve'

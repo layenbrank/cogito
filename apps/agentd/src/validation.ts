@@ -12,7 +12,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
-import type { ErrorCode } from './domain/errors'
+import type { ErrorCode } from '@/domain/errors'
 
 /** 会话 id 上限：再长就只可能是拼错或恶意输入，没必要让它进 SQLite 主键 */
 const MAX_THREAD_ID_LENGTH = 200

@@ -12,9 +12,9 @@
  * 工具名不变，参数向后兼容，所以模型侧与审批策略都不用动。
  */
 
-import { endpointUrl, listPages, pageFor, readPort } from './session'
-import { actPage, readPage, waitPage } from './page-tools'
-import type { ActArgs, ReadArgs, WaitArgs } from './page-tools'
+import { endpointUrl, listPages, pageFor, readPort } from '@/browser/session'
+import { actPage, readPage, waitPage } from '@/browser/page-tools'
+import type { ActArgs, ReadArgs, WaitArgs } from '@/browser/page-tools'
 
 export const BROWSER_READ = 'cogito_browser_read'
 export const BROWSER_ACT = 'cogito_browser_act'

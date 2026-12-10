@@ -445,10 +445,10 @@ catalogs:
       version: 2.9.1
     zod:
       specifier: ^4.1.5
-      version: 4.6.4
+      version: 4.6.7
     zustand:
       specifier: ^5.0.8
-      version: 5.0.15
+      version: 5.0.16
 
 overrides:
   '@electron/rebuild': ^4.2.0
@@ -1113,6 +1113,9 @@ importers:
       postject:
         specifier: 1.0.0-alpha.6
         version: 1.0.0-alpha.6
+      vite:
+        specifier: 'catalog:'
+        version: 8.2.2(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.23.13)(yaml@2.9.1)
 
   apps/backend:
     dependencies:

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { RunRegistry } from './run-registry'
+import { RunRegistry } from '@/application/runs/run-registry'
 
 function controller(): AbortController {
   return new AbortController()

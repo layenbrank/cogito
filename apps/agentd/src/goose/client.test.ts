@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { spawnGooseAcp } from './client'
+import { spawnGooseAcp } from '@/goose/client'
 
 describe('goose client 子进程错误', function () {
   it('二进制不存在时只回调一次 exit，且不抛未捕获异常', async function () {

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import { runInBackground } from './background'
+import { runInBackground } from '@/http/middleware/background'
 
 function toLogger() {
   return { error: vi.fn(), warn: vi.fn() }

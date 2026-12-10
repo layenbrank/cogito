@@ -8,10 +8,10 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import type { EventHub } from '../../events'
-import type { Metrics } from '../../observability'
-import { RunRegistry } from './run-registry'
-import { RunService } from './run-service'
+import type { EventHub } from '@/events'
+import type { Metrics } from '@/observability'
+import { RunRegistry } from '@/application/runs/run-registry'
+import { RunService } from '@/application/runs/run-service'
 
 function toGraph(chunks: unknown[], failure?: Error) {
   return {

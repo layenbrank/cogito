@@ -20,9 +20,9 @@
  * 「回 409 还是 200」是 HTTP 的事。分开之后这里可以脱离 Express 单测。
  */
 
-import { toErrorExcerpt } from '../../error-kind'
-import type { EventHub } from '../../events'
-import type { RunRegistry } from '../runs/run-registry'
+import { toErrorExcerpt } from '@/error-kind'
+import type { EventHub } from '@/events'
+import type { RunRegistry } from '@/application/runs/run-registry'
 
 /**
  * 重放里哪些 update 值得回放：正文 / 推理 / 工具。

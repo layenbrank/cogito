@@ -29,9 +29,9 @@
 import Module from 'node:module'
 import path from 'node:path'
 
-import { PLAYWRIGHT_BROWSERS, PLAYWRIGHT_PACKAGE } from './playwright-data'
+import { PLAYWRIGHT_BROWSERS, PLAYWRIGHT_PACKAGE } from '@/browser/playwright-data'
 
-export { PLAYWRIGHT_VERSION } from './playwright-data'
+export { PLAYWRIGHT_VERSION } from '@/browser/playwright-data'
 
 let installed = false
 

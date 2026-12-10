@@ -12,11 +12,11 @@ import { tmpdir } from 'node:os'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { assembleAgentServer } from './agent-server'
-import { EventHub } from './events'
-import type { RunEvent } from './events'
-import { SERVICE_NAME, httpApp } from './server'
-import type { AgentdStatus } from './server'
+import { assembleAgentServer } from '@/agent-server'
+import { EventHub } from '@/events'
+import type { RunEvent } from '@/events'
+import { SERVICE_NAME, httpApp } from '@/server'
+import type { AgentdStatus } from '@/server'
 
 const TOKEN = 'test-token-0123456789'
 const running: Server[] = []

@@ -25,7 +25,7 @@ import type {
 } from '@langchain/langgraph-checkpoint'
 import type { RunnableConfig } from '@langchain/core/runnables'
 
-import type { AgentdDb } from './db'
+import type { AgentdDb } from '@/db'
 
 type ChannelVersion = number | string
 type ChannelVersions = Record<string, ChannelVersion>

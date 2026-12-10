@@ -17,7 +17,7 @@
  * 于是 `prepare-binaries.ts` / `externalBin` / `shell().sidecar("agentd")` 都不用特判。
  *
  * 用法：
- *   pnpm --filter @cogito/agentd build:sea        # 完整构建（rolldown + blob + 注入）
+ *   pnpm --filter @cogito/agentd build:sea        # 完整构建（vite + blob + 注入）
  *   node scripts/build-sea.ts --out <dir>         # 自定义落盘目录
  */
 
@@ -98,14 +98,13 @@ function parseOutDir(argv: readonly string[]): string {
     : path.join(WORKSPACE_DIR, 'apps', 'client', 'src-tauri', 'binaries')
 }
 
-/** ① rolldown 出 CJS bundle */
+/** ① `vite build` 出 CJS bundle（Vite 8 = Rolldown，配置见 `vite.config.ts`） */
 function bundle(): void {
   console.log(`${LOG_PREFIX} 打包 dist/main.cjs`)
-  execFileSync(
-    process.execPath,
-    [packageCli('rolldown', 'bin/cli.mjs'), '-c', 'rolldown.config.ts'],
-    { cwd: AGENTD_DIR, stdio: 'inherit' }
-  )
+  execFileSync(process.execPath, [packageCli('vite', 'bin/vite.js'), 'build'], {
+    cwd: AGENTD_DIR,
+    stdio: 'inherit'
+  })
   if (!existsSync(BUNDLE)) throw new Error(`${LOG_PREFIX} 未生成 ${BUNDLE}`)
 }
 

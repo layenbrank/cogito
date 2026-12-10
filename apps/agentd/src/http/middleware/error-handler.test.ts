@@ -4,8 +4,8 @@
 import type { NextFunction, Request, Response } from 'express'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError } from '../../domain/errors'
-import { errorHandler } from './error-handler'
+import { ApiError } from '@/domain/errors'
+import { errorHandler } from '@/http/middleware/error-handler'
 
 function toLogger() {
   return { error: vi.fn(), warn: vi.fn() }

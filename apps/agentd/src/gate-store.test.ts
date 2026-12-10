@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { openDb } from './db'
-import { GateStore } from './gate-store'
+import { openDb } from '@/db'
+import { GateStore } from '@/gate-store'
 
 describe('gate store', function () {
   it('pending → settled 只成功一次', function () {

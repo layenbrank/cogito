@@ -14,8 +14,8 @@
 import type { GoalSpec, GoalStatus, GoalTask, GoalTaskStatus } from '@cogito/agent-protocol/goal'
 import { GOAL_STATUSES, GOAL_TASK_STATUSES } from '@cogito/agent-protocol/goal'
 
-import type { AgentdDb } from './db'
-import { withTransaction } from './infrastructure/db/transaction'
+import type { AgentdDb } from '@/db'
+import { withTransaction } from '@/infrastructure/db/transaction'
 
 interface GoalRecord {
   threadID: string

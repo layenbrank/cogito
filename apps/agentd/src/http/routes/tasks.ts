@@ -7,8 +7,8 @@
  */
 import type { Express, Request, Response } from 'express'
 
-import type { TaskStore } from '../../task-store'
-import { sendError } from '../errors'
+import type { TaskStore } from '@/task-store'
+import { sendError } from '@/http/errors'
 
 interface TaskRouteDeps {
   tasks: TaskStore | null

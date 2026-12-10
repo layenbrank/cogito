@@ -14,7 +14,7 @@
  * CJS `__require` 上会直接抛 `No such built-in module: <那个绝对路径>`（它不是 Node
  * 原生错误，运行时 `Module._load` 钩子也拦不住 —— 那条路已被 rolldown 内联）。
  *
- * 所以这两份数据由 `rolldown.config.ts` 在**构建期**内联进那两个 require 的位置，
+ * 所以这两份数据由 `vite.config.ts` 在**构建期**内联进那两个 require 的位置，
  * 运行期不再读盘。`playwright-shim.ts` 仍保留同一份数据作兜底（万一某版本 rolldown
  * 又把它还原成 Node `require`）。
  *

@@ -11,7 +11,7 @@
 
 import type { Express, Request, Response } from 'express'
 
-import { browserStatus, callBrowserTool, handles } from '../../browser/call'
+import { browserStatus, callBrowserTool, handles } from '@/browser/call'
 
 interface CallBody {
   name?: unknown

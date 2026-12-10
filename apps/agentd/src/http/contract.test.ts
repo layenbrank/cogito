@@ -18,9 +18,9 @@ import type { Server } from 'node:http'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { assembleAgentServer } from '../agent-server'
-import { SERVICE_NAME, httpApp } from '../server'
-import type { AgentdStatus } from '../server'
+import { assembleAgentServer } from '@/agent-server'
+import { SERVICE_NAME, httpApp } from '@/server'
+import type { AgentdStatus } from '@/server'
 
 const TOKEN = 'contract-token-0123456789'
 

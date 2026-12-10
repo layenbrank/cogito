@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { MAX_ENTRIES, SessionRegistry } from './session-registry'
+import { MAX_ENTRIES, SessionRegistry } from '@/session-registry'
 
 describe('session registry', function () {
   it('登记 / 查找 / 按 session 反查删除', function () {

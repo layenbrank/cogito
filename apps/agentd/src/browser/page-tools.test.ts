@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { buildImmediateCallExpression, toFrameArg } from './page-tools'
+import { buildImmediateCallExpression, toFrameArg } from '@/browser/page-tools'
 
 describe('toFrameArg', function () {
   it("原样识别 'all'", function () {

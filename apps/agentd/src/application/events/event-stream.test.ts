@@ -6,11 +6,11 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { EventHub } from '../../events'
-import type { RunEvent } from '../../events'
-import { RunRegistry } from '../runs/run-registry'
-import { EventStream } from './event-stream'
-import type { SyncFrame } from './event-stream'
+import { EventHub } from '@/events'
+import type { RunEvent } from '@/events'
+import { RunRegistry } from '@/application/runs/run-registry'
+import { EventStream } from '@/application/events/event-stream'
+import type { SyncFrame } from '@/application/events/event-stream'
 
 interface Recorded {
   kind: 'run' | 'sync'

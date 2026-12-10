@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { BoundedKeySet, BoundedMap } from './bounded'
+import { BoundedKeySet, BoundedMap } from '@/infrastructure/bounded'
 
 describe('BoundedMap', function () {
   it('超过上限时淘汰最早写入的键', function () {

@@ -2,7 +2,7 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { MIN_TOKEN_LENGTH, parsePort, readConfig } from './config'
+import { MIN_TOKEN_LENGTH, parsePort, readConfig } from '@/config'
 
 const BASE_ENV: NodeJS.ProcessEnv = {
   AGENTD_TOKEN: 'test-token-0123456789',

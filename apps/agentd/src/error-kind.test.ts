@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyRunFailure, toErrorExcerpt } from './error-kind'
+import { classifyRunFailure, toErrorExcerpt } from '@/error-kind'
 
 describe('classifyRunFailure', function () {
   it('用户取消不算失败', function () {

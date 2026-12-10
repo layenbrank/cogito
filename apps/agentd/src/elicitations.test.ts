@@ -9,13 +9,13 @@ import type { Server } from 'node:http'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { assembleAgentServer } from './agent-server'
-import { ApprovalHub } from './approvals'
-import { ElicitationHub, ELICITATION_TIMEOUT_MS } from './elicitations'
-import type { ElicitationEvent } from './elicitations'
-import { EventHub } from './events'
-import { SERVICE_NAME, httpApp } from './server'
-import type { AgentdStatus } from './server'
+import { assembleAgentServer } from '@/agent-server'
+import { ApprovalHub } from '@/approvals'
+import { ElicitationHub, ELICITATION_TIMEOUT_MS } from '@/elicitations'
+import type { ElicitationEvent } from '@/elicitations'
+import { EventHub } from '@/events'
+import { SERVICE_NAME, httpApp } from '@/server'
+import type { AgentdStatus } from '@/server'
 
 const TOKEN = 'test-token-0123456789'
 const running: Server[] = []

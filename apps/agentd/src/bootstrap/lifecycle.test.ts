@@ -3,7 +3,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import { Lifecycle } from './lifecycle'
+import { Lifecycle } from '@/bootstrap/lifecycle'
 
 describe('Lifecycle', function () {
   it('按登记顺序的逆序释放', async function () {

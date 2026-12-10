@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { ThreadRegistry } from './thread-registry'
+import { ThreadRegistry } from '@/application/threads/thread-registry'
 
 describe('new ThreadRegistry', function () {
   it('upsert 幂等：第二次是刷新，不是新建', function () {

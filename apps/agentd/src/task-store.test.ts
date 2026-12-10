@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { openDb } from './db'
-import { TaskStore } from './task-store'
+import { openDb } from '@/db'
+import { TaskStore } from '@/task-store'
 
 function openTestStore(): { store: TaskStore; close: () => void } {
   const db = openDb(':memory:')

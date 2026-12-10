@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 
 import { describe, expect, it } from 'vitest'
 
-import { PLAYWRIGHT_VERSION } from './playwright-shim'
+import { PLAYWRIGHT_VERSION } from '@/browser/playwright-shim'
 
 const requireFromHere = createRequire(import.meta.url)
 

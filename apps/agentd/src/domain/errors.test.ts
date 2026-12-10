@@ -6,7 +6,7 @@ import {
   STATUS_BY_CODE,
   isApiError,
   toApiError
-} from './errors'
+} from '@/domain/errors'
 
 describe('agentd/domain/errors', function () {
   it('每个错误码都有状态映射（新增 code 不会漏）', function () {

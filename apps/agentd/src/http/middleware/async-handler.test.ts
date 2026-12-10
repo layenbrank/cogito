@@ -7,7 +7,7 @@
 import type { NextFunction, Request, Response } from 'express'
 import { describe, expect, it, vi } from 'vitest'
 
-import { asyncHandler } from './async-handler'
+import { asyncHandler } from '@/http/middleware/async-handler'
 
 const req = {} as Request
 const res = {} as Response

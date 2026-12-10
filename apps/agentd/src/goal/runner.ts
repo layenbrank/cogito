@@ -19,15 +19,15 @@
 import type { GoalSpec, GoalTask } from '@cogito/agent-protocol/goal'
 import { isGoalRunning } from '@cogito/agent-protocol/goal'
 
-import { classifyRunFailure, toErrorExcerpt } from '../error-kind'
-import type { GoalRecord, GoalSnapshot, GoalStore } from '../goal-store'
+import { classifyRunFailure, toErrorExcerpt } from '@/error-kind'
+import type { GoalRecord, GoalSnapshot, GoalStore } from '@/goal-store'
 import {
   buildAuditPrompt,
   buildGoalSystemText,
   buildPlanPrompt,
   buildTaskPrompt
-} from './prompts'
-import { parseGoalPlan, selectNextTask } from './tasks'
+} from '@/goal/prompts'
+import { parseGoalPlan, selectNextTask } from '@/goal/tasks'
 
 /**
  * 单个目标的循环上限（不是预算，只是防跑飞）：每次迭代最多跑一轮 turn，

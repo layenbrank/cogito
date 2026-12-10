@@ -22,9 +22,9 @@
  * - 进程退出时会把所有等待者拒掉，避免 HTTP 侧永远挂起。
  */
 
-import type { GateStore } from './gate-store'
-import type { PermissionChoice, PermissionDecision } from './goose/client'
-import { GateTable } from './application/gates/gate-table'
+import type { GateStore } from '@/gate-store'
+import type { PermissionChoice, PermissionDecision } from '@/goose/client'
+import { GateTable } from '@/application/gates/gate-table'
 
 /** 审批只需要「写票据 + 结案」；窄接口让单测不必伪造 GateStore 的 db */
 type GateStorePort = Pick<GateStore, 'insert' | 'settle'>

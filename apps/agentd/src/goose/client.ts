@@ -12,8 +12,8 @@
 import { spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 
-import { LineSplitter, isIncomingRequest, parseMessage } from './protocol'
-import type { JsonRpcId, JsonRpcRequest } from './protocol'
+import { LineSplitter, isIncomingRequest, parseMessage } from '@/goose/protocol'
+import type { JsonRpcId, JsonRpcRequest } from '@/goose/protocol'
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
 

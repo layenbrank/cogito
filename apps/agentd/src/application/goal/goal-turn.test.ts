@@ -3,8 +3,8 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { RunRegistry } from '../runs/run-registry'
-import { GoalTurn } from './goal-turn'
+import { RunRegistry } from '@/application/runs/run-registry'
+import { GoalTurn } from '@/application/goal/goal-turn'
 
 function toHarness(options: { reply?: unknown; failWith?: string } = {}) {
   const registry = new RunRegistry()

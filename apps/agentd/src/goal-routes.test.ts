@@ -10,14 +10,14 @@ import type { Server } from 'node:http'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { assembleAgentServer } from './agent-server'
-import { openDb } from './db'
-import type { AgentdDb } from './db'
-import { EventHub } from './events'
-import type { RunEvent } from './events'
-import { GoalStore } from './goal-store'
-import { SERVICE_NAME, httpApp } from './server'
-import type { AgentdStatus } from './server'
+import { assembleAgentServer } from '@/agent-server'
+import { openDb } from '@/db'
+import type { AgentdDb } from '@/db'
+import { EventHub } from '@/events'
+import type { RunEvent } from '@/events'
+import { GoalStore } from '@/goal-store'
+import { SERVICE_NAME, httpApp } from '@/server'
+import type { AgentdStatus } from '@/server'
 
 const TOKEN = 'test-token-goal-0123456789'
 const running: Server[] = []

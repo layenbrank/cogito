@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { openDb } from './db'
-import { RunEventStore } from './event-store'
+import { openDb } from '@/db'
+import { RunEventStore } from '@/event-store'
 
 function makeStore(): { db: ReturnType<typeof openDb>; store: RunEventStore } {
   const db = openDb(':memory:')

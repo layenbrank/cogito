@@ -9,7 +9,7 @@
  * 进程重启不会「恢复」旧 pending：goose 随 agentd 一起重启，旧会话已经不存在。
  */
 
-import type { AgentdDb } from './db'
+import type { AgentdDb } from '@/db'
 
 type GateKind = 'approval' | 'elicitation'
 type GateState = 'pending' | 'settled' | 'expired' | 'cancelled'

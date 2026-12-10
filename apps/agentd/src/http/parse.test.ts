@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
-import { ApiError } from '../domain/errors'
+import { ApiError } from '@/domain/errors'
 
-import { parseBody, toReadIssueFields } from './parse'
+import { parseBody, toReadIssueFields } from '@/http/parse'
 
 const BODY = z.strictObject({
   name: z.string().min(1),

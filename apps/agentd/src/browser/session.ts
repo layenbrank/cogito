@@ -16,7 +16,7 @@
 
 import type { Browser, BrowserType, Frame, Page } from 'playwright-core'
 
-import { installPlaywrightShim } from './playwright-shim'
+import { installPlaywrightShim } from '@/browser/playwright-shim'
 
 /** 宿主侧注入的全局名，必须与 `browser/targets.rs` 里的常量一致 */
 export const LABEL_KEY = '__cogitoLabel'

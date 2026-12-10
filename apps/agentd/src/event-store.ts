@@ -14,8 +14,8 @@
  * 丢弃旧游标。
  */
 
-import type { AgentdDb } from './db'
-import type { RunEvent } from './events'
+import type { AgentdDb } from '@/db'
+import type { RunEvent } from '@/events'
 
 /** 与 `events.ts` 的 `RunEvent` 结构兼容（只读所需字段，避免运行时循环依赖） */
 interface StoredRunEvent {

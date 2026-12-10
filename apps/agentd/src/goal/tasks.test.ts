@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { MAX_GOAL_TASKS, hasOpenTasks, parseGoalPlan, selectNextTask } from './tasks'
+import { MAX_GOAL_TASKS, hasOpenTasks, parseGoalPlan, selectNextTask } from '@/goal/tasks'
 
 describe('agentd/goal/tasks：清单解析', function () {
   it('优先读 fenced json，并归一化 id / 依赖', function () {

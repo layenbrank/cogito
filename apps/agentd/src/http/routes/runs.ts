@@ -17,12 +17,12 @@
 
 import type { Express, Request, Response } from 'express'
 
-import type { RunLease, RunRegistry } from '../../application/runs/run-registry'
-import type { RunService } from '../../application/runs/run-service'
-import type { ReplayOutcome } from '../../application/events/replay-service'
-import { asyncHandler } from '../middleware/async-handler'
-import { sendError } from '../errors'
-import { writeSse } from '../sse'
+import type { RunLease, RunRegistry } from '@/application/runs/run-registry'
+import type { RunService } from '@/application/runs/run-service'
+import type { ReplayOutcome } from '@/application/events/replay-service'
+import { asyncHandler } from '@/http/middleware/async-handler'
+import { sendError } from '@/http/errors'
+import { writeSse } from '@/http/sse'
 
 interface RunRouteDeps {
   service: RunService

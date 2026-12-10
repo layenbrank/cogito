@@ -7,8 +7,8 @@
  * 两层不互相猜测对方的状态，各自只报自己的快照。
  */
 
-import { spawnGooseAcp } from './client'
-import type { GooseAcpClient, InitializeResult } from './client'
+import { spawnGooseAcp } from '@/goose/client'
+import type { GooseAcpClient, InitializeResult } from '@/goose/client'
 
 type GooseState = 'disabled' | 'starting' | 'ready' | 'failed'
 

@@ -11,8 +11,8 @@
 
 import type { Response } from 'express'
 
-import { ApiError, toApiError } from '../domain/errors'
-import type { ErrorCode } from '../domain/errors'
+import { ApiError, toApiError } from '@/domain/errors'
+import type { ErrorCode } from '@/domain/errors'
 
 interface ErrorEnvelope {
   error: {

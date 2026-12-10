@@ -10,7 +10,7 @@ import {
   validateCwd,
   validateMcpServers,
   validateThreadID
-} from './validation'
+} from '@/validation'
 
 let root = ''
 let inside = ''

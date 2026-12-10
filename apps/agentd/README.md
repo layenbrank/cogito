@@ -77,13 +77,19 @@ AGENTD_READY {"port":52544,"pid":2892,"version":"1.5.0","service":"cogito-agentd
 ## 开发与构建
 
 ```bash
-pnpm --filter @cogito/agentd build        # rolldown → dist/main.cjs（CJS）
+pnpm --filter @cogito/agentd build        # vite build → dist/main.cjs（CJS，Vite 8 = Rolldown）
 pnpm --filter @cogito/agentd unit         # vitest
 pnpm --filter @cogito/agentd build:sea    # 打单文件 SEA → apps/client/src-tauri/binaries/
 ```
 
 `@cogito/client` 的 `build` / `dev` 已前置 `build:agentd`，正常不用手动跑。
 调试时也可以让 Tauri 直接跑源码：`AGENTD_ENTRY=<绝对路径>/dist/main.cjs`（`node` 直跑）。
+
+**路径别名**：`@/* → src/*`，唯一声明在 `tsconfig.json` 的 `paths` —— `vite.config.ts` 用
+`resolve.tsconfigPaths`（不再手抄 alias），`vitest.workspace.ts` 认 `vite.config.*`，
+所以 `tsc` / 打包 / 单测三处共用同一份。`scripts/` 里那几个用
+`node --experimental-strip-types` 直跑的脚本**不受别名影响**（Node 不认识 `@/`），
+跨边界一律写相对路径。
 
 ## 库与迁移：开发期不升表版本，直接 `migrate:fresh`
 
@@ -157,7 +163,11 @@ node --experimental-strip-types scripts/probe-replay.ts --tools  # 额外验证�
    表现同样是「审批没发生」。
 
 ## 四个必须记住的坑（都实测过）
-1. **SEA 只按 CJS 执行入口**：ESM 入口注入后报 `Cannot use import statement outside a module`。
+1. **SEA 只按 CJS 执行入口，扩展名还必须是 `.cjs`**：ESM 入口注入后报
+   `Cannot use import statement outside a module`；而 `main.mjs` 或「CJS 内容但叫 `main.js`」
+   更早一步就崩 —— `FATAL ERROR: v8::ToLocalChecked Empty MaybeLocal`（栈在
+   `node::LoadEnvironment`，建 ESM module record 失败），与 `package.json` 的 `"type"` 无关。
+   所以 `format: 'cjs'` + `entryFileNames: 'main.cjs'` 是 SEA 的硬约束，别改成 `es` / `main.js`。
 2. **`useCodeCache` 必须 `false`**，否则 `--experimental-sea-config` 报 `Cannot generate V8 code cache`。
 3. **`process.isSea` 在 Node 24.18 是 `undefined`**，判 SEA 要用构建期常量。
 4. **不要在 SEA 里 `spawn(process.execPath)`**：那会自我递归（曾一次炸出 51 个进程）。

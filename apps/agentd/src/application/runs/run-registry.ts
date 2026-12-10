@@ -21,7 +21,7 @@
  * 不影响正确性。
  */
 
-import { BoundedMap } from '../../infrastructure/bounded'
+import { BoundedMap } from '@/infrastructure/bounded'
 
 /** 租约超过这个时长仍未收尾 → 视为持有者已崩（进程被杀 / 客户端消失） */
 const LEASE_STALE_MS = 10 * 60 * 1000

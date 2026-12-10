@@ -9,12 +9,12 @@ import type { Server } from 'node:http'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { APPROVAL_TIMEOUT_MS, ApprovalHub } from './approvals'
-import type { ApprovalEvent } from './approvals'
-import { assembleAgentServer } from './agent-server'
-import { EventHub } from './events'
-import { SERVICE_NAME, httpApp } from './server'
-import type { AgentdStatus } from './server'
+import { APPROVAL_TIMEOUT_MS, ApprovalHub } from '@/approvals'
+import type { ApprovalEvent } from '@/approvals'
+import { assembleAgentServer } from '@/agent-server'
+import { EventHub } from '@/events'
+import { SERVICE_NAME, httpApp } from '@/server'
+import type { AgentdStatus } from '@/server'
 
 const TOKEN = 'test-token-0123456789'
 const running: Server[] = []

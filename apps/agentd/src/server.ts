@@ -17,9 +17,9 @@ import express from 'express'
 import type { Express, NextFunction, Request, Response } from 'express'
 import type { Logger } from 'pino'
 
-import { sendError } from './http/errors'
-import { errorHandler } from './http/middleware/error-handler'
-import { childLogger } from './infrastructure/observability/logger'
+import { sendError } from '@/http/errors'
+import { errorHandler } from '@/http/middleware/error-handler'
+import { childLogger } from '@/infrastructure/observability/logger'
 
 const SERVICE_NAME = 'cogito-agentd'
 

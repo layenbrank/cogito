@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import { GateTable } from './gate-table'
+import { GateTable } from '@/application/gates/gate-table'
 
 interface Ticket {
   requestId: string

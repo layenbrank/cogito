@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import type { GoalSpec } from '@cogito/agent-protocol/goal'
 
-import { openDb } from '../db'
-import { GoalStore } from '../goal-store'
-import { GoalLoop } from './runner'
+import { openDb } from '@/db'
+import { GoalStore } from '@/goal-store'
+import { GoalLoop } from '@/goal/runner'
 
 const THREAD = 'th-goal'
 const RUN = 'run-goal'

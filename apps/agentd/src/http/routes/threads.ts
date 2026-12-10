@@ -15,10 +15,10 @@
 
 import type { Express, Request, Response } from 'express'
 
-import { asyncHandler } from '../middleware/async-handler'
-import { sendError } from '../errors'
-import { validateThreadID } from '../../validation'
-import type { ThreadRegistry } from '../../application/threads/thread-registry'
+import { asyncHandler } from '@/http/middleware/async-handler'
+import { sendError } from '@/http/errors'
+import { validateThreadID } from '@/validation'
+import type { ThreadRegistry } from '@/application/threads/thread-registry'
 
 interface ThreadRouteDeps {
   threads: ThreadRegistry

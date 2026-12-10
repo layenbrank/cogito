@@ -16,9 +16,9 @@
 
 import type { Express, Request, Response } from 'express'
 
-import type { ApprovalHub } from '../../approvals'
-import type { ElicitationDecision, ElicitationHub } from '../../elicitations'
-import { sendError } from '../errors'
+import type { ApprovalHub } from '@/approvals'
+import type { ElicitationDecision, ElicitationHub } from '@/elicitations'
+import { sendError } from '@/http/errors'
 
 interface GateRouteDeps {
   approvals: ApprovalHub | null

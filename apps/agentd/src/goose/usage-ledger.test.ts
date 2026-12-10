@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { readTurnUsage, sessionsDbPath } from './usage-ledger'
+import { readTurnUsage, sessionsDbPath } from '@/goose/usage-ledger'
 
 const tempRoots: string[] = []
 

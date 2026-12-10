@@ -19,8 +19,12 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
 
-    "types": ["node"]
+    "types": ["node"],
+
+    "paths": {
+      "@/*": ["./src/*"]
+    }
   },
-  "include": ["src", "scripts", "eslint.config.ts", "rolldown.config.ts"],
+  "include": ["src", "scripts", "eslint.config.ts", "vite.config.ts"],
   "exclude": ["**/node_modules/**", "**/dist/**"]
 }

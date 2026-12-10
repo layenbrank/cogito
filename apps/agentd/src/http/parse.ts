@@ -8,7 +8,7 @@
 
 import type { ZodType } from 'zod'
 
-import { ApiError } from '../domain/errors'
+import { ApiError } from '@/domain/errors'
 
 /** 失败时列出去重后的字段路径（`spec.objective` 这类），供 UI 定位 */
 function toReadIssueFields(issues: readonly { path: readonly PropertyKey[] }[]): string[] {

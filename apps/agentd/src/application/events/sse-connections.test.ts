@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events'
 
 import { describe, expect, it } from 'vitest'
 
-import { SSEConnections } from './sse-connections'
+import { SSEConnections } from '@/application/events/sse-connections'
 
 /** 最小可用的 `Response` 替身：只需要 `on('close')` 与 `end()` */
 function toRes(): {

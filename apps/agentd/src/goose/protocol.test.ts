@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { LineSplitter, isIncomingRequest, parseMessage } from './protocol'
+import { LineSplitter, isIncomingRequest, parseMessage } from '@/goose/protocol'
 
 describe('new LineSplitter', function () {
   it('按 \\n 切分，丢弃空行，并容忍 CRLF', function () {

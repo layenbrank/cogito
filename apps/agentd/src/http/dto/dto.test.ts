@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { GOOSE_CONFIG_BODY, GOOSE_INVOKE_BODY, GOOSE_MODE_BODY } from './goose'
-import { RUN_BODY } from './runs'
+import { GOOSE_CONFIG_BODY, GOOSE_INVOKE_BODY, GOOSE_MODE_BODY } from '@/http/dto/goose'
+import { RUN_BODY } from '@/http/dto/runs'
 
 describe('RUN_BODY', function () {
   it('保留未知字段（图自己解释的键不能被剥掉）', function () {

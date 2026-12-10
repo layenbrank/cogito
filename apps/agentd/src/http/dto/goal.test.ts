@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { GOAL_BODY } from './goal'
+import { GOAL_BODY } from '@/http/dto/goal'
 
 describe('agentd/http/dto/goal', function () {
   it('五个动作各自的合法形状', function () {

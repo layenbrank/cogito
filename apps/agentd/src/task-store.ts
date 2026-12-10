@@ -12,7 +12,7 @@
  */
 import { z } from 'zod'
 
-import type { AgentdDb } from './db'
+import type { AgentdDb } from '@/db'
 
 const TODO_STATUSES = ['pending', 'in_progress', 'completed'] as const
 const STEP_STATUSES = ['pending', 'in_progress', 'completed', 'skipped'] as const

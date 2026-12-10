@@ -16,7 +16,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import type { GateStore } from '../../gate-store'
+import type { GateStore } from '@/gate-store'
 
 /** 票据表只用到「写票据 + 结案」，不需要 cancelPending / countPending（那是启动/运维路径） */
 type GateStorePort = Pick<GateStore, 'insert' | 'settle'>

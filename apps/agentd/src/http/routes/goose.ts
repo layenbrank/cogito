@@ -17,12 +17,12 @@
 
 import type { Express, Request, Response } from 'express'
 
-import { isAllowedGooseMethod } from '../../goose/allowlist'
-import { isAllowedSessionConfigID, validateCwd, validateMcpServers } from '../../validation'
-import type { ValidationLimits } from '../../validation'
-import { asyncHandler } from '../middleware/async-handler'
-import { sendError } from '../errors'
-import { GOOSE_CONFIG_BODY, GOOSE_INVOKE_BODY, GOOSE_MODE_BODY } from '../dto/goose'
+import { isAllowedGooseMethod } from '@/goose/allowlist'
+import { isAllowedSessionConfigID, validateCwd, validateMcpServers } from '@/validation'
+import type { ValidationLimits } from '@/validation'
+import { asyncHandler } from '@/http/middleware/async-handler'
+import { sendError } from '@/http/errors'
+import { GOOSE_CONFIG_BODY, GOOSE_INVOKE_BODY, GOOSE_MODE_BODY } from '@/http/dto/goose'
 
 /** 这一组只需要 goose 的「发请求」能力 */
 interface GooseRoutePort {

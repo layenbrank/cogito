@@ -22,7 +22,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import type { RunEventStore } from './event-store'
+import type { RunEventStore } from '@/event-store'
 
 interface RunEvent {
   /** 进程启动标识：`seq` 只在同一 epoch 内可比较 */

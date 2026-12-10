@@ -20,8 +20,8 @@
  * - 进程退出 / 线程结束必须把等待者全部结掉，否则 `session/prompt` 永不返回。
  */
 
-import type { GateStore } from './gate-store'
-import { GateTable } from './application/gates/gate-table'
+import type { GateStore } from '@/gate-store'
+import { GateTable } from '@/application/gates/gate-table'
 
 /** 追问只需要「写票据 + 结案」；窄接口让单测不必伪造 GateStore 的 db */
 type GateStorePort = Pick<GateStore, 'insert' | 'settle'>
