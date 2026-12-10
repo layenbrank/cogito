@@ -100,7 +100,7 @@ function GroupHeader(props: { icon: string; label: string; count: number; tone: 
       <span>{props.label}</span>
       <span
         className={clsx(
-          'ms-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1.5 text-[11px] tabular-nums',
+          'ms-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1.5 text-xs tabular-nums',
           props.tone === 'local'
             ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
             : 'bg-muted text-muted-foreground'
@@ -337,12 +337,12 @@ function AsideHistory() {
             </span>
             <span className="text-muted-foreground mt-1 flex items-center gap-1.5 text-xs">
               {commit.isHead ? (
-                <span className="bg-primary/10 text-primary rounded px-1 text-[10px] leading-4">
+                <span className="bg-primary/10 text-primary rounded px-1 text-xs leading-4">
                   HEAD
                 </span>
               ) : null}
               {entry.isLocal ? (
-                <span className="shrink-0 rounded bg-amber-500/15 px-1 text-[10px] leading-4 font-medium text-amber-700 dark:text-amber-300">
+                <span className="shrink-0 rounded bg-amber-500/15 px-1 text-xs leading-4 font-medium text-amber-700 dark:text-amber-300">
                   本地
                 </span>
               ) : null}
@@ -499,7 +499,7 @@ function AsideHistory() {
                 updateScope('all')
               }}
               className={clsx(
-                'rounded-md px-2 py-0.5 text-[11px] transition-colors',
+                'rounded-md px-2 py-0.5 text-xs transition-colors',
                 scope === 'all'
                   ? 'bg-background text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground'
@@ -513,7 +513,7 @@ function AsideHistory() {
                 updateScope('local')
               }}
               className={clsx(
-                'rounded-md px-2 py-0.5 text-[11px] transition-colors',
+                'rounded-md px-2 py-0.5 text-xs transition-colors',
                 scope === 'local'
                   ? 'bg-background text-amber-700 shadow-xs dark:text-amber-300'
                   : 'text-muted-foreground hover:text-foreground'
@@ -522,7 +522,7 @@ function AsideHistory() {
             </button>
           </div>
           <span
-            className="text-muted-foreground ms-auto flex min-w-0 items-center gap-1 truncate text-[11px]"
+            className="text-muted-foreground ms-auto flex min-w-0 items-center gap-1 truncate text-xs"
             title={snapshot.upstream?.hasUpstream ? (snapshot.upstream.upstream ?? undefined) : undefined}>
             <Icon
               icon={snapshot.upstream?.hasUpstream ? 'lucide:cloud' : 'lucide:hard-drive'}

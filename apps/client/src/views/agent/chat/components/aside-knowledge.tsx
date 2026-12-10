@@ -1,7 +1,7 @@
 /**
- * 右栏「空间」页签：与 composer 左下角的「空间」按钮共用一份浏览器。
+ * 右栏「空间」页签：外壳只负责把 `aui` 与「常驻可见」传给 {@link KnowledgeBrowser}。
  *
- * 区别只在入口：这里适合先翻一圈再决定引用什么；composer 那边适合边写边挂。
+ * 版式（抬头 / 检索 / 列表 / 空态）都在 `knowledge-browser.tsx` 里，与 composer 不再共用入口。
  */
 import type { useAui } from '@assistant-ui/react'
 

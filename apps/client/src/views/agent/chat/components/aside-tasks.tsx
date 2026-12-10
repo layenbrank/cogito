@@ -27,7 +27,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@cogito/design/components/alert-dialog'
-import { Badge } from '@cogito/design/components/badge'
 import { Button } from '@cogito/design/components/button'
 import {
   DropdownMenu,
@@ -51,7 +50,11 @@ import { useAutomationStore } from '@/stores/automation'
 import { useDictStore } from '@/stores/dict'
 import { useSpacesStore } from '@/stores/spaces'
 import { useProviderStore } from '@/stores/provider'
-import { AsideSection } from '@/views/agent/chat/components/aside-section'
+import {
+  AsideEmpty,
+  AsideHead,
+  AsideSection
+} from '@/views/agent/chat/components/aside-section'
 import { leaveNewThread } from '@/views/agent/chat/components/new-thread'
 import { subscribeAsideTasks } from '@/views/agent/chat/components/open-aside-tasks'
 import { formatTime } from '@/views/knowledge/lib/format.ts'
@@ -123,23 +126,6 @@ function MetaRow(props: { label: string; children: ReactNode }) {
       <span className="text-foreground flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 text-[13px] leading-relaxed wrap-break-word">
         {props.children}
       </span>
-    </div>
-  )
-}
-
-/** 面板抬头：标题 / 计数 / 右侧动作，与「计划」页签的抬头同高同边距 */
-function PanelHead(props: { title: string; count?: number; children?: ReactNode }) {
-  return (
-    <div className="border-border/60 flex shrink-0 items-center gap-2 border-b px-3 py-2.5">
-      <h2 className="text-foreground min-w-0 truncate text-sm font-semibold">{props.title}</h2>
-      {props.count ? (
-        <Badge
-          variant="secondary"
-          className="h-4.5 shrink-0 px-1.5 text-[11px] tabular-nums">
-          {props.count}
-        </Badge>
-      ) : null}
-      <span className="ms-auto flex shrink-0 items-center gap-1">{props.children}</span>
     </div>
   )
 }
@@ -344,7 +330,6 @@ function AsideTasks() {
     const badge = findTaskBadge(item, isRunning)
     const phaseLabel = isRunning ? findPhaseLabel(phases[item.id]) : null
     const isActive = view.kind === 'detail' && view.id === item.id
-    const modeTag = findTaskModeTag(item)
     const runLabel = isRunning ? (phaseLabel ?? '执行中') : '立即执行'
     // 最近执行：优先用**属于这条任务**的 runs（详情刚刷过就是最新的）。
     // `allRuns` 只在「全部记录」打开时才刷新，拿它当首选会让卡片一直显示上次的旧记录。
@@ -368,9 +353,11 @@ function AsideTasks() {
         />
         <ScheduleCard
           className={clsx(
-            'pointer-events-none relative z-10 transition-colors group-hover:border-primary/25',
+            'pointer-events-none relative z-10 min-h-40 justify-between transition-colors group-hover:border-primary/25',
             // 整卡可点（打开详情）靠下面那层透明按钮；卡内的开关与操作区要自己抬起指针事件
             '**:data-[slot=schedule-card-switch]:pointer-events-auto **:data-[slot=schedule-card-actions]:pointer-events-auto',
+            // 没有执行记录时「最近执行」只剩一行空标题：整块收掉，卡片按内容收矮（≈宽度 × 9/16）
+            history.length === 0 && '**:data-[slot=schedule-card-runs]:hidden',
             isActive && 'border-primary/40'
           )}
           name={item.name}
@@ -388,74 +375,71 @@ function AsideTasks() {
                 tone={badge.tone}
                 label={phaseLabel ?? badge.label}
               />
-              {modeTag ? (
-                <span className="border-border/70 text-muted-foreground shrink-0 rounded-full border px-1 py-px text-[10px] leading-none">
-                  {modeTag}
-                </span>
-              ) : null}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={clsx(
-                  'h-7 min-w-0 gap-1 px-1.5 text-xs',
-                  isRunning ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-                )}
-                aria-label={runLabel}
-                disabled={isRunning || !canRunNow(item)}
-                title={
-                  canRunNow(item)
-                    ? '立即跑一次（与定时触发同一条路径）'
-                    : '服务端任务按排期执行，客户端暂时不能手动触发'
-                }
-                onClick={function () {
-                  void runNow(item.id)
-                }}>
-                <Icon
-                  icon={isRunning ? 'lucide:loader-circle' : 'lucide:play'}
-                  className={clsx('size-3.5 shrink-0', isRunning && 'animate-spin')}
-                />
-                <span className="truncate">{runLabel}</span>
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="text-muted-foreground hover:text-foreground ms-auto size-6"
-                      aria-label="更多操作"
-                    />
-                  }>
+              {/* 卡面操作只留两个图标按钮：立即执行 / 更多。模式标签与其它细节都在详情里 */}
+              <span className="ms-auto flex shrink-0 items-center gap-0.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className={clsx(
+                    'size-7',
+                    isRunning ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  aria-label={runLabel}
+                  disabled={isRunning || !canRunNow(item)}
+                  title={
+                    canRunNow(item)
+                      ? '立即跑一次（与定时触发同一条路径）'
+                      : '服务端任务按排期执行，客户端暂时不能手动触发'
+                  }
+                  onClick={function () {
+                    void runNow(item.id)
+                  }}>
                   <Icon
-                    icon="lucide:ellipsis"
-                    className="size-3.5"
+                    icon={isRunning ? 'lucide:loader-circle' : 'lucide:play'}
+                    className={clsx('size-3.5 shrink-0', isRunning && 'animate-spin')}
                   />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    onClick={function () {
-                      openEdit(item)
-                    }}>
-                    编辑
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={function () {
-                      openTask(item.id)
-                    }}>
-                    查看记录
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={function () {
-                      askRemove(item)
-                    }}>
-                    删除
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="text-muted-foreground hover:text-foreground size-7"
+                        aria-label="更多操作"
+                      />
+                    }>
+                    <Icon
+                      icon="lucide:ellipsis"
+                      className="size-3.5"
+                    />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      onClick={function () {
+                        openEdit(item)
+                      }}>
+                      编辑
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={function () {
+                        openTask(item.id)
+                      }}>
+                      查看记录
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onClick={function () {
+                        askRemove(item)
+                      }}>
+                      删除
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </span>
             </>
           }
         />
@@ -466,156 +450,172 @@ function AsideTasks() {
   function renderList() {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <PanelHead
+        <AsideHead
           title="任务"
-          count={total || undefined}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:text-foreground size-6"
-            aria-label="刷新任务列表"
-            title="重新读取本机 / goose / 服务端三份任务"
-            onClick={function () {
-              void refresh({ force: true })
-            }}>
-            <Icon
-              icon="lucide:refresh-cw"
-              className="size-3.5"
-            />
-          </Button>
+          meta={total > 0 ? `${total} 个` : undefined}>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground hover:text-foreground size-6"
+                  size="icon"
+                  className="text-muted-foreground hover:text-foreground shrink-0"
                   aria-label="更多任务操作"
+                  title="更多任务操作"
                 />
               }>
               <Icon
                 icon="lucide:ellipsis"
-                className="size-3.5"
+                className="size-4"
               />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent
+              align="end"
+              className="min-w-40">
+              <DropdownMenuItem
+                onClick={function () {
+                  void refresh({ force: true })
+                }}>
+                <Icon
+                  icon="lucide:refresh-cw"
+                  className="size-3.5"
+                />
+                刷新列表
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={function () {
                   updateView({ kind: 'all-runs' })
                   void openAllRuns()
                 }}>
+                <Icon
+                  icon="lucide:history"
+                  className="size-3.5"
+                />
                 全部执行记录
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <Button
             type="button"
-            size="sm"
-            className="h-7 gap-1 px-2 text-xs"
+            className="shrink-0 gap-1.5 px-3"
             onClick={openCreate}>
             <Icon
               icon="lucide:plus"
-              className="size-3.5"
+              className="size-4"
             />
             新建
           </Button>
-        </PanelHead>
+        </AsideHead>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain p-3">
-          {total === 0 ? (
-            <div className="flex flex-col items-center gap-2 px-2 py-10 text-center">
-              <span className="bg-muted text-muted-foreground flex size-9 items-center justify-center rounded-xl">
+        {total === 0 && !isLoading ? (
+          <AsideEmpty
+            icon="lucide:calendar-clock"
+            title="还没有任务"
+            description="任务是可重复触发的自动化工作，与「会话」不是一回事：到点按计划跑一轮指令，结果记在执行记录里。">
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 gap-1.5"
+              onClick={openCreate}>
+              <Icon
+                icon="lucide:plus"
+                className="size-3.5"
+              />
+              新建任务
+            </Button>
+          </AsideEmpty>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain p-3">
+            {isLoading && total === 0 ? (
+              <p className="text-muted-foreground flex items-center gap-1.5 px-1 text-xs">
                 <Icon
-                  icon="lucide:calendar-clock"
-                  className="size-4.5"
+                  icon="lucide:loader-circle"
+                  className="size-3.5 animate-spin"
                 />
-              </span>
-              <p className="text-foreground text-sm font-medium">还没有任务</p>
-              <p className="text-muted-foreground max-w-[24em] text-xs leading-relaxed">
-                任务是可重复触发的自动化工作，与「会话」不是一回事：到点按计划跑一轮指令，
-                结果记在执行记录里。
+                加载中…
               </p>
-              <Button
-                type="button"
-                size="sm"
-                className="mt-1 gap-1 text-xs"
-                onClick={openCreate}>
-                <Icon
-                  icon="lucide:plus"
-                  className="size-3.5"
-                />
-                新建任务
-              </Button>
-            </div>
-          ) : null}
+            ) : null}
 
-          {isLoading && total === 0 ? (
-            <p className="text-muted-foreground px-1 text-xs">加载中…</p>
-          ) : null}
+            {groups.map(function (group) {
+              return (
+                <section
+                  key={group.owner}
+                  className="flex flex-col gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 px-0.5">
+                    <Icon
+                      icon={findOwnerIcon(group.owner).icon}
+                      className={clsx('size-3.5 shrink-0', findOwnerIcon(group.owner).tone)}
+                    />
+                    <span className="text-foreground shrink-0 text-xs font-medium">
+                      {findLabel(DICT_TYPE.AUTOMATION_OWNER, group.owner)}
+                    </span>
+                    <span className="bg-muted text-muted-foreground shrink-0 rounded-full px-1.5 text-xs leading-4 tabular-nums">
+                      {group.items.length}
+                    </span>
+                    <span className="text-muted-foreground truncate text-xs">
+                      {findOwnerHint(group.owner)}
+                    </span>
+                  </div>
+                  {/* 网格：窄栏 1 列、拉宽后 2–3 列（auto-fill）；列宽 14–18rem 封顶 ——
+                      320px 以上再宽也不拉成一条，空历史卡片维持在接近 16:9 的横牌比例 */}
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,18rem))] gap-2">
+                    {group.items.map(renderCard)}
+                  </div>
+                </section>
+              )
+            })}
+          </div>
+        )}
 
-          {groups.map(function (group) {
-            return (
-              <section
-                key={group.owner}
-                className="flex flex-col gap-1.5">
-                <div className="flex min-w-0 items-center gap-1.5 px-1">
-                  <Icon
-                    icon={findOwnerIcon(group.owner).icon}
-                    className={clsx('size-3.5 shrink-0', findOwnerIcon(group.owner).tone)}
-                  />
-                  <span className="text-muted-foreground shrink-0 text-xs font-medium">
-                    {findLabel(DICT_TYPE.AUTOMATION_OWNER, group.owner)}
-                  </span>
-                  <span className="text-muted-foreground/50 shrink-0 text-[11px] tabular-nums">
-                    {group.items.length}
-                  </span>
-                  <span className="text-muted-foreground/70 truncate text-[11px]">
-                    {findOwnerHint(group.owner)}
-                  </span>
-                </div>
-                {/* 网格：窄栏 1 列、拉宽后 2–3 列（auto-fill）；12rem 是实测能把「每周一 10:00
-                    + 目标·6 轮」放进一行、又不至于宽到把 4 列挤成豆腐块的宽度 */}
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-2">
-                  {group.items.map(renderCard)}
-                </div>
-              </section>
-            )
-          })}
-
-          {cloudStatus === 'error' ? (
-            <p className="text-destructive px-1 text-xs leading-relaxed">
+        {/* 三源状态：常驻底部一行，不占列表位置，也不再是一段裸露的小字 */}
+        {cloudStatus === 'error' ? (
+          <div className="border-border/60 text-destructive flex shrink-0 items-start gap-1.5 border-t px-3 py-2 text-xs leading-relaxed">
+            <Icon
+              icon="lucide:cloud-off"
+              className="mt-0.5 size-3.5 shrink-0"
+            />
+            <span className="min-w-0 flex-1">
               服务端任务读取失败：{cloudError}{' '}
               <button
                 type="button"
-                className="underline underline-offset-2"
+                className="font-medium underline underline-offset-2"
                 onClick={function () {
                   void refreshCloud({ force: true })
                 }}>
                 重试
               </button>
-            </p>
-          ) : null}
-          {cloudStatus === 'no-tenant' ? (
-            <p className="text-muted-foreground px-1 text-xs leading-relaxed">
+            </span>
+          </div>
+        ) : null}
+        {cloudStatus === 'no-tenant' ? (
+          <div className="border-border/60 text-muted-foreground flex shrink-0 items-start gap-1.5 border-t px-3 py-2 text-xs leading-relaxed">
+            <Icon
+              icon="lucide:cloud"
+              className="mt-0.5 size-3.5 shrink-0"
+            />
+            <span className="min-w-0 flex-1">
               {cloudError ?? '正在确认账号空间，服务端任务稍后自动补上'}；只显示本机与 goose 任务。{' '}
               <button
                 type="button"
-                className="underline underline-offset-2"
+                className="font-medium underline underline-offset-2"
                 onClick={function () {
                   void refreshCloud({ force: true })
                 }}>
                 重试
               </button>
-            </p>
-          ) : null}
-          {cloudStatus === 'off' ? (
-            <p className="text-muted-foreground px-1 text-xs leading-relaxed">
-              未登录：只显示本机与 goose 任务
-            </p>
-          ) : null}
-        </div>
+            </span>
+          </div>
+        ) : null}
+        {cloudStatus === 'off' ? (
+          <div className="border-border/60 text-muted-foreground flex shrink-0 items-center gap-1.5 border-t px-3 py-2 text-xs">
+            <Icon
+              icon="lucide:cloud-off"
+              className="size-3.5 shrink-0"
+            />
+            未登录：只显示本机与 goose 任务
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -765,7 +765,7 @@ function AsideTasks() {
             <div className="flex flex-col gap-1.5">
               <MetaRow label="计划">
                 <span>{describeSchedule(task.schedule)}</span>
-                <span className="text-muted-foreground/80 font-mono text-[11px]">
+                <span className="text-muted-foreground/80 font-mono text-xs">
                   {task.schedule}
                 </span>
               </MetaRow>
@@ -810,7 +810,7 @@ function AsideTasks() {
               ) : null}
               {task.planFilePath ? (
                 <MetaRow label="计划文件">
-                  <span className="font-mono text-[11px]">{task.planFilePath}</span>
+                  <span className="font-mono text-xs">{task.planFilePath}</span>
                 </MetaRow>
               ) : null}
               <MetaRow label="空间">{findBaseLabel(task.knowledgeSpaceId)}</MetaRow>

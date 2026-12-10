@@ -128,7 +128,7 @@ const AsideSkills = function AsideSkills(props: AsideSkillsProps) {
               </span>
               {/* 多文件夹时标出技能属于哪个文件夹：同名技能一眼能分清 */}
               {folderPaths.length > 1 && owner ? (
-                <span className="bg-muted text-muted-foreground shrink-0 rounded px-1 py-0.5 text-[10px] leading-none">
+                <span className="bg-muted text-muted-foreground shrink-0 rounded px-1 py-0.5 text-xs leading-none">
                   {findBaseName(owner)}
                 </span>
               ) : null}

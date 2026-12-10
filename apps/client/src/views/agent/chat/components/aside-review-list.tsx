@@ -159,7 +159,7 @@ function RemoteSection(props: {
           })}
         </ul>
         {props.isTruncated ? (
-          <p className="text-muted-foreground px-3 pb-1.5 text-[11px]">文件过多，仅显示前 200 个</p>
+          <p className="text-muted-foreground px-3 pb-1.5 text-xs">文件过多，仅显示前 200 个</p>
         ) : null}
       </CollapsibleContent>
     </Collapsible>
@@ -215,7 +215,7 @@ function ToolPaths(props: { paths: string[]; onOpen: (relative: string) => void 
                       {parent}
                     </span>
                   ) : null}
-                  <span className="text-muted-foreground ml-auto shrink-0 text-[10px]">会话</span>
+                  <span className="text-muted-foreground ml-auto shrink-0 text-xs">会话</span>
                 </button>
               </li>
             )
@@ -306,7 +306,7 @@ function AsideReviewList(props: AsideReviewListProps) {
         {props.isRepo && (props.rows.changed.length > 0 || props.rows.untracked.length > 0 || stagedCount > 0) ? (
           <div className="border-border/60 flex items-center gap-1.5 border-b px-2 py-1.5">
             <span className="text-muted-foreground text-xs">改动</span>
-            <span className="bg-muted text-muted-foreground rounded-full px-1.5 text-[11px] tabular-nums">
+            <span className="bg-muted text-muted-foreground rounded-full px-1.5 text-xs tabular-nums">
               {props.rows.total}
             </span>
             <div className="ml-auto flex items-center gap-1">

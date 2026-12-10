@@ -143,7 +143,7 @@ function AsideBrowserDevice(props: AsideBrowserDeviceProps) {
                 />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{preset.name}</span>
-                  <span className="text-muted-foreground text-[11px]">
+                  <span className="text-muted-foreground text-xs">
                     {preset.id === 'desktop'
                       ? '恢复系统视口'
                       : `${preset.width}×${preset.height} · ${describeDpr(preset)}`}
@@ -209,7 +209,7 @@ function AsideBrowserDevice(props: AsideBrowserDeviceProps) {
                 variant="ghost"
                 size="xs"
                 className={clsx(
-                  'h-6 gap-1 px-1.5 text-[11px]',
+                  'h-6 gap-1 px-1.5 text-xs',
                   mobile ? 'text-primary' : 'text-muted-foreground'
                 )}
                 title="移动端语义：触摸合成 + pointer: coarse + hover: none"
@@ -225,7 +225,7 @@ function AsideBrowserDevice(props: AsideBrowserDeviceProps) {
               <Button
                 type="button"
                 size="xs"
-                className="h-6 px-2 text-[11px]"
+                className="h-6 px-2 text-xs"
                 onClick={applyCustom}>
                 应用
               </Button>
@@ -264,7 +264,7 @@ function AsideBrowserDevice(props: AsideBrowserDeviceProps) {
         ) : null}
 
         <DropdownMenuSeparator />
-        <p className="text-muted-foreground px-1.5 py-1 text-[11px] leading-snug">
+        <p className="text-muted-foreground px-1.5 py-1 text-xs leading-snug">
           只作用于当前标签页，退出即恢复；DPR 覆盖下预览是缩放图，模糊属正常现象。
         </p>
       </DropdownMenuContent>

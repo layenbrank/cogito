@@ -80,17 +80,17 @@ function AsideDiffHeader(props: {
         {fileName}
       </span>
       <span
-        className="text-muted-foreground hidden max-w-[30%] truncate text-[10px] sm:inline"
+        className="text-muted-foreground hidden max-w-[30%] truncate text-xs sm:inline"
         title={props.relative}>
         {parent}
       </span>
       <span
-        className="text-muted-foreground shrink-0 text-[10px]"
+        className="text-muted-foreground shrink-0 text-xs"
         title={props.label}>
         {props.label}
       </span>
       {props.isHunks ? (
-        <span className="text-muted-foreground bg-muted shrink-0 rounded px-1 text-[10px]">
+        <span className="text-muted-foreground bg-muted shrink-0 rounded px-1 text-xs">
           hunks
         </span>
       ) : null}

@@ -3,10 +3,13 @@
  *
  * 版式分三段（自上而下）：
  *
- * 1. 抬头：标题 / 状态徽标 / 概述（最多两行）/ 绑定的计划文件；
+ * 1. 抬头：标题 / 状态徽标 / 概述（最多两行）/ 绑定的计划文件，右侧「⋯」收纳次要操作
+ *    （保存 / 复制全文 / 从文件载入 / 标记完成）；
  * 2. 滚动区：`elements/agent-plan` 的**不折叠**版（进度条 + 全部步骤的状态）
  *    → 分隔线 → 完整 Markdown 正文（与保存/执行用的是同一份内容，一个字不删）；
- * 3. 操作区：主操作（开始执行 / 目标推进）+ 一行图标按钮（保存 / 复制 / 载入 / 标记完成）。
+ * 3. 操作区：主操作「开始执行」占满剩余宽度；「目标推进」按计划形态分两种：
+ *    分步计划（≥2 步）是直接按钮「目标推进 · N 轮」（一步一轮，轮次由步骤数决定），
+ *    单步 / 无步骤才给 3 / 6 / 12 的轮次菜单（与输入框下方同一个值）。
  *
  * 与对话里的计划卡分工：那边折到「表头 + 进度条 + 正在做的一步」，只做速览；
  * 这里是**全量**（所有步骤 + 正文），也是「保存」写入文件的内容。
@@ -29,6 +32,11 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '@cogito/design/components/dropdown-menu'
 import { Icon } from '@iconify/react/offline'
@@ -36,7 +44,13 @@ import { cn } from 'cn'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 
-import { readNextGoalBudget, subscribeGoalBudget, useGoalRun } from '@/features/agent/goal-run'
+import {
+  GOAL_BUDGET_OPTIONS,
+  readNextGoalBudget,
+  subscribeGoalBudget,
+  useGoalRun,
+  writeNextGoalBudget
+} from '@/features/agent/goal-run'
 import { findLatestPlan } from '@/features/agent/plan'
 import { findPanelDraft } from '@/features/agent/plan-draft'
 import {
@@ -56,6 +70,7 @@ import {
 } from '@/features/agent/plan-store'
 import { useActiveWorkspace } from '@/features/agent/workspace/active'
 
+import { AsideEmpty } from './aside-section'
 import { toActiveIndex, toPlanSteps } from './plan-steps'
 import { useSessionThreadID } from './use-session-thread-id'
 
@@ -133,7 +148,6 @@ function AsidePlan(props: AsidePlanProps) {
   /** 轮次是「每次发送」的输入项：这里只读，修改入口在 composer 下方的目标轮次 */
   const budget = useSyncExternalStore(subscribeGoalBudget, readNextGoalBudget, readNextGoalBudget)
   const { workspace, rootPath } = useActiveWorkspace()
-  const [isListing, updateListing] = useState(false)
 
   const plan = useMemo(
     function () {
@@ -236,15 +250,12 @@ function AsidePlan(props: AsidePlanProps) {
       toast.error('先在左栏添加一个工作区')
       return []
     }
-    updateListing(true)
     try {
       return await listPlanFiles(rootPath)
     } catch (error) {
       console.warn('[agent/aside-plan] 列出计划文件失败:', error)
       toast.error('读取 .cogito/plans 失败')
       return []
-    } finally {
-      updateListing(false)
     }
   }
 
@@ -284,11 +295,15 @@ function AsidePlan(props: AsidePlanProps) {
 
   if (!draft) {
     return (
-      <div className="text-muted-foreground flex flex-1 items-center justify-center p-6 text-center text-xs leading-relaxed">
-        {props.isPlanMode
-          ? '等待模型按骨架产出完整 Markdown 计划；结束后若仍为空，说明本轮未按概述/实施步骤等章节输出'
-          : '用「计划」模式发起一轮对话，计划会显示在这里'}
-      </div>
+      <AsideEmpty
+        icon="lucide:list-checks"
+        title="还没有计划"
+        description={
+          props.isPlanMode
+            ? '等待模型按骨架产出完整 Markdown 计划；结束后若仍为空，说明本轮未按概述 / 实施步骤等章节输出。'
+            : '用「计划」模式发起一轮对话，计划会显示在这里。'
+        }
+      />
     )
   }
 
@@ -311,13 +326,19 @@ function AsidePlan(props: AsidePlanProps) {
       : `r${stored.executedRevision}`
   /** 只有草稿（没有结构化 plan 事件）= 还没开始：全部圆点、进度 0 */
   const isIdle = !plan
+  /**
+   * 计划有 ≥2 步时，`aside.tsx` 的 `runImplement` 会按「一步一轮」派发（最多 12 步），
+   * 目标轮次预算由步骤数决定 —— 这时再让用户选 3/6/12 就是假选项。
+   * 只有单步 / 无步骤的草稿才需要选轮次。
+   */
+  const stepRounds = entries.length > 1 ? Math.min(entries.length, 12) : 0
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* 抬头信息条：标题 / 概述 / 状态 / 绑定的计划文件；正文本身不重复这些 */}
+      {/* 抬头信息条：标题 / 概述 / 状态 / 绑定的计划文件；次要操作全收进右侧「⋯」 */}
       <div className="border-border/60 shrink-0 border-b px-3 py-2.5">
         <div className="flex items-center gap-2">
-          <h2 className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
+          <h2 className="text-foreground min-w-0 flex-1 truncate text-sm font-semibold">
             {draft.title || '计划草稿'}
           </h2>
           <span
@@ -338,6 +359,83 @@ function AsidePlan(props: AsidePlanProps) {
             />
             {isStale ? '已更新' : statusMeta.label}
           </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="text-muted-foreground hover:text-foreground shrink-0"
+                  aria-label="计划操作"
+                  title="计划操作"
+                />
+              }>
+              <Icon
+                icon="lucide:ellipsis"
+                className="size-4"
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="min-w-44">
+              <DropdownMenuItem
+                onClick={function () {
+                  void handleSave()
+                }}>
+                <Icon
+                  icon="lucide:save"
+                  className="size-3.5"
+                />
+                保存计划
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!draft.body}
+                onClick={function () {
+                  void handleCopy()
+                }}>
+                <Icon
+                  icon="lucide:copy"
+                  className="size-3.5"
+                />
+                复制全文
+              </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger disabled={!rootPath}>
+                  <Icon
+                    icon="lucide:folder-open"
+                    className="size-3.5"
+                  />
+                  从文件载入
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="max-h-80 w-auto min-w-56 max-w-80 overflow-y-auto p-1">
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel className="text-muted-foreground px-2 py-1.5 text-xs font-semibold">
+                      .cogito/plans
+                    </DropdownMenuLabel>
+                    <LoadFileItems
+                      onOpen={handleListFiles}
+                      onPick={function (relative) {
+                        void handleLoadFile(relative)
+                      }}
+                    />
+                  </DropdownMenuGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              {status === 'running' || status === 'draft' ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={handleMarkDone}>
+                    <Icon
+                      icon="lucide:check-check"
+                      className="size-3.5"
+                    />
+                    标记为已完成
+                  </DropdownMenuItem>
+                </>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         {draft.overview ? (
           <p className="text-muted-foreground mt-1 line-clamp-2 text-xs leading-relaxed">
@@ -418,13 +516,13 @@ function AsidePlan(props: AsidePlanProps) {
         </div>
       ) : null}
 
-      {/* 主操作：一行两个，执行占满剩余宽度 */}
-      <div className="border-border/60 flex shrink-0 items-center gap-2 border-t px-3 py-2">
+      {/* 主操作：执行占满剩余宽度；目标推进在分步计划里是「一步一轮」的直接入口 */}
+      <div className="border-border/60 flex shrink-0 items-center gap-2 border-t px-3 py-2.5">
         {/* 按钮不再被 `isPlanMode` 包住：切到执行模式后「开始执行」仍然要在 */}
         <Button
           type="button"
           size="sm"
-          className="flex-1 text-xs"
+          className="h-9 min-w-0 flex-1 gap-1.5 text-xs"
           disabled={!canExecute}
           title={
             canExecute
@@ -445,109 +543,73 @@ function AsidePlan(props: AsidePlanProps) {
                 ? '重新执行'
                 : '开始执行'}
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="shrink-0 text-xs"
-          disabled={!canExecute}
-          title={`目标推进：自动续跑，本轮最多 ${budget} 轮（轮次在输入框下方向切换，每次发送都可以不同）`}
-          onClick={function () {
-            props.onStartImplement('goal', budget)
-          }}>
-          <Icon icon="lucide:target" />
-          目标推进 · {budget} 轮
-        </Button>
-      </div>
-
-      {/* 次要操作：纯图标（都带 title / aria-label），左边三个一组、右侧标记完成 */}
-      <div className="border-border/60 flex shrink-0 items-center gap-1 border-t px-2 py-1">
-        <PlanIconButton
-          icon="lucide:save"
-          label="保存计划"
-          onClick={function () {
-            void handleSave()
-          }}
-        />
-        <PlanIconButton
-          icon="lucide:copy"
-          label="复制计划全文"
-          disabled={!draft.body}
-          onClick={function () {
-            void handleCopy()
-          }}
-        />
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground hover:text-foreground"
-                title="从工作区 .cogito/plans 载入一份已保存的计划（按修改时间倒序）"
-                aria-label="从文件载入计划"
-                disabled={!rootPath || isListing}
+        {stepRounds > 0 ? (
+          // 分步计划：轮次 = 步骤数（执行体自己算），不再给人一个会被忽略的轮次选项
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 shrink-0 gap-1 px-2.5 text-xs"
+            disabled={!canExecute}
+            title={`目标推进：按计划的 ${stepRounds} 步一步步跑（一步一轮），跑满即停`}
+            onClick={function () {
+              props.onStartImplement('goal')
+            }}>
+            <Icon icon="lucide:target" />
+            目标推进 · {stepRounds} 轮
+          </Button>
+        ) : (
+          // 单步 / 无步骤：轮次由用户选，与输入框下方的轮次是同一个值
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 shrink-0 gap-1 px-2.5 text-xs"
+                  disabled={!canExecute}
+                  title="目标推进：自动续跑，选定轮次后立即开始（与输入框下方的轮次是同一个值）"
+                />
+              }>
+              <Icon icon="lucide:target" />
+              目标推进
+              <Icon
+                icon="lucide:chevron-down"
+                className="size-3 opacity-60"
               />
-            }>
-            <Icon
-              icon="lucide:folder-open"
-              className="size-3.5"
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="start"
-            side="top"
-            sideOffset={8}
-            className="max-h-80 w-auto min-w-56 max-w-80 overflow-y-auto p-1">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel className="text-muted-foreground px-2 py-1.5 text-xs font-semibold">
-                .cogito/plans
-              </DropdownMenuLabel>
-              <LoadFileItems
-                onOpen={handleListFiles}
-                onPick={function (relative) {
-                  void handleLoadFile(relative)
-                }}
-              />
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <span className="flex-1" />
-        {status === 'running' || status === 'draft' ? (
-          <PlanIconButton
-            icon="lucide:check-check"
-            label="手动把这份计划标记为已完成"
-            onClick={handleMarkDone}
-          />
-        ) : null}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="min-w-48">
+              {/* Label 是 base-ui GroupLabel：脱离 Group / RadioGroup 会抛 MenuGroupContext is missing */}
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="text-muted-foreground px-2 py-1 text-xs">
+                  自动续跑 · 最多几轮
+                </DropdownMenuLabel>
+                {GOAL_BUDGET_OPTIONS.map(function (option) {
+                  return (
+                    <DropdownMenuItem
+                      key={option}
+                      onClick={function () {
+                        writeNextGoalBudget(option)
+                        props.onStartImplement('goal', option)
+                      }}>
+                      <Icon
+                        icon="lucide:target"
+                        className="size-3.5"
+                      />
+                      <span className="flex-1">{`${option} 轮`}</span>
+                      {option === budget ? <DropdownMenuShortcut>当前</DropdownMenuShortcut> : null}
+                    </DropdownMenuItem>
+                  )
+                })}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
     </div>
-  )
-}
-
-/** 右栏底部的次要操作：统一成 28px 的图标按钮，文字只留在 title / aria-label */
-function PlanIconButton(props: {
-  icon: string
-  label: string
-  disabled?: boolean
-  onClick: () => void
-}) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      title={props.label}
-      aria-label={props.label}
-      disabled={props.disabled}
-      className="text-muted-foreground hover:text-foreground"
-      onClick={props.onClick}>
-      <Icon
-        icon={props.icon}
-        className="size-3.5"
-      />
-    </Button>
   )
 }
 
@@ -595,7 +657,7 @@ function LoadFileItems(props: {
               className="text-muted-foreground size-3.5 shrink-0"
             />
             <span className="min-w-0 flex-1 truncate text-xs">{entry.name}</span>
-            <span className="text-muted-foreground shrink-0 text-[10px] tabular-nums">
+            <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
               {entry.modifiedAt > 0
                 ? new Date(entry.modifiedAt).toLocaleDateString('zh-CN', {
                     month: '2-digit',

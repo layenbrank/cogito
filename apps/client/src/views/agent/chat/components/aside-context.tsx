@@ -8,6 +8,13 @@
 import { Icon } from '@iconify/react/offline'
 import { Button } from '@cogito/design/components/button'
 import { Progress } from '@cogito/design/components/progress'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@cogito/design/components/select'
 import { ContextBreakdown } from '@cogito/design/assistant/context-breakdown'
 import { useAssistantLabels } from '@cogito/design/assistant/labels'
 import { useAuiState } from '@assistant-ui/react'
@@ -16,7 +23,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { AUTO_COMPACT_THRESHOLD } from '@/features/agent/acp/goose-providers'
-import { compactThreadSession } from '@/features/agent/port/session'
+import {
+  AUTO_COMPACT_RANGE,
+  compactThreadSession,
+  readGooseAutoCompactThreshold,
+  writeGooseAutoCompactThreshold
+} from '@/features/agent/port/session'
+import { findCacheHitRate, useRunMetrics } from '@/features/agent/run-metrics'
 import {
   CONTEXT_SEGMENT_META,
   type ContextLevel,
@@ -41,6 +54,11 @@ const LEVEL_TEXT: Record<ContextLevel, string> = {
   danger: 'text-destructive'
 }
 
+/** 自动压缩阈值的可选档位：只留 0.5–0.9 的整数百分比，避免碎档 */
+const COMPACT_THRESHOLD_OPTIONS = [0.5, 0.6, 0.7, 0.8, 0.9].filter(function (value) {
+  return value >= AUTO_COMPACT_RANGE.min && value <= AUTO_COMPACT_RANGE.max
+})
+
 /** 段 → 色条类：复用「最占上下文」那套 tone，别在这里再抄一份颜色 */
 function findTone(key: ContextSegmentKey): string {
   const meta = CONTEXT_SEGMENT_META.find(function (item) {
@@ -61,10 +79,56 @@ function AsideContextSection() {
   const isRunning = useAuiState(function (state) {
     return state.thread.isRunning
   })
+  const runMetrics = useRunMetrics(threadID)
+  const lastUsage = runMetrics?.payload.usage ?? null
+  const cacheHitRate = findCacheHitRate(lastUsage)
+  const [compactThreshold, updateCompactThreshold] = useState<number | null>(null)
   const sectionRef = useRef<HTMLDivElement | null>(null)
 
   const ratio = max > 0 ? Math.min(1, used / max) : 0
   const remain = Math.max(0, max - used)
+
+  /** Select 的值：`default` = 还没在 goose 里显式配置过 */
+  const compactValue = compactThreshold === null ? 'default' : String(compactThreshold)
+
+  /** 选项：默认 + 预设档；goose 里已有非预设值时原样补一档，别让触发器露出裸小数 */
+  const compactItems = useMemo(
+    function () {
+      const items: Array<{ value: string; label: string }> = [
+        { value: 'default', label: `默认 ${Math.round(AUTO_COMPACT_THRESHOLD * 100)}%` }
+      ]
+      for (const value of COMPACT_THRESHOLD_OPTIONS) {
+        items.push({ value: String(value), label: `${Math.round(value * 100)}%` })
+      }
+      const known = items.some(function (item) {
+        return item.value === compactValue
+      })
+      if (compactValue !== 'default' && !known) {
+        const current = Number(compactValue)
+        if (Number.isFinite(current)) {
+          items.push({ value: compactValue, label: `${Math.round(current * 100)}%` })
+        }
+      }
+      return items
+    },
+    [compactValue]
+  )
+
+  /** 写阈值：选「默认」就写回 goose 默认值（首次启动本来也会补这一档） */
+  function applyCompactThreshold(raw: string) {
+    const next = raw === 'default' ? AUTO_COMPACT_THRESHOLD : Number(raw)
+    if (!Number.isFinite(next) || next <= 0) return
+    updateCompactThreshold(next)
+    void writeGooseAutoCompactThreshold(next)
+      .then(function (applied) {
+        updateCompactThreshold(applied)
+        toast.success(`自动压缩阈值已设为 ${Math.round(applied * 100)}%`)
+      })
+      .catch(function (error: unknown) {
+        toast.error(error instanceof Error ? error.message : '设置阈值失败')
+        void readGooseAutoCompactThreshold().then(updateCompactThreshold)
+      })
+  }
 
   /**
    * 四段 → 明细卡要的形状。分段已在 `use-context-usage` 里按会话统计折算过
@@ -108,6 +172,17 @@ function AsideContextSection() {
     [reveal]
   )
 
+  // 阈值存在 goose 全局配置里：这里只读回来显示，不另存一份本地偏好
+  useEffect(function () {
+    let cancelled = false
+    void readGooseAutoCompactThreshold().then(function (value) {
+      if (!cancelled) updateCompactThreshold(value)
+    })
+    return function () {
+      cancelled = true
+    }
+  }, [])
+
   useEffect(
     function () {
       return subscribeAsideContext(function () {
@@ -150,6 +225,17 @@ function AsideContextSection() {
             </span>
           )}
         </div>
+
+        {/* 真实用量：来自 agentd 读 goose 用量账本，不是估算 */}
+        {lastUsage ? (
+          <p className="text-muted-foreground min-w-0 text-xs leading-snug tabular-nums">
+            上一轮：输入 {formatTokens(lastUsage.inputTokens)} · 输出{' '}
+            {formatTokens(lastUsage.outputTokens)}
+            {cacheHitRate === null ? '' : ` · 缓存命中 ${Math.round(cacheHitRate * 100)}%`}
+            {lastUsage.requests > 1 ? ` · ${lastUsage.requests} 次请求` : ''}
+            {lastUsage.compactionRequests > 0 ? ' · 含压缩' : ''}
+          </p>
+        ) : null}
 
         {/* 思考强度：档位直接写回 modelPrefs，仪表读本轮 reasoning part 的估算量 */}
         <ThinkingEffort />
@@ -203,6 +289,35 @@ function AsideContextSection() {
           </div>
         ) : null}
 
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-muted-foreground">自动压缩阈值</span>
+          <Select
+            size="sm"
+            value={compactValue}
+            items={compactItems}
+            onValueChange={function (value) {
+              if (typeof value === 'string') applyCompactThreshold(value)
+            }}>
+            <SelectTrigger
+              aria-label="自动压缩阈值"
+              title="占用达到阈值时 goose 自动压缩上下文"
+              className="w-28 shrink-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {compactItems.map(function (item) {
+                return (
+                  <SelectItem
+                    key={item.value}
+                    value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                )
+              })}
+            </SelectContent>
+          </Select>
+        </div>
+
         {/*
          * 压缩入口：goose 自己会在阈值处自动压缩，但用户想立刻腾空间时
          * 没有手动入口 —— `compactThreadSession` 一直存在却没接到 UI 上。
@@ -212,9 +327,9 @@ function AsideContextSection() {
          * 真没会话时点一下会把原因说出来。
          */}
         <div className="border-border/60 flex items-center justify-between gap-2 border-t pt-2.5">
-          <p className="text-muted-foreground min-w-0 text-[11px] leading-snug">
-            占用达到阈值（cogito 默认写 {Math.round(AUTO_COMPACT_THRESHOLD * 100)}%）时 goose
-            自动压缩；想立刻腾空间就手动压一次。
+          <p className="text-muted-foreground min-w-0 text-xs leading-snug">
+            占用达到阈值（当前 {Math.round((compactThreshold ?? AUTO_COMPACT_THRESHOLD) * 100)}%）时
+            goose 自动压缩；想立刻腾空间就手动压一次。
           </p>
           <Button
             type="button"
@@ -248,8 +363,9 @@ function AsideContextSection() {
         </div>
 
         {isOpen ? (
-          <p className="text-muted-foreground/80 text-[11px] leading-relaxed">
-            窗口占用来自会话统计；分段与「最占」为请求前估算（约 4 字符 ≈ 1 token）。
+          <p className="text-muted-foreground/80 text-xs leading-relaxed">
+            窗口占用来自会话统计；分段与「最占」为请求前估算（约 4 字符 ≈ 1 token）；
+            「上一轮」的输入/输出/缓存命中来自 goose 的用量账本。
             {windowSource === 'preference'
               ? ' 分母取模型偏好里手动设的窗口（已覆盖 goose 目录值）。'
               : ''}

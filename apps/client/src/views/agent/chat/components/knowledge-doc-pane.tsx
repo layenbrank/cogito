@@ -271,7 +271,7 @@ function KnowledgeDocPane(props: KnowledgeDocPaneProps) {
         {statusLabel ? (
           <span
             className={clsx(
-              'shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium',
+              'shrink-0 rounded px-1.5 py-0.5 text-xs font-medium',
               isDirty
                 ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
                 : 'bg-muted text-muted-foreground'
@@ -390,7 +390,7 @@ function KnowledgeDocPane(props: KnowledgeDocPaneProps) {
         </DropdownMenu>
       </div>
 
-      <p className="text-muted-foreground border-border/60 shrink-0 truncate border-b px-2.5 py-1 text-[11px]">
+      <p className="text-muted-foreground border-border/60 shrink-0 truncate border-b px-2.5 py-1 text-xs">
         {props.doc.relPath}
         {typeof props.wordCount === 'number' ? ` · ${props.wordCount} 字` : ''}
         {props.updatedAt ? ` · 更新 ${formatTime(props.updatedAt)}` : ''}

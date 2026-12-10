@@ -1176,7 +1176,7 @@ function AsideBrowser() {
                     className="text-muted-foreground size-3.5 shrink-0"
                   />
                   <span className="min-w-0 flex-1 truncate font-medium">{row.title}</span>
-                  <span className="text-muted-foreground shrink-0 text-[10px]">{row.subtitle}</span>
+                  <span className="text-muted-foreground shrink-0 text-xs">{row.subtitle}</span>
                 </li>
               )
             })}
@@ -1205,7 +1205,7 @@ function AsideBrowser() {
             style={deviceBox ?? undefined}
             data-browser-surface="">
             {deviceBox ? (
-              <span className="border-border/70 bg-background/90 text-muted-foreground pointer-events-none absolute -top-5 left-0 rounded border px-1.5 py-0.5 text-[10px] leading-none tabular-nums">
+              <span className="border-border/70 bg-background/90 text-muted-foreground pointer-events-none absolute -top-5 left-0 rounded border px-1.5 py-0.5 text-xs leading-none tabular-nums">
                 {describeDevice(activeDevice, fit)}
               </span>
             ) : null}

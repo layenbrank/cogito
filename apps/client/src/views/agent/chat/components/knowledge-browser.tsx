@@ -47,6 +47,10 @@ import {
 import { useSpacesStore } from '@/stores/spaces'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import {
+  AsideEmpty,
+  AsideHead
+} from '@/views/agent/chat/components/aside-section'
+import {
   buildNewDocContent,
   buildNewDocRelative
 } from '@/views/agent/chat/components/knowledge-doc.ts'
@@ -237,6 +241,27 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
     updateCreateName('')
   }
 
+  /** 新建空间：抬头「⋯」与空态主按钮共用，场景模板回到通用 */
+  function openCreateSpace() {
+    updateCreateMode('space')
+    updateCreateName('')
+    updateTemplateId(WIKI_TEMPLATE_GENERAL)
+  }
+
+  /** 导入示例空间：成功后就地刷新库列表（不跳设置页） */
+  function importSample() {
+    void importExample().then(function (ok) {
+      if (!ok) return
+      syncBasesFromStore()
+    })
+  }
+
+  /** 在当前空间新建文档：抬头「新建」与空态主按钮共用 */
+  function openCreateDoc() {
+    updateCreateMode('doc')
+    updateCreateName('')
+  }
+
   /**
    * 打开空间整窗；给了空间 + 空间内路径就直达那篇。
    * 先记下目标：编辑器挂载前就能显示标题 / 骨架，随后 bootstrap 按 `?url=` 加载正文。
@@ -422,113 +447,37 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
 
   return (
     <div className={clsx('flex min-h-0 flex-1 flex-col', props.className)}>
-      {spaces.length > 1 ? (
-        <div className="border-border/60 flex shrink-0 gap-1 overflow-x-auto border-b p-1.5">
-          {spaces.map(function (space) {
-            const isActive = space.id === spaceID
-            return (
-              <Button
-                key={space.id}
-                type="button"
-                variant="ghost"
-                className={clsx(
-                  'h-6 shrink-0 rounded-md px-2 text-xs font-normal',
-                  isActive ? 'bg-muted font-medium' : 'text-muted-foreground'
-                )}
-                onClick={function () {
-                  setSpaceID(space.id)
-                }}>
-                {space.name}
-              </Button>
-            )
-          })}
-        </div>
-      ) : null}
-
-      <div className="border-border/60 flex shrink-0 items-center gap-1 border-b p-1.5">
-        <Input
-          value={query}
-          placeholder="全文检索文档"
-          aria-label="检索空间文档"
-          title="全文检索；1–2 字中文也能命中"
-          className="h-7 flex-1 text-xs"
-          onChange={function (event) {
-            updateQuery(event.target.value)
-          }}
-        />
-        {query ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="清除检索"
-            title="清除检索"
-            className="size-7 shrink-0"
-            onClick={function () {
-              updateQuery('')
-            }}>
-            <Icon
-              icon="lucide:x"
-              className="size-3.5"
-            />
-          </Button>
-        ) : null}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="新建文档"
-          title="新建文档"
-          className="size-7 shrink-0"
-          disabled={!spaceID}
-          onClick={function () {
-            updateCreateMode('doc')
-            updateCreateName('')
-          }}>
-          <Icon
-            icon="lucide:file-plus"
-            className="size-3.5"
-          />
-        </Button>
+      <AsideHead
+        title="空间"
+        meta={currentBase ? `${visible.length} 篇` : undefined}>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 aria-label="空间操作"
                 title="空间操作"
-                className="size-7 shrink-0"
+                className="text-muted-foreground hover:text-foreground shrink-0"
               />
             }>
             <Icon
               icon="lucide:ellipsis"
-              className="size-3.5"
+              className="size-4"
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
-            className="min-w-36">
-            <DropdownMenuItem
-              onClick={function () {
-                updateCreateMode('space')
-                updateCreateName('')
-                updateTemplateId(WIKI_TEMPLATE_GENERAL)
-              }}>
+            className="min-w-44">
+            <DropdownMenuItem onClick={openCreateSpace}>
               <Icon
                 icon="lucide:library-big"
                 className="size-3.5"
               />
               新建空间
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={function () {
-                void importExample().then(function (ok) {
-                  if (!ok) return
-                  syncBasesFromStore()
-                })
-              }}>
+            <DropdownMenuItem onClick={importSample}>
               <Icon
                 icon="lucide:package-open"
                 className="size-3.5"
@@ -558,17 +507,93 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <Button
+          type="button"
+          className="shrink-0 gap-1.5 px-3"
+          disabled={!spaceID}
+          title="在当前空间新建一篇文档"
+          onClick={openCreateDoc}>
+          <Icon
+            icon="lucide:file-plus"
+            className="size-4"
+          />
+          新建
+        </Button>
+      </AsideHead>
+
+      <div className="border-border/60 flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5">
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <Icon
+            icon="lucide:search"
+            className="text-muted-foreground pointer-events-none absolute left-2 size-3.5"
+          />
+          <Input
+            value={query}
+            placeholder="全文检索文档"
+            aria-label="检索空间文档"
+            title="全文检索；1–2 字中文也能命中"
+            className="h-8 pl-8 text-xs"
+            onChange={function (event) {
+              updateQuery(event.target.value)
+            }}
+          />
+          {query ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="清除检索"
+              title="清除检索"
+              className="text-muted-foreground hover:text-foreground absolute top-1/2 right-0.5 size-6 -translate-y-1/2"
+              onClick={function () {
+                updateQuery('')
+              }}>
+              <Icon
+                icon="lucide:x"
+                className="size-3"
+              />
+            </Button>
+          ) : null}
+        </div>
       </div>
 
+      {spaces.length > 1 ? (
+        <div className="border-border/60 flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1.5">
+          {spaces.map(function (space) {
+            const isActive = space.id === spaceID
+            return (
+              <button
+                key={space.id}
+                type="button"
+                aria-pressed={isActive}
+                className={clsx(
+                  'h-7 shrink-0 cursor-pointer rounded-full border px-2.5 text-xs transition-colors',
+                  isActive
+                    ? 'border-primary/25 bg-primary/10 text-primary font-medium'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground border-transparent'
+                )}
+                onClick={function () {
+                  setSpaceID(space.id)
+                }}>
+                {space.name}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+
       {createMode ? (
-        <div className="border-border/60 flex shrink-0 flex-col gap-1 border-b p-1.5">
-          <div className="flex items-center gap-1">
+        <div className="border-border/60 shrink-0 border-b p-2">
+          <div className="border-border/60 bg-card flex flex-col gap-2 rounded-xl border p-2.5 shadow-xs">
+            <p className="text-foreground text-xs font-medium">
+              {createMode === 'doc' ? '新建文档' : '新建空间'}
+            </p>
             <Input
               autoFocus
               value={createName}
               aria-label={createMode === 'doc' ? '新文档标题' : '新空间名称'}
-              placeholder={createMode === 'doc' ? '新文档标题，回车创建' : '新空间名称，回车创建'}
-              className="h-7 flex-1 text-xs"
+              placeholder={createMode === 'doc' ? '新文档标题' : '新空间名称'}
+              className="h-8 text-xs"
               onChange={function (event) {
                 updateCreateName(event.target.value)
               }}
@@ -581,263 +606,275 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
                 submitCreate()
               }}
             />
-            <Button
-              type="button"
-              size="sm"
-              className="h-7 px-2 text-xs"
-              disabled={!createName.trim() || isCreating}
-              onClick={submitCreate}>
-              {isCreating ? '创建中…' : '创建'}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="取消"
-              title="取消"
-              className="size-7"
-              onClick={closeCreate}>
-              <Icon
-                icon="lucide:x"
-                className="size-3.5"
-              />
-            </Button>
-          </div>
-          {createMode === 'space' ? (
-            <Select
-              value={templateId}
-              items={WIKI_TEMPLATES.map(function (template) {
-                return { value: template.id, label: template.name }
-              })}
-              onValueChange={function (value) {
-                if (typeof value === 'string') updateTemplateId(value)
-              }}>
-              <SelectTrigger className="h-7 text-xs">
-                <SelectValue placeholder="场景模板" />
-              </SelectTrigger>
-              <SelectContent>
-                {WIKI_TEMPLATES.map(function (template) {
-                  return (
-                    <SelectItem
-                      key={template.id}
-                      value={template.id}
-                      className="text-xs">
-                      {template.name}
-                    </SelectItem>
-                  )
+            {createMode === 'space' ? (
+              <Select
+                value={templateId}
+                items={WIKI_TEMPLATES.map(function (template) {
+                  return { value: template.id, label: template.name }
                 })}
-              </SelectContent>
-            </Select>
-          ) : null}
-        </div>
-      ) : null}
-
-      {spaces.length === 0 && !createMode && !isLoading ? (
-        <div className="border-border/60 flex shrink-0 flex-col gap-1.5 border-b px-2 py-2 text-[11px] text-muted-foreground">
-          <p>还没有空间。选场景模板新建，或导入示例空间。</p>
-          <div className="flex gap-1">
-            <Button
-              type="button"
-              size="sm"
-              className="h-6 text-[11px]"
-              onClick={function () {
-                updateCreateMode('space')
-                updateCreateName('')
-                updateTemplateId(WIKI_TEMPLATE_GENERAL)
-              }}>
-              新建
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-6 text-[11px]"
-              onClick={function () {
-                void importExample().then(function (ok) {
-                  if (!ok) return
-                  syncBasesFromStore()
-                })
-              }}>
-              导入示例
-            </Button>
+                onValueChange={function (value) {
+                  if (typeof value === 'string') updateTemplateId(value)
+                }}>
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue placeholder="场景模板" />
+                </SelectTrigger>
+                <SelectContent>
+                  {WIKI_TEMPLATES.map(function (template) {
+                    return (
+                      <SelectItem
+                        key={template.id}
+                        value={template.id}
+                        className="text-xs">
+                        {template.name}
+                      </SelectItem>
+                    )
+                  })}
+                </SelectContent>
+              </Select>
+            ) : null}
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={closeCreate}>
+                取消
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-7 px-2.5 text-xs"
+                disabled={!createName.trim() || isCreating}
+                onClick={submitCreate}>
+                {isCreating ? '创建中…' : createMode === 'doc' ? '创建文档' : '创建空间'}
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        {(isLoading || isSearching) && visible.length === 0 ? (
-          <p className="text-muted-foreground flex items-center gap-1.5 p-2.5 text-xs">
+      {spaces.length === 0 && !isLoading && !createMode ? (
+        <AsideEmpty
+          icon="lucide:library-big"
+          title="还没有空间"
+          description="空间是硬盘上的 Markdown 文档库：选一个场景模板新建，或先导入示例空间看看结构。">
+          <Button
+            type="button"
+            size="sm"
+            className="h-8 gap-1.5"
+            onClick={openCreateSpace}>
             <Icon
-              icon="lucide:loader-circle"
-              className="size-3.5 animate-spin"
+              icon="lucide:plus"
+              className="size-3.5"
             />
-            {isSearching ? '检索中…' : '读取中…'}
-          </p>
-        ) : null}
+            新建空间
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5"
+            onClick={importSample}>
+            <Icon
+              icon="lucide:package-open"
+              className="size-3.5"
+            />
+            导入示例空间
+          </Button>
+        </AsideEmpty>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain p-1.5">
+          {(isLoading || isSearching) && visible.length === 0 ? (
+            <p className="text-muted-foreground flex items-center gap-1.5 p-2.5 text-xs">
+              <Icon
+                icon="lucide:loader-circle"
+                className="size-3.5 animate-spin"
+              />
+              {isSearching ? '检索中…' : '读取中…'}
+            </p>
+          ) : null}
 
-        {error && !isLoading ? (
-          <p className="text-muted-foreground p-2.5 text-xs">{error}</p>
-        ) : null}
+          {error && !isLoading ? (
+            <p className="text-muted-foreground p-2.5 text-xs leading-relaxed">{error}</p>
+          ) : null}
 
-        {isSearchMode ? (
-          <>
-            {hits.length > 0 ? (
-              <p className="text-muted-foreground px-2 py-1 text-[11px]">命中 {hits.length} 篇</p>
-            ) : null}
-            {hits.map(function (hit) {
+          {isSearchMode ? (
+            <>
+              {hits.length > 0 ? (
+                <p className="text-muted-foreground px-2 py-1 text-xs">命中 {hits.length} 篇</p>
+              ) : null}
+              {hits.map(function (hit) {
+                return (
+                  <Button
+                    key={hit.docId}
+                    type="button"
+                    variant="ghost"
+                    className="hover:bg-muted/60 h-auto w-full flex-col items-stretch justify-start gap-1 rounded-lg px-2 py-2 text-start whitespace-normal"
+                    title={hit.relPath}
+                    onClick={function () {
+                      openHit(hit)
+                    }}>
+                    <span className="flex w-full min-w-0 items-center gap-2">
+                      <Icon
+                        icon="lucide:file-text"
+                        className="text-muted-foreground size-3.5 shrink-0"
+                      />
+                      <span className="text-foreground min-w-0 flex-1 truncate text-[13px] font-medium">
+                        {hit.title}
+                      </span>
+                    </span>
+                    <span className="text-muted-foreground w-full truncate text-start text-xs">
+                      {hit.snippet || hit.relPath}
+                    </span>
+                  </Button>
+                )
+              })}
+            </>
+          ) : spaces.length === 0 ? null : visible.length === 0 && !isLoading && !error ? (
+            <AsideEmpty
+              className="py-12"
+              icon="lucide:file-text"
+              title="这个空间还没有文档"
+              description="新建一篇，或把 Markdown 放进空间目录后点「重扫当前空间」。">
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 gap-1.5"
+                onClick={openCreateDoc}>
+                <Icon
+                  icon="lucide:file-plus"
+                  className="size-3.5"
+                />
+                新建文档
+              </Button>
+            </AsideEmpty>
+          ) : (
+            visible.map(function (doc) {
               return (
-                <Button
-                  key={hit.docId}
-                  type="button"
-                  variant="ghost"
-                  className="hover:bg-muted/60 h-auto w-full flex-col items-stretch justify-start gap-0.5 rounded-md px-2 py-1.5 text-start whitespace-normal"
-                  title={hit.relPath}
-                  onClick={function () {
-                    openHit(hit)
-                  }}>
-                  <span className="flex w-full min-w-0 items-center gap-2">
+                <div
+                  key={doc.id}
+                  className="group hover:bg-muted/50 flex items-center gap-0.5 rounded-lg px-0.5 transition-colors">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-auto min-w-0 flex-1 items-start justify-start gap-2 px-1.5 py-2 text-xs font-normal hover:bg-transparent"
+                    title={doc.relPath}
+                    onClick={function () {
+                      openDoc(doc)
+                    }}>
                     <Icon
                       icon="lucide:file-text"
-                      className="text-muted-foreground size-3.5 shrink-0"
+                      className="text-muted-foreground mt-0.5 size-4 shrink-0"
                     />
-                    <span className="min-w-0 flex-1 truncate text-xs font-medium">{hit.title}</span>
-                  </span>
-                  <span className="text-muted-foreground w-full truncate text-start text-[11px]">
-                    {hit.snippet || hit.relPath}
-                  </span>
-                </Button>
-              )
-            })}
-          </>
-        ) : (
-          visible.map(function (doc) {
-            return (
-              <div
-                key={doc.id}
-                className="group hover:bg-muted/60 flex items-center gap-0.5 rounded-md">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="h-auto min-w-0 flex-1 items-start justify-start gap-2 px-2 py-1.5 text-xs font-normal hover:bg-transparent"
-                  title={doc.relPath}
-                  onClick={function () {
-                    openDoc(doc)
-                  }}>
-                  <Icon
-                    icon="lucide:file-text"
-                    className="text-muted-foreground mt-0.5 size-3.5 shrink-0"
-                  />
-                  <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                    <span className="w-full truncate text-start">{doc.title}</span>
-                    <span className="text-muted-foreground w-full truncate text-start text-[11px]">
-                      {doc.relPath}
-                      {doc.wordCount > 0 ? ` · ${doc.wordCount} 字` : ''}
+                    <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                      <span className="text-foreground w-full truncate text-start text-[13px] font-medium">
+                        {doc.title}
+                      </span>
+                      <span className="text-muted-foreground w-full truncate text-start text-xs">
+                        {doc.relPath}
+                        {doc.wordCount > 0 ? ` · ${doc.wordCount} 字` : ''}
+                      </span>
                     </span>
-                  </span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`引用「${doc.title}」`}
-                  title="引用到对话"
-                  className="size-6 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                  onClick={function () {
-                    attachDoc(doc)
-                  }}>
-                  <Icon
-                    icon="lucide:message-square-plus"
-                    className="size-3.5"
-                  />
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`「${doc.title}」的更多操作`}
-                        title="更多操作"
-                        className="size-6 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                      />
-                    }>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`引用「${doc.title}」`}
+                    title="引用到对话"
+                    className="text-muted-foreground hover:text-foreground size-7 shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
+                    onClick={function () {
+                      attachDoc(doc)
+                    }}>
                     <Icon
-                      icon="lucide:ellipsis"
+                      icon="lucide:message-square-plus"
                       className="size-3.5"
                     />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="end"
-                    className="min-w-36">
-                    <DropdownMenuItem
-                      onClick={function () {
-                        openDoc(doc)
-                      }}>
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`「${doc.title}」的更多操作`}
+                          title="更多操作"
+                          className="text-muted-foreground hover:text-foreground size-7 shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
+                        />
+                      }>
                       <Icon
-                        icon="lucide:eye"
+                        icon="lucide:ellipsis"
                         className="size-3.5"
                       />
-                      预览
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={function () {
-                        openDoc(doc, true)
-                      }}>
-                      <Icon
-                        icon="lucide:pencil"
-                        className="size-3.5"
-                      />
-                      编辑正文
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={function () {
-                        const space = baseById.get(doc.spaceId)
-                        if (!space) {
-                          toast.error('这份文档所属的空间已不在列表里')
-                          return
-                        }
-                        openKnowledgeView(space, doc.relPath)
-                      }}>
-                      <Icon
-                        icon="lucide:external-link"
-                        className="size-3.5"
-                      />
-                      在空间中打开
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            )
-          })
-        )}
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      className="min-w-36">
+                      <DropdownMenuItem
+                        onClick={function () {
+                          openDoc(doc)
+                        }}>
+                        <Icon
+                          icon="lucide:eye"
+                          className="size-3.5"
+                        />
+                        预览
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={function () {
+                          openDoc(doc, true)
+                        }}>
+                        <Icon
+                          icon="lucide:pencil"
+                          className="size-3.5"
+                        />
+                        编辑正文
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={function () {
+                          const space = baseById.get(doc.spaceId)
+                          if (!space) {
+                            toast.error('这份文档所属的空间已不在列表里')
+                            return
+                          }
+                          openKnowledgeView(space, doc.relPath)
+                        }}>
+                        <Icon
+                          icon="lucide:external-link"
+                          className="size-3.5"
+                        />
+                        在空间中打开
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              )
+            })
+          )}
 
-        {!isLoading && !error && !isSearchMode && visible.length === 0 ? (
-          <p className="text-muted-foreground p-2.5 text-xs">
-            {spaces.length === 0 ? '还没有空间：用上方「⋯」新建一个' : '这个空间还没有文档'}
-          </p>
-        ) : null}
+          {!isLoading && isSearchMode && hits.length === 0 && !isSearching ? (
+            <p className="text-muted-foreground p-2.5 text-xs">没有匹配的文档</p>
+          ) : null}
+        </div>
+      )}
 
-        {!isLoading && isSearchMode && hits.length === 0 && !isSearching ? (
-          <p className="text-muted-foreground p-2.5 text-xs">没有匹配的文档</p>
-        ) : null}
-      </div>
-
-      <div className="border-border/60 flex shrink-0 items-center justify-between gap-2 border-t px-2.5 py-1.5">
-        <span className="text-muted-foreground truncate text-xs">
+      <div className="border-border/60 flex shrink-0 items-center gap-2 border-t px-3 py-1.5">
+        <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">
           {currentBase ? `${currentBase.name} · ${visible.length} 篇` : '未选择空间'}
         </span>
         <Button
           type="button"
           variant="ghost"
-          size="sm"
-          className="text-muted-foreground hover:text-foreground h-6 gap-1 px-1.5 text-xs"
+          size="xs"
+          className="text-muted-foreground hover:text-foreground shrink-0 gap-1"
           onClick={function () {
             openKnowledgeView(currentBase)
           }}>
           <Icon
             icon="lucide:library"
-            className="size-3.5"
+            className="size-3"
           />
           打开空间
         </Button>

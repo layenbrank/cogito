@@ -172,7 +172,7 @@ function AsideReviewStatusBar(props: AsideReviewStatusBarProps) {
         </div>
       </div>
 
-      <div className="text-muted-foreground flex items-center gap-2 px-2.5 pb-1.5 text-[11px]">
+      <div className="text-muted-foreground flex items-center gap-2 px-2.5 pb-1.5 text-xs">
         <Icon
           icon={hasUpstream ? 'lucide:cloud' : 'lucide:cloud-off'}
           className="size-3 shrink-0 opacity-70"

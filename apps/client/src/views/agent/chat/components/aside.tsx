@@ -212,7 +212,14 @@ function AgentAside(props: AsideProps) {
    * 重入保护不再靠组件里的 ref —— 组件卸载 / 多处入口都会让 ref 失效（F-017）。
    */
   async function startImplement(target: 'agent' | 'goal', budget?: number) {
-    await runImplement(target, budget)
+    try {
+      await runImplement(target, budget)
+    } catch (error) {
+      // 准备阶段（切模式 / 落盘）或发送阶段抛错时别留一个 unhandled rejection：
+      // 状态机已经回滚，这里只负责把原因说给用户
+      console.error('[agent/aside] 开始执行计划失败:', error)
+      toast.error(error instanceof Error ? error.message : '开始执行失败，请重试')
+    }
   }
 
   /** 真正的执行体（单飞与状态推进在 `beginPlanExecution` 里） */
@@ -641,7 +648,7 @@ function AgentAside(props: AsideProps) {
               {tab.id === 'terminal' && liveTerminalCount > 0 ? (
                 <span
                   aria-hidden
-                  className="bg-primary text-primary-foreground absolute -top-0.5 -inset-e-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] leading-none font-semibold tabular-nums">
+                  className="bg-primary text-primary-foreground absolute -top-0.5 -inset-e-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs leading-none font-semibold tabular-nums">
                   {liveTerminalCount > 9 ? '9+' : liveTerminalCount}
                 </span>
               ) : null}
