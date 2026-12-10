@@ -14,6 +14,7 @@ import { formatTabTitle } from '@/features/browser/address'
 import { useBrowserStore } from '@/features/browser/store'
 import { useTerminalStore } from '@/stores/terminal'
 import { useCorexStore } from '@/stores/corex'
+import { useAgentStore } from '@/stores/agent'
 
 import { buildCapabilitySummary } from './capabilities'
 import type { PromptContext } from './prompts'
@@ -21,10 +22,13 @@ import type { PromptContext } from './prompts'
 const CAPABILITY_MAX_CHARS = 6000
 const BROWSER_TAB_LINE_MAX = 12
 const TERMINAL_LINE_MAX = 12
+/** 白名单太长时只列前几项：这行是提示，不是给模型的目录索引 */
+const WORKSPACE_ROOT_MAX = 8
 
 const LOCAL_NOW_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
-  dateStyle: 'full',
-  timeStyle: 'short'
+  // **只到天**：带分钟的时间每轮都变，会把系统提示的前缀缓存每轮打烂；
+  // 真需要精确时刻时让模型用 cogito_terminal_run 取（那是用户看得见的一条命令）。
+  dateStyle: 'full'
 })
 
 function formatLocalNow(date: Date): string {
@@ -44,8 +48,29 @@ function buildPromptContext(): PromptContext {
     now: formatLocalNow(new Date()),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     browserSummary: summarizeBrowser(),
-    terminalSummary: summarizeTerminal()
+    terminalSummary: summarizeTerminal(),
+    workspaceSummary: summarizeWorkspace()
   }
+}
+
+/**
+ * 工作区白名单：`cogito_workspace_*` 只接受这些根下面的绝对路径。
+ *
+ * 会话 cwd 不在白名单里是常态（没绑工作区的会话 cwd 是用户家目录），不提前把根
+ * 告诉模型，它的第一次 read / glob 必然撞「不在已登记的工作区目录内」再重试一轮。
+ * 子会话尤其吃亏：它看不到本对话，也看不到用户的窗口状态。
+ */
+function summarizeWorkspace(): string {
+  const roots = useAgentStore
+    .getState()
+    .workspaceFolders.map(function (folder) {
+      return folder.path.trim()
+    })
+    .filter(Boolean)
+  if (roots.length === 0) return ''
+  const shown = roots.slice(0, WORKSPACE_ROOT_MAX)
+  const more = roots.length > shown.length ? ` …另 ${roots.length - shown.length} 个` : ''
+  return `工作区白名单（cogito_workspace_read/write/patch/glob/search 只接受这些目录下的绝对路径，其它路径一律拒绝）：${shown.join(' | ')}${more}`
 }
 
 /**
@@ -96,5 +121,6 @@ export {
   buildPromptContext,
   formatLocalNow,
   summarizeBrowser,
-  summarizeTerminal
+  summarizeTerminal,
+  summarizeWorkspace
 }

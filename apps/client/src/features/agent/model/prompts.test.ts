@@ -80,7 +80,7 @@ describe('系统提示装配（S7）', function () {
     )
   })
 
-  it('五段顺序：身份 → 环境 → 工具契约 → 项目约定 → 用户补充', async function () {
+  it('五段顺序：身份 → 工具契约 → 项目约定 → 环境 → 用户补充（静态在前）', async function () {
     await patchPref('agent', { extraSystemPrompt: '回答时先给结论' })
     try {
       const prompt = findSystemPrompt(
@@ -99,9 +99,9 @@ describe('系统提示装配（S7）', function () {
       )
       const positions = [
         SEGMENT_TITLES.identity,
-        SEGMENT_TITLES.environment,
         SEGMENT_TITLES.tools,
         SEGMENT_TITLES.project,
+        SEGMENT_TITLES.environment,
         SEGMENT_TITLES.extra
       ].map(function (title) {
         return prompt.indexOf(`## ${title}`)
@@ -128,6 +128,14 @@ describe('系统提示装配（S7）', function () {
     expect(prompt).toContain(SEGMENT_TITLES.identity)
     expect(prompt).not.toContain(SEGMENT_TITLES.tools)
     expect(prompt).not.toContain(SEGMENT_TITLES.environment)
+  })
+
+  it('工作区白名单进环境段：会话 cwd 不在白名单时模型不用先撞一次墙', function () {
+    const prompt = findSystemPrompt('general', {
+      workspaceSummary: '工作区白名单：D:\\repo-a | D:\\repo-b'
+    })
+    expect(prompt).toContain(SEGMENT_TITLES.environment)
+    expect(prompt).toContain('D:\\repo-a | D:\\repo-b')
   })
 
   it('恶意 AGENTS.md 顶不掉安全规则：围栏被转义、注入句落在数据区里', function () {
