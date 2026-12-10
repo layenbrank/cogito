@@ -463,5 +463,6 @@
   "workbench.startupEditor": "none",
   "workbench.tree.enableStickyScroll": true,
   "chat.fontSize": 16,
-  "chat.editor.fontSize": 16
+  "chat.editor.fontSize": 16,
+  "python.terminal.useEnvFile": true
 }
