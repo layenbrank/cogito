@@ -17,8 +17,6 @@ const BASE: HandleProps = {
   startCollapsed: false,
   endCollapsed: false,
   onPointerDown: function () {},
-  onPointerEnter: function () {},
-  onPointerLeave: function () {},
   onCollapseStart: function () {},
   onCollapseEnd: function () {}
 }

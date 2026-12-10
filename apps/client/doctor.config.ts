@@ -123,15 +123,14 @@ export default defineConfig({
       },
       {
         // 这 6 个文件不是「组件 + 杂物」，而是「组件 + 它自己的视图模型」：
-        // `toSubagentRoster` / `toAgentHandoff` / `toDiscardTarget` / `toReadOverview` 之类
-        // 只服务同文件那个组件，拆出去会把「视图」和「它的派生数据」分居两处。
+        // `toSubagentRoster` / `toDiscardTarget` / `toReadOverview` 之类只服务同文件那个组件，
+        // 拆出去会把「视图」和「它的派生数据」分居两处。
         // `aside-path-menu.tsx` 更特殊：文件里根本没有 React 组件（只有菜单构造器，因 JSX 图标才用 .tsx），
         // 不存在「Fast Refresh 丢状态」这回事。
         files: [
           'src/features/signin/brand/brand.tsx',
           'src/views/agent/chat/components/agent-run-summary.tsx',
           'src/views/agent/chat/components/aside-path-menu.tsx',
-          'src/views/agent/chat/components/tool-card-subagent.tsx',
           'src/views/code/workspace/scm/discard-dialog.tsx',
           'src/views/knowledge/surface/research.tsx'
         ],
