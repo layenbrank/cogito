@@ -52,6 +52,7 @@ pub async fn call(
         browser_catalog::OPEN => open(app, arguments).await,
         browser_catalog::TABS => browser_tabs(app),
         browser_catalog::READ => read(app, arguments).await,
+        browser_catalog::CLOSE => close(app, arguments).await,
         browser_catalog::ACT => act(app, arguments).await,
         browser_catalog::WAIT => wait(app, arguments).await,
         browser_catalog::SCREENSHOT => screenshot(app, arguments).await,
@@ -264,6 +265,17 @@ fn browser_tabs(app: &AppHandle) -> Result<Value, String> {
     }))
 }
 
+/// 关闭标签页。`tab` 省略时关当前活动的那个。
+///
+/// 同步调用 `lifecycle::close` 是安全的：它内部只有 `webview.close()` 这类
+/// `send_user_message`（不阻塞），会阻塞主线程的只有 `add_child`。
+async fn close(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
+    let label = resolve_label(app, arguments).await?;
+    let state = app.state::<BrowserState>();
+    lifecycle::close(app, state.inner(), &label)?;
+    Ok(json!({ "closed": label }))
+}
+
 /// 页面读写等待交给 agentd 里的 Playwright 执行。
 ///
 /// 为什么不在宿主侧做：宿主侧只能 `Runtime.evaluate` 到主 frame（这正是
@@ -360,7 +372,19 @@ async fn network_list(app: &AppHandle, arguments: &Value) -> Result<Value, Strin
         .map(|value| value as usize)
         .unwrap_or(DEFAULT_NETWORK_LIMIT)
         .clamp(1, MAX_NETWORK_LIMIT);
-    let requests = network::list(&label, filter, limit);
+    // `pending` 是派生字段：状态码与大小都还没回填，说明请求还在路上。
+    // 不标出来的话，「status: null」会被读成「请求失败了」。
+    let requests: Vec<Value> = network::list(&label, filter, limit)
+        .into_iter()
+        .map(|entry| {
+            let pending = entry.status.is_none() && entry.size.is_none();
+            let mut value = serde_json::to_value(&entry).unwrap_or(Value::Null);
+            if let Some(object) = value.as_object_mut() {
+                object.insert("pending".into(), json!(pending));
+            }
+            value
+        })
+        .collect();
     Ok(json!({ "tab": label, "count": requests.len(), "requests": requests }))
 }
 
@@ -378,6 +402,12 @@ async fn terminal_run(
     // 作用域（线程 id）：给了就落到 `agent:<cwd>#<scope>`，两个线程在同目录跑命令
     // 时不再共用同一个 PTY；不给退化为旧的 `agent:<cwd>`（兼容旧调用方）。
     let scope = text_arg(arguments, "scope").map(str::to_string);
+
+
+    // 带 requestId = 要**单条详情**（请求体 + 响应体），不是列表
+    if let Some(id) = text_arg(arguments, "requestId") {
+        return network::detail(app, &label, id).await;
+    }
 
     let state = app.state::<TerminalHub>();
     let run = crate::utils::terminal::terminal_run(

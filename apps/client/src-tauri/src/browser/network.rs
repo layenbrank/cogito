@@ -19,6 +19,20 @@ use super::cdp_events::{self, EventSink};
 /// 每个 tab 最多留多少条：足够看清一次页面加载，又不至于吃内存
 const MAX_ENTRIES: usize = 500;
 
+/// 请求体在**详情**里的保留上限（字符）。列表里不输出 postData，否则 200 条 × 几 KB 会撑爆上下文
+const MAX_REQUEST_CHARS: usize = 4_000;
+
+/// 响应体上限：够看清 JSON 结构与关键字段，又不至于把整个响应灌进上下文
+const MAX_BODY_CHARS: usize = 20_000;
+
+/// 截断到 `limit` 个字符（按字符而不是字节，避免切坏中文）
+fn truncate_body(value: &str, limit: usize) -> (String, bool) {
+    if value.chars().count() <= limit {
+        return (value.to_string(), false);
+    }
+    (value.chars().take(limit).collect(), true)
+}
+
 /// 一条网络请求（同一 `requestId` 的多个事件合并到这一条上）
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +47,10 @@ pub struct NetEntry {
     /// 响应字节数
     pub size: Option<f64>,
     pub duration_ms: Option<f64>,
+    /// 请求体（`Network.requestWillBeSent.request.postData`）。
+    /// 不进列表（太大了），只在 `detail()` 里给
+    #[serde(skip)]
+    pub post_data: Option<String>,
     /// 单调时钟起点，仅用于算耗时，不对外
     #[serde(skip)]
     started_at: f64,
@@ -130,6 +148,20 @@ fn record(tab: &str, event: &str, payload: &str) {
                 .get("timestamp")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
+            // POST / PUT 的 payload 就在事件里，不用额外请求
+            let post_data = value
+                .get("request")
+                .and_then(|request| request.get("postData"))
+                .and_then(Value::as_str)
+                .map(|body| {
+                    let (text, cut) = truncate_body(body, MAX_REQUEST_CHARS);
+                    // 截断要看得见，否则调用方会以为这就是完整请求体
+                    if cut {
+                        format!("{text}\n…[truncated]")
+                    } else {
+                        text
+                    }
+                });
 
             with_log(|log| {
                 let bucket = log.entries.entry(tab.to_string()).or_default();
@@ -138,6 +170,7 @@ fn record(tab: &str, event: &str, payload: &str) {
                     existing.method = method;
                     existing.url = url;
                     existing.kind = kind;
+                    existing.post_data = post_data;
                     existing.started_at = started_at;
                     return;
                 }
@@ -153,6 +186,7 @@ fn record(tab: &str, event: &str, payload: &str) {
                     mime: None,
                     size: None,
                     duration_ms: None,
+                    post_data,
                     started_at,
                 });
             });
@@ -216,6 +250,62 @@ pub fn list(tab: &str, filter: Option<&str>, limit: usize) -> Vec<NetEntry> {
             .cloned()
             .collect()
     })
+}
+
+/// 单条请求的详情：请求体（事件里已有）+ 响应体（按需向 CDP 要）。
+///
+/// 响应体必须**按需**取：`Network.getResponseBody` 只对还留在浏览器缓存里的请求有效，
+/// 太旧或被回收的会直接报错。这时把错误原样带回去（`bodyError`），
+/// 而不是回一个 `responseBody: null` 让调用方误以为「这个请求没有响应体」。
+pub async fn detail(app: &AppHandle, tab: &str, id: &str) -> Result<Value, String> {
+    let Some(entry) = with_log(|log| {
+        log.entries
+            .get(tab)
+            .and_then(|bucket| bucket.iter().find(|item| item.id == id).cloned())
+    }) else {
+        return Err(format!(
+            "没有 id 为 {id} 的请求（列表只保留本次开启记录之后发生的请求；先调一次 network 看看 id）"
+        ));
+    };
+
+    let mut response_body: Option<String> = None;
+    let mut base64_encoded = false;
+    let mut truncated = false;
+    let mut body_error: Option<String> = None;
+    match cdp::call(app, tab, "Network.getResponseBody", json!({ "requestId": id })).await {
+        Ok(value) => {
+            let raw = value
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            base64_encoded = value
+                .get("base64Encoded")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let (text, cut) = truncate_body(raw, MAX_BODY_CHARS);
+            truncated = cut;
+            response_body = Some(text);
+        }
+        Err(error) => body_error = Some(error),
+    }
+
+    Ok(json!({
+        "id": entry.id,
+        "method": entry.method,
+        "url": entry.url,
+        "kind": entry.kind,
+        "status": entry.status,
+        "mime": entry.mime,
+        "size": entry.size,
+        "durationMs": entry.duration_ms,
+        // 状态码与大小都还没回填 = 请求还在路上，不是失败
+        "pending": entry.status.is_none() && entry.size.is_none(),
+        "postData": entry.post_data,
+        "responseBody": response_body,
+        "base64Encoded": base64_encoded,
+        "truncated": truncated,
+        "bodyError": body_error
+    }))
 }
 
 /// 清空某个 tab 的记录（webview 关闭时调用，避免 label 复用后串数据）

@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use super::{Effect, ToolSpec};
 
 pub const OPEN: &str = "cogito_browser_open";
+pub const CLOSE: &str = "cogito_browser_close";
 pub const TABS: &str = "cogito_browser_tabs";
 pub const READ: &str = "cogito_browser_read";
 pub const ACT: &str = "cogito_browser_act";
@@ -27,8 +28,8 @@ pub const NETWORK: &str = "cogito_browser_network";
 pub const INTERCEPT: &str = "cogito_browser_intercept";
 pub const DEVICE: &str = "cogito_browser_device";
 
-const NAMES: [&str; 9] = [
-    OPEN, TABS, READ, ACT, WAIT, SCREENSHOT, NETWORK, INTERCEPT, DEVICE,
+const NAMES: [&str; 10] = [
+    OPEN, CLOSE, TABS, READ, ACT, WAIT, SCREENSHOT, NETWORK, INTERCEPT, DEVICE,
 ];
 
 /// `tab` 的公共属性：省略即当前活动标签页
@@ -70,6 +71,17 @@ pub fn specs() -> Vec<ToolSpec> {
                     }
                 },
                 "required": ["url"]
+            }),
+        ),
+        spec(
+            CLOSE,
+            "关闭一个标签页（tab 省略则关当前活动的那个）。验证完把为测试开过的页面收掉，不要留给用户手动关。",
+            Effect::Read,
+            json!({
+                "type": "object",
+                "properties": {
+                    "tab": tab_property()
+                }
             }),
         ),
         spec(
@@ -167,12 +179,13 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             NETWORK,
-            "列出这个标签页发出的网络请求（方法 / URL / 状态码 / 大小 / 耗时，最新的在前）。只包含开启记录之后发生的请求。",
+            "查看这个标签页的网络请求。默认返回列表（方法 / URL / 状态码 / 大小 / 耗时，最新的在前）；传 requestId 则返回**那一条的详情**：请求体（postData）与响应体（responseBody，截断到 2 万字符，取不到时带 bodyError 说明原因）。接口级验证（查询参数对不对、返回的数据对不对）用 requestId 那条路径。列表里 pending=true 表示请求还在路上（状态码与大小尚未回填），不是失败。",
             Effect::Read,
             json!({
                 "type": "object",
                 "properties": {
                     "tab": tab_property(),
+                    "requestId": { "type": "string", "description": "列表里的 id；传了就返回这一条的请求体 / 响应体，而不是列表" },
                     "filter": { "type": "string", "description": "URL 子串过滤，例如 api/ 或某个域名" },
                     "limit": { "type": "integer", "minimum": 1, "description": "最多返回多少条，默认 200" }
                 }

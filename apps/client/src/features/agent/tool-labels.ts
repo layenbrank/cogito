@@ -58,6 +58,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   cogito_terminal_write: '写入终端',
   cogito_terminal_list: '列出终端会话',
   cogito_browser_open: '打开网页',
+  cogito_browser_close: '关闭网页',
   cogito_browser_read: '读取网页',
   cogito_browser_act: '操作网页',
   cogito_browser_screenshot: '网页截图',

@@ -525,7 +525,9 @@ pub async fn apply(
 ) -> Result<(), String> {
     let Some(device) = device else {
         forget(label);
-        cleanup_emulation(app, label).await;
+        // 复原失败会报错（以前静默成功）：`browser:update-device` 的 off 分支
+        // 会把它抛给调用方，而不是回一个「参考 readback 仍是 dpr 3」的成功值。
+        cleanup_emulation(app, label).await?;
         return Ok(());
     };
     device.validate()?;
@@ -697,13 +699,36 @@ pub async fn resume_mouse(app: &AppHandle, label: &str) {
     replay(app, label).await;
 }
 
-/// 摘掉本轮模拟留下的所有覆盖（探测收尾 / 退出模拟都走它）
-pub async fn cleanup_emulation(app: &AppHandle, label: &str) {
+/// 摘掉本轮模拟留下的所有覆盖（探测收尾 / 退出模拟都走它）。
+///
+/// 以前每个调用都是 `let _ =`，一次失败就静默 —— 用户看到的就是「点了退出，DPR 还是 3」，
+/// 再点一次才恢复。现在单条失败立刻重试一次（WebView2 在导航 / 重绘期间会短暂拒绝），
+/// 两次都失败则把首个错误带出去：宁可报错，也不要给一个假的「已复原」。
+pub async fn cleanup_emulation(app: &AppHandle, label: &str) -> Result<(), String> {
+    let mut failures: Vec<String> = Vec::new();
     for (method, params) in clear_commands() {
-        let _ = cdp::call(app, label, method, params).await;
+        if let Err(first) = cdp::call(app, label, method, params.clone()).await {
+            match cdp::call(app, label, method, params).await {
+                Ok(_) => {}
+                Err(second) => {
+                    log::warn!(
+                        "browser: 复原 {method} 两次都失败（{label}）: {first} / {second}"
+                    );
+                    failures.push(format!("{method}: {second}"));
+                }
+            }
+        }
     }
     if let Err(error) = set_zoom(app, label, MAX_FIT) {
         log::warn!("browser: 复原缩放失败（{label}）: {error}");
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "退出设备模拟时部分覆盖没摘掉（再调一次 off 通常会好）：{}",
+            failures.join("；")
+        ))
     }
 }
 
@@ -771,8 +796,11 @@ pub async fn probe(app: &AppHandle, label: &str) -> Value {
     // 3) 真套一次 390×844@3 mobile（带 scale 试探），读回页面自报的视口
     let metrics = probe_metrics(app, label).await;
 
-    // 4) 复原：摘掉覆盖，回到桌面态
-    cleanup_emulation(app, label).await;
+    // 4) 复原：摘掉覆盖，回到桌面态。探测本身会临时改页面状态，
+    //    收尾失败不该盖掉探测结论，所以只记日志。
+    if let Err(error) = cleanup_emulation(app, label).await {
+        log::warn!("browser: 探测收尾复原失败（{label}）: {error}");
+    }
 
     let scale_accepted = metrics
         .get("scaleAccepted")
