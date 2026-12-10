@@ -4,7 +4,7 @@
 
 | 位置                             | 形态                                                       | 实现                                                                   |
 | -------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 会话里的工具卡                   | **默认折叠**成一行 `$ 命令` + 状态 + 耗时，点开才是完整终端 | `apps/client/src/views/agent/chat/components/tool-card-terminal-body.tsx` |
+| 会话里的工具卡                   | **默认折叠**成一行 `$ 命令` + 状态 + 耗时，点开才是完整终端 | `apps/client/src/views/agent/chat/components/activity/activity-step.tsx`（run 详情走 design 的 `Terminal`） |
 | 右栏「详情 · 正在执行」          | 运行中的命令一行一条，点一行跳到终端 tab                    | `features/agent/running-commands.ts` + `aside-busy.tsx`                  |
 | 右栏「终端」页签（xterm + PTY）  | 真正的 shell；agent 的命令也在这里跑                        | `features/terminal/*` + `src-tauri/src/utils/terminal.rs`                |
 

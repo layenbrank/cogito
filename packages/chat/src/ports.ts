@@ -207,6 +207,19 @@ type ChatStreamEvent =
     }
   | {
       /**
+       * 工具执行中的进度（ACP `tool_call_update` 的 `in_progress`）。
+       *
+       * `output` 是**到目前为止**的产出，可能还会再变；最终结果仍以 `tool-result` 为准。
+       * 它只该喂给正在看的界面（命令输出滚出来、浏览器读到一半的大纲），
+       * 不必持久化 —— 易失状态进了事件环只会把真正的终态挤出窗口。
+       */
+      kind: 'tool-progress'
+      toolCallId: string
+      toolName: string
+      output: unknown
+    }
+  | {
+      /**
        * 回执没被受理：发起这次审批的那次运行已经不在等待它了。
        *
        * UI 该把这一项按失败收敛（而不是让它永远停在「待审批」），并提示用户重新发送。

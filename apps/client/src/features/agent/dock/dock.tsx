@@ -13,7 +13,11 @@ import { Thread } from '@cogito/design/assistant/thread.aui'
 import { clsx } from 'clsx'
 import { useState } from 'react'
 
-import { AgentToolCard } from '@/views/agent/chat/components/tool-card'
+import { ActivityGroup } from '@/views/agent/chat/components/activity/activity-group'
+import { ActivityStep } from '@/views/agent/chat/components/activity/activity-step'
+import { AgentActivityTurn } from '@/views/agent/chat/components/activity/activity-turn'
+import { AgentRunSummary } from '@/views/agent/chat/components/agent-run-summary'
+import { AgentProcessGroup } from '@/views/agent/chat/components/process-group'
 
 import { toFullChat } from './handoff'
 import { DockRuntime } from './runtime'
@@ -108,7 +112,7 @@ function DockWelcome({ scope }: { scope: DockScope }) {
         icon="lucide:sparkles"
         className="size-5"
       />
-      <p className="text-muted-foreground/80 max-w-[14rem] truncate px-3 text-xs">{scope.title}</p>
+      <p className="text-muted-foreground/80 max-w-56 truncate px-3 text-xs">{scope.title}</p>
     </div>
   )
 }
@@ -230,7 +234,13 @@ function AgentDock(props: { className?: string; /** 嵌在右栏 tabs 内：占�
                 Welcome: function DockWelcomeSlot() {
                   return <DockWelcome scope={scope} />
                 },
-                ToolFallback: AgentToolCard
+                ToolFallback: ActivityStep,
+                ToolGroup: ActivityGroup,
+                ProcessGroup: AgentActivityTurn,
+                // 思考与回合小结跟聊天页同一套：dock 里也会跑工具，
+                // 只挂过程外壳的话，思考块会退回库默认样式、改动文件树则完全不出现。
+                ReasoningGroup: AgentProcessGroup,
+                RunSummary: AgentRunSummary
               }}
             />
           </div>

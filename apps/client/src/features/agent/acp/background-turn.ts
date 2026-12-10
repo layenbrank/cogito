@@ -348,6 +348,10 @@ function dualWriteEvent(turn: BackgroundTurn, event: ChatStreamEvent) {
   if (event.kind === 'finish' || event.kind === 'aborted' || event.kind === 'error') {
     markRunTerminal(turn.threadID, event.kind)
   }
+  // 工具进度是**易失**状态：只给当前订阅者看，不进 ring / Rust。
+  // 否则一条长命令的每一帧都会把真正的 tool-call / tool-result 挤出 4000 条窗口，
+  // 刷新后补历史就会缺卡；而进度本身丢了也无所谓（终态结果照样回来）。
+  if (event.kind === 'tool-progress') return
   pushLocalEvent(turn, event)
   turn.pendingAppend.push(event)
   if (turn.appendScheduled) return

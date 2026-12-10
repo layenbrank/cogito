@@ -78,7 +78,14 @@ describe('mapChatStreamToRunResults timing', function () {
 function findToolPart(result: ChatModelRunResult | undefined) {
   return result?.content?.find(function (part) {
     return part.type === 'tool-call'
-  }) as { status?: unknown; approval?: { resolution?: string } } | undefined
+  }) as
+    | {
+        status?: unknown
+        approval?: { resolution?: string }
+        result?: unknown
+        isPreliminary?: boolean
+      }
+    | undefined
 }
 
 /** 取最后一份快照里的正文 part 文本（按顺序拼） */
@@ -205,5 +212,59 @@ describe('mapChatStreamToRunResults 收口未完成的工具', function () {
     }
 
     expect(findToolPart(last)?.status).toEqual({ type: 'complete' })
+  })
+})
+
+describe('mapChatStreamToRunResults 工具进度', function () {
+  it('running 期间把进度当 interim result 发出去（输出是滚出来的）', async function () {
+    const stream = events([
+      { kind: 'tool-call', toolCallId: 't1', toolName: 'cogito_terminal_run', input: {} },
+      { kind: 'tool-progress', toolCallId: 't1', toolName: 'cogito_terminal_run', output: 'gyp info\n' }
+    ])
+
+    const snapshots: ChatModelRunResult[] = []
+    for await (const result of mapChatStreamToRunResults(stream)) {
+      snapshots.push(result)
+    }
+    // 流没有终态 → 收口成 cancelled，但最后一份快照要带上中间输出
+    const part = findToolPart(snapshots[snapshots.length - 1])
+    expect(part?.status).toEqual({ type: 'incomplete', reason: 'cancelled' })
+    expect(part?.result).toBe('gyp info\n')
+    expect(part?.isPreliminary).toBe(true)
+  })
+
+  it('终态到达后进度不再覆盖结果，也不再标 preliminary', async function () {
+    const stream = events([
+      { kind: 'tool-call', toolCallId: 't1', toolName: 'run', input: {} },
+      { kind: 'tool-progress', toolCallId: 't1', toolName: 'run', output: '一半' },
+      { kind: 'tool-result', toolCallId: 't1', toolName: 'run', output: '完成', isError: false }
+    ])
+
+    let last: ChatModelRunResult | undefined
+    for await (const result of mapChatStreamToRunResults(stream)) {
+      last = result
+    }
+
+    const part = findToolPart(last)
+    expect(part?.status).toEqual({ type: 'complete' })
+    expect(part?.result).toBe('完成')
+    expect(part?.isPreliminary).toBeUndefined()
+  })
+
+  it('同一份进度重复到达不产生多余快照', async function () {
+    const stream = events([
+      { kind: 'tool-call', toolCallId: 't1', toolName: 'run', input: {} },
+      { kind: 'tool-progress', toolCallId: 't1', toolName: 'run', output: '相同' },
+      { kind: 'tool-progress', toolCallId: 't1', toolName: 'run', output: '相同' },
+      { kind: 'finish', finishReason: 'end_turn', usage: {} }
+    ])
+
+    let snapshots = 0
+    for await (const result of mapChatStreamToRunResults(stream)) {
+      void result
+      snapshots += 1
+    }
+    // tool-call 一份 + 进度一份 + finish 一份；重复的进度不额外刷新
+    expect(snapshots).toBe(3)
   })
 })

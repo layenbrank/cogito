@@ -6,7 +6,8 @@
  * 而不是「padding + 行高凑出来的」。这里是唯一源：
  *
  * - `ToolFallback.Trigger`（`tool-fallback.aui.tsx` 的 `TOOL_TRIGGER_ROW_CLASS` 直接复用它）
- * - 命令工具卡的 `$ 命令` 行（client `tool-card-terminal-body.tsx`）
+ * - 活动流的每一行（client `activity/activity-row.tsx` 的根，以及 `ActivityRow`）
+ * - 命令行的 `$ 命令` 摘要（client `activity/activity-step.tsx`）
  * - `CodeDiff` 的标题栏（写文件卡的折叠行）
  *
  * 不要改回 `py-*` 之类的「凑高度」写法：单测锁的就是这个常量。

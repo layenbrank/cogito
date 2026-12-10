@@ -24,7 +24,8 @@ import type {
  *
  * 工具调用（P2）：`tool-call` 变成 content 里的 tool-call part，
  * `tool-approval-request` 把它标成 `requires-action`（UI 拿到 `approval` 后决定放行/拒绝），
- * `tool-result` 回填结果并收束为 `complete`。
+ * `tool-progress` 把执行中的产出当 interim result（`isPreliminary`）先发出去，
+ * `tool-result` 回填最终结果并收束为 `complete`。
  *
  * **part 的次序 = 事件到达的次序**：界面按 part 顺序渲染，所以一轮里的
  * 「思考 → 工具 → 正文」不能按类型归堆 —— 归堆会把工具调用挪到回答下方，
@@ -43,6 +44,16 @@ function collectText(message: ThreadMessage): string {
     .join('\n')
     .trim()
 }
+/** 进度去重键：同一份内容重复到达时不重算快照（拿不到 key 就别去重，宁可多刷一次） */
+function toProgressKey(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? ''
+  } catch (error) {
+    console.warn('[chat/adapters] 工具进度不可序列化，跳过去重', error)
+    return ''
+  }
+}
+
 /** 工具调用的累积状态：事件流是增量的，part 是快照，这里负责把前者拼成后者 */
 interface ToolAccumulator {
   toolCallId: string
@@ -51,6 +62,15 @@ interface ToolAccumulator {
   argsText: string
   result?: unknown
   isError?: boolean
+  /**
+   * 执行中拿到的**临时产出**（ACP `in_progress` 的内容）。
+   *
+   * 终态 `result` 一到就以它为准；在此之前 `toToolPart` 会把它当 interim result 发出去，
+   * 让命令输出 / 浏览器大纲是「滚出来」的（库的 `isPreliminary` 就是干这个的）。
+   */
+  progress?: unknown
+  /** `progress` 的去重键（同一份进度重复到达时不重算快照） */
+  progressKey?: string
   /**
    * 轮次结束时结果还没回来（用户停止 / 流中断 / 进程退出后的补写）。
    * 与 `isError` 分开：那不是「工具报错」，而是「它到底跑完了没有」没有答案。
@@ -79,6 +99,10 @@ function toToolStatus(tool: ToolAccumulator): ToolCallMessagePartStatus {
 }
 
 function toToolPart(tool: ToolAccumulator): ToolPart {
+  // 进度中的工具：把「到目前为止的产出」当 interim result 交给 UI（`isPreliminary`），
+  // 否则长命令要跑完才一次性出现输出。终态到了就不再标 preliminary。
+  const preliminary = tool.result === undefined && tool.progress !== undefined
+  const result = preliminary ? tool.progress : tool.result
   return {
     type: 'tool-call',
     toolCallId: tool.toolCallId,
@@ -94,7 +118,8 @@ function toToolPart(tool: ToolAccumulator): ToolPart {
             ...(tool.completedAt === undefined ? {} : { completedAt: tool.completedAt })
           }
         }),
-    ...(tool.result === undefined ? {} : { result: tool.result }),
+    ...(result === undefined ? {} : { result }),
+    ...(preliminary ? { isPreliminary: true } : {}),
     ...(tool.isError === undefined ? {} : { isError: tool.isError }),
     ...(tool.approval === undefined ? {} : { approval: tool.approval })
   } as ToolPart
@@ -556,6 +581,23 @@ async function* mapChatStreamToRunResults(
       case 'mode-update':
       case 'commands-update':
         continue
+      case 'tool-progress': {
+        const key = toProgressKey(event.output)
+        let changed = false
+        content.updateTool(event.toolCallId, function (previous) {
+          if (!previous) return null
+          // 终态已到：迟到的进度不能再盖结果
+          if (previous.result !== undefined) return previous
+          if (key && previous.progressKey === key) return previous
+          changed = true
+          return { ...previous, progress: event.output, progressKey: key }
+        })
+        if (!changed) continue
+        const soft = flushSoftIfNeeded()
+        if (soft) yield soft
+        yield { content: content.parts() }
+        break
+      }
       case 'tool-result': {
         const soft = flushSoftIfNeeded()
         if (soft) yield soft

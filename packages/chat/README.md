@@ -29,7 +29,7 @@ packages/chat/
 | `ChatHistoryPort` | 会话与消息读写   | 主进程 IPC（Drizzle）              | 暂未接入       |
 | `ChatModelPort`   | 一次生成的事件流 | 主进程 MessagePort（agent 运行时） | 暂未接入       |
 
-`ChatStreamEvent` 是两个环境共用的流事件形状（`text` / `reasoning` / `tool-call` / `tool-result` /
+`ChatStreamEvent` 是两个环境共用的流事件形状（`text` / `reasoning` / `tool-call` / `tool-progress` / `tool-result` /
 `tool-approval-request` / `tool-approval-failed` / `finish` / `aborted` / `error`）。
 
 ## 适配器要点

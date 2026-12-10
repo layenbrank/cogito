@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { toAgentHandoff } from '@/views/agent/chat/components/tool-card-subagent'
+import { toAgentHandoff } from '@/features/agent/agent-handoff'
 import { toSubagentRoster } from '@/views/agent/chat/components/agent-run-summary'
 
 describe('toAgentHandoff', function () {

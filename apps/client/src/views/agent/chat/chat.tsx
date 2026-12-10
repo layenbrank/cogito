@@ -83,7 +83,10 @@ import { PlanRecorder } from '@/views/agent/chat/components/plan-recorder'
 import { PlanFileSync } from '@/views/agent/chat/components/plan-file-sync'
 import { PlanScheduleCard } from '@/views/agent/chat/components/plan-schedule-card'
 import { PromptLibraryManager } from '@/views/agent/chat/components/prompt-library-manager'
-import { AgentToolCard } from '@/views/agent/chat/components/tool-card'
+import { SubagentApprovalSurface } from '@/views/agent/chat/components/subagent-approval-surface'
+import { ActivityGroup } from '@/views/agent/chat/components/activity/activity-group'
+import { ActivityStep } from '@/views/agent/chat/components/activity/activity-step'
+import { AgentActivityTurn } from '@/views/agent/chat/components/activity/activity-turn'
 import { AgentRunSummary } from '@/views/agent/chat/components/agent-run-summary'
 import { MessageTimingStats } from '@/views/agent/chat/components/message-timing'
 import { ThreadWelcome } from '@/views/agent/chat/components/thread-welcome'
@@ -268,7 +271,9 @@ function AgentChatLayout() {
         <Thread
           components={{
             Welcome: ThreadWelcome,
-            ToolFallback: AgentToolCard,
+            ToolFallback: ActivityStep,
+            ToolGroup: ActivityGroup,
+            ProcessGroup: AgentActivityTurn,
             ReasoningGroup: AgentProcessGroup,
             ProcessFooter: MessageTimingStats,
             RunSummary: AgentRunSummary,
@@ -704,6 +709,7 @@ function AgentChatLayout() {
                 <PlanFileSync />
                 <PlanScheduleCard />
                 <PromptLibraryManager />
+                <SubagentApprovalSurface />
                 <PlanAutoOpen
                   isAsideOpen={isAsideOpen}
                   openAside={openAside}

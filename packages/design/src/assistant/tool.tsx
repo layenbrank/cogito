@@ -1,11 +1,10 @@
 /**
  * ai-elements 风格的「工具重卡片」（`Tool` / `ToolHeader` / 状态徽章）。
  *
- * **已退出对话流**：对话里的工具卡统一走 `ToolFallback`（assistant-ui 版，一行
- * `Used tool: <label>` + 耗时 + 展开明细），见
- * `apps/client/src/views/agent/chat/components/tool-card-body.tsx`；本轮删减范围与取舍见
- * `docs/apps/client/assistant-ui-elements.md`。带边框 + 状态徽章 + JSON 参数铺开的卡片
- * 只会在一次回答里堆出 6–8 张，是对话区最大的视觉噪音。
+ * **已退出对话流**：对话里的工具调用统一走活动流（`activity-row.tsx` + client
+ * `apps/client/src/views/agent/chat/components/activity/activity-step.tsx`），一行一个动作、
+ * 分区折叠；本轮删减范围与取舍见 `docs/apps/client/activity-stream.md`。
+ * 带边框 + 状态徽章 + JSON 参数铺开的卡片只会在一次回答里堆出 6–8 张，是对话区最大的视觉噪音。
  *
  * 本文件保留给**非对话场景**复用（右栏面板、任务面板等），其中 `ToolElapsed` 仍被
  * 命令卡使用。不要在新的对话 UI 里引入 `Tool` / `ToolHeader`。
