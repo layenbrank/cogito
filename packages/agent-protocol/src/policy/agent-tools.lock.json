@@ -13,6 +13,8 @@
     "cogito_calendar_read",
     "cogito_workspace_list",
     "cogito_workspace_read",
+    "cogito_workspace_search",
+    "cogito_workspace_glob",
     "cogito_workspace_write",
     "cogito_workspace_patch",
     "cogito_knowledge_list_spaces",
@@ -26,6 +28,7 @@
     "cogito_knowledge_graph_search",
     "cogito_knowledge_workspace_write",
     "cogito_browser_open",
+    "cogito_browser_close",
     "cogito_browser_tabs",
     "cogito_browser_read",
     "cogito_browser_act",
@@ -45,6 +48,8 @@
     "cogito_code_outline",
     "cogito_code_refs",
     "cogito_code_impact",
-    "cogito_code_search"
+    "cogito_code_search",
+    "cogito_todo_write",
+    "cogito_plan_write"
   ]
 }

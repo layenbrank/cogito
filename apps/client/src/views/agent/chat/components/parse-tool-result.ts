@@ -283,7 +283,18 @@ function findCodeLanguage(toolName: string, args: unknown): CodeHighlightLanguag
 function findWritePath(args: unknown): string | null {
   const record = toRecord(args)
   if (!record) return null
-  return firstString(record, ['filePath', 'path', 'file_path', 'target'])
+  const direct = firstString(record, ['filePath', 'path', 'file_path', 'target'])
+  if (direct) return direct
+  // 多文件 patch：卡片先用第一个文件作标题（全部路径见审阅树）
+  const files = record.files
+  if (!Array.isArray(files)) return null
+  for (const item of files) {
+    const row = toRecord(item)
+    if (!row) continue
+    const path = firstString(row, ['filePath', 'path', 'file_path', 'target'])
+    if (path) return path
+  }
+  return null
 }
 
 function splitDiffLines(text: string): string[] {
@@ -352,6 +363,15 @@ interface WriteTextPair {
 function readEditPairs(args: unknown): readonly WriteTextPair[] {
   const record = toRecord(args)
   if (!record) return []
+  // 多文件 patch：把每个文件的 edits 拍平，写卡能看到全部改动
+  const files = record.files
+  if (Array.isArray(files)) {
+    const flattened: WriteTextPair[] = []
+    for (const item of files) {
+      flattened.push(...readEditPairs(item))
+    }
+    if (flattened.length > 0) return flattened
+  }
   for (const key of WRITE_EDITS_KEYS) {
     const list = record[key]
     if (!Array.isArray(list)) continue
@@ -566,25 +586,38 @@ function parseWriteChurn(
   return { path, additions: diff.additions, deletions: diff.deletions }
 }
 
+/**
+ * 工具卡正文的展示上限。
+ *
+ * 完整结果仍在 SQLite 里（以及工具详情里），这里只是不把几十万字的日志一次性塞进 DOM：
+ * 长输出使 React 渲染 + shiki 高亮成本随体积线性涨，而且是用户根本不会读的部分。
+ */
+const RENDER_TEXT_MAX_CHARS = 20_000
+
 /** 异步版 parseToolCard：正文优先 Rust normalize */
 async function parseToolCardAsync(
   toolName: string,
   args: unknown,
   result: unknown
 ): Promise<ParsedToolCard> {
-  const text = await normalizeToolOutput(result)
+  const rawText = await normalizeToolOutput(result)
+  // 特殊类型（diff / 截图 / 终端）要用全文解析，否则会把 diff 截断成半个补丁
+  const displayText =
+    rawText.length > RENDER_TEXT_MAX_CHARS
+      ? `${rawText.slice(0, RENDER_TEXT_MAX_CHARS)}\n…（输出过长，已折叠 ${rawText.length - RENDER_TEXT_MAX_CHARS} 字符；完整内容见工具详情或原文件）`
+      : rawText
   const base = findBaseVariant(toolName)
-  if (!text && result === undefined) {
+  if (!rawText && result === undefined) {
     return { text: '', special: null, variant: base }
   }
 
   const family = findToolFamily(toolName)
-  const context: SpecialParseContext = { text, toolName, args, result }
+  const context: SpecialParseContext = { text: rawText, toolName, args, result }
   if (SPECIAL_KINDS[family].length > 0) {
     const special = parseSpecialKind(context)
-    if (special) return { text, special, variant: special.kind }
+    if (special) return { text: displayText, special, variant: special.kind }
   }
-  return { text, special: null, variant: base }
+  return { text: displayText, special: null, variant: base }
 }
 
 /** 折叠标题旁 +/-；有可 diff 文本时跟 CodeDiff 计数一致 */

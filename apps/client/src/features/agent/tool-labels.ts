@@ -66,7 +66,11 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   cogito_browser_intercept: '拦截请求',
   cogito_browser_device: '设备模拟',
   cogito_workspace_list: '列出工作区',
-  cogito_workspace_read: '读取工作区文件'
+  cogito_workspace_read: '读取工作区文件',
+  cogito_workspace_search: '检索工作区内容',
+  cogito_workspace_glob: '按 glob 列工作区文件',
+  cogito_todo_write: '更新任务清单',
+  cogito_plan_write: '更新执行计划',
 }
 
 function isBrowserTool(name: string): boolean {

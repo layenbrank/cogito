@@ -24,6 +24,10 @@ tracing           = { workspace = true }
 tokio             = { workspace = true }
 # 图库检索：文件名全拼 / 首字母索引（`gugong` → 故宫），入库时算一次写 `searchText`
 pinyin            = "0.10"
+# 目录遍历：.gitignore 感知的 glob / 内容搜索（与 command 侧同一版本）
+ignore            = "0.4"
+# 正则搜索（`cogito_workspace_search` 的 regex 模式）
+regex             = { workspace = true }
 
 [dev-dependencies]
 # 单测跑 async runtime（用的就是上面的 tokio）

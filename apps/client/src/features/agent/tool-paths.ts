@@ -35,13 +35,30 @@ function isFileMutationTool(name: string) {
 }
 
 function findArgPath(args: unknown): string | null {
-  if (!args || typeof args !== 'object') return null
+  return findArgPaths(args)[0] ?? null
+}
+
+/**
+ * 一次工具调用可能改多个文件（`patch` 的 `files[]`）：
+ * 把顶层路径与每个文件项里的路径都收进来。
+ */
+function findArgPaths(args: unknown): string[] {
+  if (!args || typeof args !== 'object') return []
   const record = args as Record<string, unknown>
-  for (const key of PATH_KEYS) {
-    const value = record[key]
-    if (typeof value === 'string' && value.trim()) return value.trim()
+  const paths: string[] = []
+  const push = function (value: unknown) {
+    if (typeof value === 'string' && value.trim()) paths.push(value.trim())
   }
-  return null
+  for (const key of PATH_KEYS) push(record[key])
+  const files = record.files
+  if (Array.isArray(files)) {
+    for (const item of files) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      for (const key of PATH_KEYS) push(row[key])
+    }
+  }
+  return paths
 }
 
 /**
@@ -94,17 +111,17 @@ function collectToolPaths(
     for (const part of message.content) {
       if (part.type !== 'tool-call') continue
       if (!isFileMutationTool(part.toolName)) continue
-      const raw = findArgPath(part.args)
-      if (!raw) continue
-      const path = normalizeToolPath(raw, rootPath)
-      if (!path || seen.has(path)) continue
-      seen.add(path)
-      hits.push({ path, toolName: part.toolName })
+      for (const raw of findArgPaths(part.args)) {
+        const path = normalizeToolPath(raw, rootPath)
+        if (!path || seen.has(path)) continue
+        seen.add(path)
+        hits.push({ path, toolName: part.toolName })
+      }
     }
   }
 
   return hits
 }
 
-export { collectToolPaths, findArgPath, isFileMutationTool, normalizeToolPath }
+export { collectToolPaths, findArgPath, findArgPaths, isFileMutationTool, normalizeToolPath }
 export type { ToolPathHit }

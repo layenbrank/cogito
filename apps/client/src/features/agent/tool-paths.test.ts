@@ -77,4 +77,32 @@ describe('collectToolPaths', function () {
       return hit.path
     })).toEqual(['a.ts', 'b.ts'])
   })
+
+  it('多文件 patch 的每个文件都进审阅清单', function () {
+    const hits = collectToolPaths(
+      [
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolName: 'cogito_workspace_patch',
+              args: {
+                files: [
+                  { path: 'src/a.ts', edits: [] },
+                  { path: 'src/b.ts', edits: [] }
+                ]
+              }
+            }
+          ]
+        } as never
+      ],
+      null
+    )
+    expect(
+      hits.map(function (hit) {
+        return hit.path
+      })
+    ).toEqual(['src/a.ts', 'src/b.ts'])
+  })
 })

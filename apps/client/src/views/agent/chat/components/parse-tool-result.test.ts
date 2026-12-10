@@ -191,6 +191,20 @@ describe('本地 MCP 写工具（cogito_workspace_*）', function () {
     expect(parseWriteChurn({ path: 'a.ts' })).toBeNull()
   })
 
+  it('files[] 多文件 patch 也走 write 卡，净增删按全部文件合计', function () {
+    const args = {
+      files: [
+        { path: 'src/a.ts', edits: [{ oldText: 'a', newText: 'b' }] },
+        { path: 'src/b.ts', edits: [{ oldText: 'c', newText: 'd' }] }
+      ]
+    }
+    expect(
+      parseToolCard('local__cogito_workspace_patch', args, { filesChanged: 2 }).variant
+    ).toBe('write')
+    expect(parseWriteDiffStat(args)).toEqual({ added: 2, removed: 2 })
+    expect(parseWriteChurn(args)).toEqual({ path: 'src/a.ts', additions: 2, deletions: 2 })
+  })
+
   it('终端写工具不是文件写卡', function () {
     expect(parseToolCard('local__cogito_terminal_write', { data: 'y' }, 'ok').variant).toBe(
       'command'

@@ -195,6 +195,7 @@ async fn resolve_root(
         roots[0].join(&candidate)
     };
     let target = std::fs::canonicalize(&absolute)
+        .map(super::workspace::plain)
         .map_err(|error| format!("无法访问 {}：{error}", absolute.display()))?;
     let Some(root) = roots.iter().find(|root| target.starts_with(root)).cloned() else {
         return Err(format!("{} 不在已登记的工作区目录内", target.display()));
