@@ -122,7 +122,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             ACT,
-            "操作内嵌浏览器：点击 / 输入 / 按键 / 滚动 / 悬停 / 刷新 / 选择 native select。selector 用 cogito_browser_read 返回的那个。会自动滚入视口、等到元素可交互再动作；iframe 里的元素同样可以操作（selector 撞车时用 frame 指定第几个）。设备模拟（cogito_browser_device）下 click 会走触摸派发，返回值里的 mode 说明实际通道：playwright / force。",
+            "操作内嵌浏览器：点击 / 双击 / 输入 / 追加键入 / 清空 / 按键 / 滚动 / 悬停 / 刷新 / 选择 native select / 勾选。selector 用 cogito_browser_read 返回的那个。会自动滚入视口、等到元素可交互再动作；iframe 里的元素同样可以操作（selector 撞车时用 frame 指定第几个）。type 是**覆盖**式输入（先清空再写），要保留原内容并追加用 append。点完需要等新页面或接口稳下来时传 waitAfter。设备模拟（cogito_browser_device）下 click 会走触摸派发，返回值里的 mode 说明实际通道：playwright / force。",
             Effect::Write,
             json!({
                 "type": "object",
@@ -131,11 +131,29 @@ pub fn specs() -> Vec<ToolSpec> {
                     "frame": frame_property(),
                     "action": {
                         "type": "string",
-                        "enum": ["click", "type", "press", "scroll", "hover", "reload", "select"],
-                        "description": "scroll 作用于整个页面（value 为像素），reload 重载当前页（不需要 selector），select 的 value 为 option value 或可见文案，其余作用于 selector"
+                        "enum": [
+                            "click",
+                            "dblclick",
+                            "type",
+                            "append",
+                            "clear",
+                            "press",
+                            "scroll",
+                            "hover",
+                            "reload",
+                            "select",
+                            "check",
+                            "uncheck"
+                        ],
+                        "description": "scroll 作用于整个页面（value 为像素），reload 重载当前页（不需要 selector），clear / check / uncheck 不需要 value，其余作用于 selector"
                     },
                     "selector": { "type": "string", "description": "CSS 选择器；scroll 与 reload 时可省略" },
-                    "value": { "type": "string", "description": "type 的输入 / press 的按键 / scroll 像素 / reload=hard / select 的选项" }
+                    "value": { "type": "string", "description": "type 的输入 / append 追加的内容 / press 的按键 / scroll 像素 / reload=hard / select 的选项" },
+                    "waitAfter": {
+                        "type": "string",
+                        "enum": ["nav", "idle"],
+                        "description": "动作后额外等待：nav = 等新文档就位（点链接跳转后用），idle = 等短窗口无新请求（接口驱动的页面）"
+                    }
                 },
                 "required": ["action"]
             }),

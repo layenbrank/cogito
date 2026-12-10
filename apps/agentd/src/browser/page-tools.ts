@@ -51,6 +51,8 @@ export interface ActArgs {
   selector?: string
   value?: string
   frame?: number | string
+  /** 动作完成后额外等一等：`nav` = 等到新文档就位，`idle` = 等到短窗口无新请求 */
+  waitAfter?: string
 }
 
 export interface WaitArgs {
@@ -532,11 +534,33 @@ export async function resolveTarget(
   }
 }
 
-/** 动页面：click / type / press / scroll / hover / reload / select */
+/** 动作后的稳定等待；用户在测试链里老是手动补 sleep，这里给两个短选项 */
+async function settle(page: Page, waitAfter: string): Promise<void> {
+  if (waitAfter === 'nav') {
+    // 新文档就位 + 资源到位；SPA 路由不会触发导航，所以超时就当好了
+    await page
+      .waitForLoadState('domcontentloaded', { timeout: ACTION_TIMEOUT_MS })
+      .catch(function () {
+        return undefined
+      })
+    await page.waitForLoadState('load', { timeout: ACTION_TIMEOUT_MS }).catch(function () {
+      return undefined
+    })
+    return
+  }
+  if (waitAfter === 'idle') {
+    await page.waitForLoadState('networkidle', { timeout: ACTION_TIMEOUT_MS }).catch(function () {
+      return undefined
+    })
+  }
+}
+
+/** 动页面：click / dblclick / type / append / clear / press / scroll / hover / reload / select / check / uncheck */
 export async function actPage(page: Page, args: ActArgs): Promise<Record<string, unknown>> {
   const action = toStringValue(args.action)
   const selector = toStringValue(args.selector)
   const value = toStringValue(args.value)
+  const waitAfter = toStringValue(args.waitAfter)
   const started = Date.now()
 
   if (action === 'reload') {
@@ -581,6 +605,7 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
     // 先按正常可交互性检查点；超时再 force（旧实现也有同样的降级链）
     try {
       await target.locator.click({ timeout: ACTION_TIMEOUT_MS })
+      await settle(page, waitAfter)
       return {
         ok: true,
         action,
@@ -592,6 +617,7 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
       }
     } catch (error) {
       await target.locator.click({ force: true, timeout: ACTION_TIMEOUT_MS })
+      await settle(page, waitAfter)
       return {
         ok: true,
         action,
@@ -605,9 +631,60 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
     }
   }
 
+  if (action === 'dblclick') {
+    await target.locator.dblclick({ timeout: ACTION_TIMEOUT_MS })
+    await settle(page, waitAfter)
+    return { ok: true, action, selector, frame, ...ambiguity, elapsedMs: Date.now() - started }
+  }
+
   if (action === 'type') {
+    // **覆盖**式输入：fill 会先清空再写。要追加用 append。
     await target.locator.fill(value, { timeout: ACTION_TIMEOUT_MS })
-    return { ok: true, action, selector, frame, value, ...ambiguity, elapsedMs: Date.now() - started }
+    return {
+      ok: true,
+      action,
+      selector,
+      frame,
+      value,
+      mode: 'overwrite',
+      ...ambiguity,
+      elapsedMs: Date.now() - started
+    }
+  }
+
+  if (action === 'append') {
+    // 逐字符敲：触发 pressed 事件链（一些控件只认 keydown 而不是 input）
+    await target.locator.pressSequentially(value, { timeout: ACTION_TIMEOUT_MS })
+    return {
+      ok: true,
+      action,
+      selector,
+      frame,
+      value,
+      mode: 'append',
+      ...ambiguity,
+      elapsedMs: Date.now() - started
+    }
+  }
+
+  if (action === 'clear') {
+    await target.locator.fill('', { timeout: ACTION_TIMEOUT_MS })
+    return { ok: true, action, selector, frame, ...ambiguity, elapsedMs: Date.now() - started }
+  }
+
+  if (action === 'check' || action === 'uncheck') {
+    const checked = action === 'check'
+    // setChecked 会先看当前状态，已经是目标态就不点 —— 比一个裸 click 可靠
+    await target.locator.setChecked(checked, { timeout: ACTION_TIMEOUT_MS })
+    return {
+      ok: true,
+      action,
+      selector,
+      frame,
+      checked,
+      ...ambiguity,
+      elapsedMs: Date.now() - started
+    }
   }
 
   if (action === 'press') {
@@ -653,7 +730,7 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
   }
 
   throw new Error(
-    `不支持的 action：${action || '(空)'}（可用：click / type / press / scroll / hover / reload / select）`
+    `不支持的 action：${action || '(空)'}（可用：click / dblclick / type / append / clear / press / scroll / hover / reload / select / check / uncheck）`
   )
 }
 
