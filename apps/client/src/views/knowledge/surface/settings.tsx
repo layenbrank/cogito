@@ -91,7 +91,7 @@ import {
   readWikiApiConfig,
   syncWikiHttpRuntime,
   type WikiApiConfig
-} from '@/views/knowledge/lib/wiki-api-config.ts'
+} from '@/features/knowledge/wiki-api-config'
 import {
   patchWikiOutputConfig,
   readWikiOutputConfig,

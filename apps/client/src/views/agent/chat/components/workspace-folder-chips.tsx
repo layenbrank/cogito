@@ -13,7 +13,7 @@ import { useActiveWorkspace } from '@/features/agent/workspace/active.ts'
 import {
   buildFolderLabels,
   findFolderLabel
-} from '@/views/agent/chat/components/workspace-relative-path.ts'
+} from '@/features/agent/present/workspace-relative-path'
 
 interface WorkspaceFolderChipsProps {
   className?: string

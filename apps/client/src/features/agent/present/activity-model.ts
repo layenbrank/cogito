@@ -24,14 +24,14 @@ import {
   toAgentToolLabel,
   usesWriteCard
 } from '@/features/agent/tool-labels'
-import { summarize } from '@/views/agent/chat/components/tool-card-format'
+import { summarize } from './tool-card-format'
 import {
   findWritePath,
   parseRetrievalHits,
   parseWebSources,
   parseWriteDiffStat
-} from '@/views/agent/chat/components/parse-tool-result'
-import { toShellCommand } from '@/views/agent/chat/components/tool-output'
+} from './parse-tool-result'
+import { toShellCommand } from './tool-output'
 
 type ActivityKind =
   | 'read'

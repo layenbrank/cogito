@@ -49,7 +49,7 @@ import {
   buildFolderLabels,
   completePathSegment,
   findFolderLabel
-} from '@/views/agent/chat/components/workspace-relative-path.ts'
+} from '@/features/agent/present/workspace-relative-path'
 import { WorkspaceFiles } from '@/apis/workspace-files'
 import { WorkspaceSkills } from '@/apis/workspace-skills'
 

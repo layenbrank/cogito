@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { toAgentHandoff } from '@/features/agent/agent-handoff'
-import { toSubagentRoster } from '@/views/agent/chat/components/agent-run-summary'
+import { toSubagentRoster } from './agent-run-summary'
 
 describe('toAgentHandoff', function () {
   it('从 spawn 入参 + 任务板结果拼出交接卡', function () {

@@ -17,7 +17,7 @@ import {
   parseWholeFileTexts,
   readWritePairs,
   type WriteDiffKind
-} from '@/views/agent/chat/components/parse-tool-result'
+} from '@/features/agent/present/parse-tool-result'
 
 /** 块两侧各留几行上下文（与 git 默认的 -U3 一致） */
 const HUNK_CONTEXT = 3

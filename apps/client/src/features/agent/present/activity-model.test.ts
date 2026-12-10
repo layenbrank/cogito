@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { splitToolSections, toSectionSummary, toToolActivity, toTurnDetail } from './model'
+import { splitToolSections, toSectionSummary, toToolActivity, toTurnDetail } from './activity-model'
 
 describe('toToolActivity', function () {
   it('读文件：归到「探索」，对象取路径，行数进统计', function () {

@@ -5,7 +5,7 @@
 import { analyzeWithAcp } from '@/views/knowledge/lib/ingest-acp-analyzer.ts'
 import { registerIngestAnalyzer } from '@/views/knowledge/lib/ingest-analyze.ts'
 import { bootstrapIngestEnqueueBridge } from '@/views/knowledge/lib/ingest-enqueue-bridge.ts'
-import { bootstrapWikiApiConfig } from '@/views/knowledge/lib/wiki-api-config.ts'
+import { bootstrapWikiApiConfig } from '@/features/knowledge/wiki-api-config'
 import { bootstrapWikiContextBridge } from '@/views/knowledge/lib/wiki-context-bridge.ts'
 
 import type { Plugin } from './plugin.ts'

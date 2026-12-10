@@ -20,8 +20,8 @@ import { useMemo, useState } from 'react'
 
 import {
   findBaseName
-} from '@/views/agent/chat/components/parse-tool-result'
-import { readWriteChurn } from '@/views/agent/chat/components/file-changes'
+} from '@/features/agent/present/parse-tool-result'
+import { readWriteChurn } from '@/features/agent/present/file-changes'
 
 /** 工具名 → 图标。归类口径与 `labels.timelineVerb` 保持一致（一个动词一个图标） */
 function findStepIcon(toolName: string): string {

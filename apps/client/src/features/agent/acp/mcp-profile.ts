@@ -1,3 +1,6 @@
+import { isReadOnlyTurn } from '@/features/agent/effective-approval'
+import type { AgentMode } from '@/features/persist'
+
 /**
  * cogito-mcp 的**会话级工具面档**。
  *
@@ -29,6 +32,19 @@ interface BuildCogitoMcpInput {
   readOnly: boolean
 }
 
+/**
+ * 本轮要不要拿掉写工具。调用方已经算过（例如定时任务的只读档）就用那个结果；
+ * 没算过则按会话模式（`isReadOnlyTurn`）。
+ */
+function resolveReadOnlyTools(
+  threadID: string,
+  explicit?: boolean,
+  agentMode?: AgentMode
+): boolean {
+  if (explicit !== undefined) return explicit
+  return isReadOnlyTurn(threadID, agentMode)
+}
+
 function buildCogitoMcpServer(input: BuildCogitoMcpInput): CogitoMcpServerSpec {
   const env = [
     { name: 'COGITO_BRIDGE_URL', value: input.bridgeUrl },
@@ -44,5 +60,5 @@ function buildCogitoMcpServer(input: BuildCogitoMcpInput): CogitoMcpServerSpec {
   }
 }
 
-export { READ_ONLY_ENV, buildCogitoMcpServer }
+export { READ_ONLY_ENV, buildCogitoMcpServer, resolveReadOnlyTools }
 export type { BuildCogitoMcpInput, CogitoMcpServerSpec }

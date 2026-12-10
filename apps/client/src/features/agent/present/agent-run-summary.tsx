@@ -13,7 +13,7 @@ import { SubagentList, type SubagentItem } from '@cogito/design/assistant/subage
 import type { ThreadRunSummaryProps } from '@cogito/design/assistant/thread.aui'
 import { useMemo } from 'react'
 
-import { AgentFileChangeTree } from '@/views/agent/chat/components/file-change-tree'
+import { AgentFileChangeTree } from './file-change-tree'
 
 interface SubagentPartView {
   toolName?: unknown

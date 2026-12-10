@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseCalendarEvents, toTimelineEvents } from './parse-tool-result'
+import { parseCalendarEvents, toTimelineEvents } from '@/features/agent/present/parse-tool-result'
 
 const LABELS = {
   timelineAllDay: '全天',

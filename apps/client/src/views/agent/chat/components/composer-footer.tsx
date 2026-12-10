@@ -28,7 +28,7 @@ import {
   buildFolderLabels,
   findBaseName,
   findFolderLabel
-} from '@/views/agent/chat/components/workspace-relative-path.ts'
+} from '@/features/agent/present/workspace-relative-path'
 import { BranchSwitcherView } from '@/views/code/workspace/scm/branch-switcher-view.tsx'
 
 import {

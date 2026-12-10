@@ -19,8 +19,8 @@ import {
   type SubagentApproval
 } from '@/features/agent/subagent-approvals'
 import { isShellTool, toAgentToolLabel } from '@/features/agent/tool-labels'
-import { summarize } from '@/views/agent/chat/components/tool-card-format'
-import { toShellCommand } from '@/views/agent/chat/components/tool-output'
+import { summarize } from '@/features/agent/present/tool-card-format'
+import { toShellCommand } from '@/features/agent/present/tool-output'
 
 /** 票据是否已被别处答过（用户可能点进了子会话自己的卡）—— 一秒一次足够 */
 const STALE_CHECK_MS = 1_000

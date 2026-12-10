@@ -9,7 +9,7 @@
 import { useAuiState, type ThreadMessage, type ToolCallMessagePart } from '@assistant-ui/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { toShellCommand } from '@/views/agent/chat/components/tool-output'
+import { toShellCommand } from '@/features/agent/present/tool-output'
 
 /**
  * `interrupted`：历史里那种「有 tool-call、永远没有结果」的条目。

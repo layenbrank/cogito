@@ -36,7 +36,7 @@ import { readGoalRun } from '@/features/agent/goal-run'
 import { requestGoalRefresh } from '@/features/agent/goal/refresh'
 
 /**
- * 订阅函数由 `port/session.ts` 注入（它就是 `resumeThreadRun`）。
+ * 订阅函数由 `port/session/module.ts` 注入（它就是 `resumeThreadRun`）。
  *
  * 不直接 import：`session.ts` 需要 import 本模块来在 `goal` 帧上挂/摘泵，
  * 反向 import 会成环。注入点只有一个，且缺省时安全 no-op。
@@ -111,7 +111,8 @@ async function followGoalTurns(
   threadID: string,
   job: Attachment,
   resume: GoalResume
-): Promise<void> {  while (!job.stopped && readGoalRun(threadID)) {
+): Promise<void> {
+  while (!job.stopped && readGoalRun(threadID)) {
     // 泵只订阅、不发起轮次：`resume` 拿到的是既有事件流（`resumeThreadRun`）
     await ensureBackgroundTurn(threadID, function (signal) {
       return resume(threadID, signal)

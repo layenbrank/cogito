@@ -35,18 +35,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@cogito/design/components/dropdown-menu'
-import { OVERLAY_ELEVATION } from '@cogito/design/lib/surface'
-import { webviewCoverProps } from '@cogito/design/lib/webview-cover'
-import { listen } from '@tauri-apps/api/event'
 import { clsx } from 'clsx'
-import { cn } from 'cn'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { attachImageData } from '@/features/agent/attachment'
 import {
-  GET_BROWSER_HISTORY,
-  GET_BROWSER_NAVIGATION,
   PUT_BROWSER_URL,
   POST_BROWSER_DEVTOOLS,
   GET_BROWSER_PROBE,
@@ -55,15 +49,10 @@ import {
   POST_BROWSER_SCREENSHOT,
   PUT_BROWSER_DEVICE,
   POST_BROWSER_PICKER,
-  POST_BROWSER_HISTORY,
   DELETE_BROWSER_PICKER,
   PUT_BROWSER_VISIBLE,
-  type BrowserNavigationEntry,
-  type BrowserPickerActiveEvent,
-  type PickedBrowserElement
 } from '@/apis/browser'
-import { attachPickedElement } from '@/features/browser/attach-picked-element'
-import { formatAddress, formatTabTitle, isAddressDirty } from '@/features/browser/address'
+import { formatAddress, formatTabTitle } from '@/features/browser/address'
 import { describeDevice, fitFor, isUsableDevice } from '@/features/browser/device'
 import type { BoxSize, DeviceProfile } from '@/features/browser/device'
 import {
@@ -77,11 +66,14 @@ import {
 } from '@/features/browser/omnibox'
 import { useBrowserRect } from '@/features/browser/rect'
 import { useBrowserStore } from '@/features/browser/store'
+import { useBrowserEvents } from '@/features/browser/use-browser-events'
 import { recordBrowserVisit } from '@/features/browser/visit-history'
 import { findSelfDebugUrl } from '@/features/window/shell-mode'
 import { OMNIBAR_UI } from '@/features/command-bar/constants'
 import { useHorizontalWheelScroll } from '@/hooks/use-horizontal-wheel-scroll'
 
+import { AsideBrowserAddress } from './aside-browser-address'
+import { AsideBrowserPage } from './aside-browser-page'
 import { AsideBrowserDevice } from './aside-browser-device'
 import { AsideBrowserNetwork } from './aside-browser-network'
 import { AsideBrowserTab, AsideBrowserTabOverlay } from './aside-browser-tab'
@@ -161,8 +153,6 @@ function AsideBrowser() {
   const pickingLabelRef = useRef<string | null>(null)
   /** 对齐 Chrome：聚焦编辑地址栏时不被页面导航覆盖 */
   const isEditingAddressRef = useRef(false)
-  const [canGoBack, updateCanGoBack] = useState(false)
-  const [canGoForward, updateCanGoForward] = useState(false)
   const [omniboxRows, updateOmniboxRows] = useState<OmniboxSuggestion[]>([])
   const [omniboxOpen, updateOmniboxOpen] = useState(false)
   const [omniboxIndex, updateOmniboxIndex] = useState(0)
@@ -172,7 +162,6 @@ function AsideBrowser() {
   const suppressBlurRevertRef = useRef(false)
   /** 用户是否真的动过建议列表：没动过就不让「默认高亮行」劫持回车 */
   const omniboxTouchedRef = useRef(false)
-  const sessionHistoryRef = useRef<BrowserNavigationEntry[]>([])
   /** 从 network 视图切回页面后延后截图的那一次定时器：卸载 / 再次截图时都要清掉 */
   const captureTimerRef = useRef<number | null>(null)
 
@@ -287,6 +276,15 @@ function AsideBrowser() {
     })
   }
 
+  const { canGoBack, canGoForward, sessionHistoryRef } = useBrowserEvents({
+    activeLabel,
+    omniboxOpen,
+    aui,
+    pickingLabelRef,
+    haltPicker,
+    updatePicking
+  })
+
   // 卸载（切页签 / 收起右栏）时让位 + 结束拾取
   useEffect(function () {
     return function () {
@@ -333,120 +331,6 @@ function AsideBrowser() {
     [activeUrl]
   )
 
-  // 硬导航：`on_page_load`；SPA pushState/hash：`Page.navigatedWithinDocument`
-  useEffect(function () {
-    let disposed = false
-    let unlisten: (() => void) | null = null
-    void listen<{ label: string; url: string; sameDocument?: boolean }>(
-      'browser://nav',
-      function (event) {
-        const sameDocument = event.payload.sameDocument === true
-        const tab = useBrowserStore.getState().tabs.find(function (item) {
-          return item.label === event.payload.label
-        })
-        useBrowserStore.getState().writeTabUrl(event.payload.label, event.payload.url, sameDocument)
-        void recordBrowserVisit(event.payload.url, tab?.title)
-        // 硬导航会卸页面，拾取必须停；同文档 SPA 路由通常保留 DOM，不断拾取
-        if (!sameDocument && pickingLabelRef.current === event.payload.label) {
-          haltPicker(event.payload.label)
-          toast.message('页面已跳转，元素拾取已取消')
-        }
-      }
-    )
-      .then(function (fn) {
-        if (disposed) {
-          fn()
-          return
-        }
-        unlisten = fn
-      })
-      .catch(reportError)
-    return function () {
-      disposed = true
-      unlisten?.()
-    }
-  }, [])
-
-  // WebView2 HistoryChanged → 前进/后退灰态
-  useEffect(
-    function () {
-      let disposed = false
-      let unlisten: (() => void) | null = null
-      void listen<{ label: string; canGoBack: boolean; canGoForward: boolean }>(
-        'browser://history',
-        function (event) {
-          // 非活动 tab 丢弃；切过去时会主动拉
-          if (event.payload.label !== activeLabel) return
-          updateCanGoBack(event.payload.canGoBack)
-          updateCanGoForward(event.payload.canGoForward)
-        }
-      )
-        .then(function (fn) {
-          if (disposed) {
-            fn()
-            return
-          }
-          unlisten = fn
-        })
-        .catch(reportError)
-      return function () {
-        disposed = true
-        unlisten?.()
-      }
-    },
-    [activeLabel]
-  )
-
-  // 切 tab：主动读一次 CanGoBack/Forward
-  useEffect(
-    function () {
-      if (!activeLabel) {
-        updateCanGoBack(false)
-        updateCanGoForward(false)
-        return
-      }
-      let cancelled = false
-      void GET_BROWSER_HISTORY(activeLabel)
-        .then(function (state) {
-          if (cancelled) return
-          updateCanGoBack(state.canGoBack)
-          updateCanGoForward(state.canGoForward)
-        })
-        .catch(function (error: unknown) {
-          console.warn('[aside-browser] 读历史状态失败:', error)
-          if (!cancelled) {
-            updateCanGoBack(false)
-            updateCanGoForward(false)
-          }
-        })
-      return function () {
-        cancelled = true
-      }
-    },
-    [activeLabel]
-  )
-
-  // 切 tab / 打开 omnibox：刷新会话历史缓存
-  useEffect(
-    function () {
-      if (!activeLabel || !omniboxOpen) return
-      let cancelled = false
-      void GET_BROWSER_NAVIGATION(activeLabel)
-        .then(function (entries) {
-          if (cancelled) return
-          sessionHistoryRef.current = entries
-        })
-        .catch(function (error: unknown) {
-          console.warn('[aside-browser] 读会话历史失败:', error)
-          if (!cancelled) sessionHistoryRef.current = []
-        })
-      return function () {
-        cancelled = true
-      }
-    },
-    [activeLabel, omniboxOpen]
-  )
-
   // omnibox：即时 → 本地历史 → 会话 → 远程 AS
   useEffect(
     function () {
@@ -476,48 +360,7 @@ function AsideBrowser() {
         controller.abort()
       }
     },
-    [draft, omniboxOpen]
-  )
-
-  // 拾取结果 → composer；active 状态与 Rust 对齐
-  useEffect(
-    function () {
-      let disposed = false
-      const stops: Array<() => void> = []
-
-      void listen<PickedBrowserElement>('browser://element-picked', function (event) {
-        const picked = event.payload
-        pickingLabelRef.current = null
-        updatePicking(false)
-        void attachPickedElement(aui, picked)
-          .then(function () {
-            toast.success(`已加入输入框：<${picked.tag}>`)
-          })
-          .catch(reportError)
-      })
-        .then(function (fn) {
-          if (disposed) fn()
-          else stops.push(fn)
-        })
-        .catch(reportError)
-
-      void listen<BrowserPickerActiveEvent>('browser://element-picker-active', function (event) {
-        if (event.payload.label !== (pickingLabelRef.current ?? activeLabel)) return
-        updatePicking(event.payload.active)
-        if (!event.payload.active) pickingLabelRef.current = null
-      })
-        .then(function (fn) {
-          if (disposed) fn()
-          else stops.push(fn)
-        })
-        .catch(reportError)
-
-      return function () {
-        disposed = true
-        for (const stop of stops) stop()
-      }
-    },
-    [aui, activeLabel]
+    [draft, omniboxOpen, sessionHistoryRef]
   )
 
   // Esc 取消拾取
@@ -1002,268 +845,39 @@ function AsideBrowser() {
         </DropdownMenu>
       </div>
 
-      {/***** 地址栏 *****/}
-      {/*
-       * base-ui 的 Button 会把 `type` 强制改成 `button`（`useRenderElement` 里
-       * `getButtonProps` 覆盖 elementProps），所以 `type="submit"` 是无效的 ——
-       * 回车由 input 的 `onKeyDown` 显式提交（隐式提交在 WebView2 里并不保证发生），
-       * 点「前往」走显式调用，两条路径汇总到同一个 `submitAddress`。
-       */}
-      <form
-        onSubmit={submitAddress}
-        className="relative flex shrink-0 items-center gap-1 border-b px-1.5 py-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="后退"
-          title="后退"
-          disabled={!canGoBack}
-          className="text-muted-foreground hover:text-foreground shrink-0"
-          onClick={function () {
-            if (!activeLabel || !canGoBack) return
-            void POST_BROWSER_HISTORY(activeLabel, true).catch(reportError)
-          }}>
-          <Icon icon="lucide:arrow-left" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="前进"
-          title="前进"
-          disabled={!canGoForward}
-          className="text-muted-foreground hover:text-foreground shrink-0"
-          onClick={function () {
-            if (!activeLabel || !canGoForward) return
-            void POST_BROWSER_HISTORY(activeLabel, false).catch(reportError)
-          }}>
-          <Icon icon="lucide:arrow-right" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="刷新"
-          title="刷新"
-          disabled={activeTab === undefined}
-          className="text-muted-foreground hover:text-foreground shrink-0"
-          onClick={function () {
-            if (!activeLabel) return
-            void POST_BROWSER_RELOAD(activeLabel).catch(reportError)
-          }}>
-          <Icon icon="lucide:rotate-cw" />
-        </Button>
-        <input
-          value={draft}
-          role="combobox"
-          aria-expanded={omniboxOpen}
-          aria-autocomplete="list"
-          aria-controls="aside-browser-omnibox"
-          onChange={function (event) {
-            updateDraft(event.target.value)
-            omniboxTouchedRef.current = false
-            suppressBlurRevertRef.current = false
-            updateOmniboxOpen(true)
-          }}
-          onFocus={function (event) {
-            isEditingAddressRef.current = true
-            updateOmniboxOpen(true)
-            // 对齐 Chrome：聚焦即全选，敲第一个字就替换整条地址
-            event.currentTarget.select()
-          }}
-          onBlur={function () {
-            if (omitBlurCloseRef.current) {
-              omitBlurCloseRef.current = false
-              return
-            }
-            isEditingAddressRef.current = false
-            closeOmnibox()
-            // 刚提交过的那一次失焦：目标地址可能还没回灌，回落会把用户的选择吞掉
-            // （VS Code `_suppressBlurRevert` 同款）
-            if (suppressBlurRevertRef.current) {
-              suppressBlurRevertRef.current = false
-              return
-            }
-            // 失焦未提交：回落到真实 URL（Chrome 也会放弃未确认编辑）
-            updateDraft(formatAddress(activeUrl))
-          }}
-          onKeyDown={function (event) {
-            // Enter 显式提交。**不要**依赖 form 的隐式提交：base-ui 的 Button 会把
-            // `type` 改成 `button`，而隐式提交在 WebView2 里并不保证发生 ——
-            // VS Code 的地址栏（browserUrlBarWidget）同样是自己处理 Enter。
-            if (event.key === 'Enter') {
-              event.preventDefault()
-              submitAddress()
-              return
-            }
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              isEditingAddressRef.current = false
-              suppressBlurRevertRef.current = true
-              closeOmnibox()
-              updateDraft(formatAddress(activeUrl))
-              return
-            }
-            if (!omniboxOpen || omniboxRows.length === 0) return
-            if (event.key === 'ArrowDown') {
-              event.preventDefault()
-              omniboxTouchedRef.current = true
-              updateOmniboxIndex(function (index) {
-                return (index + 1) % omniboxRows.length
-              })
-              return
-            }
-            if (event.key === 'ArrowUp') {
-              event.preventDefault()
-              omniboxTouchedRef.current = true
-              updateOmniboxIndex(function (index) {
-                return (index - 1 + omniboxRows.length) % omniboxRows.length
-              })
-              return
-            }
-          }}
-          placeholder="搜索或输入网址"
-          aria-label="地址栏"
-          spellCheck={false}
-          className="placeholder:text-muted-foreground/70 bg-muted/40 focus:bg-muted/60 h-7 min-w-0 flex-1 rounded-lg px-2.5 text-xs outline-hidden transition-colors"
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={isAddressDirty(draft, activeUrl) ? '前往' : '刷新'}
-          title={isAddressDirty(draft, activeUrl) ? '前往（Enter）' : '刷新当前页（Enter）'}
-          className="text-muted-foreground hover:text-foreground shrink-0"
-          onClick={function () {
-            submitAddress()
-          }}>
-          <Icon
-            icon={isAddressDirty(draft, activeUrl) ? 'lucide:corner-down-left' : 'lucide:rotate-cw'}
-          />
-        </Button>
-        {/* 建议列表是手写浮层，必须自带 `data-webview="false"`：原生子 webview 永远画在 HTML 之上，漏标记 = 整块「历史记录 / 本页历史」被页面盖住（现象：只有没开标签页时才看得到历史）。`overlay-cover.ts` 另有 hit-test 兜底，但显式标记是快路径。 */}
-        {omniboxOpen && omniboxRows.length > 0 ? (
-          <ul
-            id="aside-browser-omnibox"
-            {...webviewCoverProps()}
-            role="listbox"
-            className={cn(
-              'bg-popover text-popover-foreground absolute top-full right-1.5 left-1.5 z-20 mt-1 max-h-56 overflow-auto rounded-md py-1',
-              OVERLAY_ELEVATION
-            )}>
-            {omniboxRows.map(function (row, index) {
-              const isActive = index === omniboxIndex
-              return (
-                <li
-                  key={row.id}
-                  role="option"
-                  aria-selected={isActive}
-                  className={clsx(
-                    'flex cursor-pointer items-center gap-2 px-2 py-1.5 text-xs',
-                    isActive ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/60'
-                  )}
-                  onMouseDown={function (event) {
-                    // 先于 blur，避免点选前 draft 被回落
-                    event.preventDefault()
-                    omitBlurCloseRef.current = true
-                  }}
-                  onClick={function () {
-                    pickOmniboxRow(row)
-                  }}>
-                  <Icon
-                    icon={row.icon}
-                    className="text-muted-foreground size-3.5 shrink-0"
-                  />
-                  <span className="min-w-0 flex-1 truncate font-medium">{row.title}</span>
-                  <span className="text-muted-foreground shrink-0 text-xs">{row.subtitle}</span>
-                </li>
-              )
-            })}
-          </ul>
-        ) : null}
-      </form>
+      <AsideBrowserAddress
+        draft={draft}
+        activeUrl={activeUrl}
+        activeLabel={activeLabel}
+        activeTab={activeTab}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        omniboxOpen={omniboxOpen}
+        omniboxRows={omniboxRows}
+        omniboxIndex={omniboxIndex}
+        isEditingAddressRef={isEditingAddressRef}
+        omniboxTouchedRef={omniboxTouchedRef}
+        suppressBlurRevertRef={suppressBlurRevertRef}
+        omitBlurCloseRef={omitBlurCloseRef}
+        updateDraft={updateDraft}
+        updateOmniboxOpen={updateOmniboxOpen}
+        updateOmniboxIndex={updateOmniboxIndex}
+        closeOmnibox={closeOmnibox}
+        submitAddress={submitAddress}
+        pickOmniboxRow={pickOmniboxRow}
+      />
 
-      {/***** 页面视图：原生 webview 的占位区；浮层让位时用变暗截图占位（VS Code 同款） *****/}
-      {view === 'page' ? (
-        <div
-          ref={panelRef}
-          className="relative min-h-0 flex-1">
-          {/*
-            设备模式：同一个占位节点改成「居中 + 显式尺寸」的盒子。
-            必须复用 DOM 节点 —— `useBrowserRect` 的 ResizeObserver 只 observe 一次，
-            换节点之后尺寸变化就再也收不到了。
-            `inset-3 + m-auto`：留 12px 边距（和 `usableBox` 的 DEVICE_GUTTER 对齐），
-            绝对定位 + auto margin 让盒子在面板里居中。
-          */}
-          <div
-            ref={surfaceRef}
-            className={clsx(
-              'absolute',
-              deviceBox ? 'inset-3 m-auto rounded-sm ring-1 ring-border/70' : 'inset-0'
-            )}
-            style={deviceBox ?? undefined}
-            data-browser-surface="">
-            {deviceBox ? (
-              <span className="border-border/70 bg-background/90 text-muted-foreground pointer-events-none absolute -top-5 left-0 rounded border px-1.5 py-0.5 text-xs leading-none tabular-nums">
-                {describeDevice(activeDevice, fit)}
-              </span>
-            ) : null}
-            {/*****
-             * 让位层常驻：压暗要 200ms 淡入（对齐 VS Code `.browser-overlay-paused` 的
-             * `transition: opacity 200ms ease-in`），节点一闪一没就没法过渡。
-             * `pointer-events-none` + 常驻不影响遮挡判定（它在占位区内部，hit-test 会跳过），
-             * 也不会挡交互。
-             *****/}
-            <div
-              data-browser-pause={isPaused ? '' : undefined}
-              aria-hidden
-              className={clsx(
-                'bg-muted pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-200 ease-in',
-                isPaused ? 'opacity-100' : 'opacity-0'
-              )}>
-              {/*
-                截图是页面的真实比例，盒子尺寸由面板 / 设备档位决定，两者可能差一截
-                （拖 splitter、切设备、旧缓存帧），`object-fill` 会直接拉变形，
-                `object-cover` 会裁掉页面边缘 —— 截图只能等比缩，留白也要留全。
-              */}
-              {pauseSrc ? (
-                <img
-                  src={pauseSrc}
-                  alt=""
-                  className="size-full object-contain"
-                  draggable={false}
-                />
-              ) : null}
-              {/* VS Code 的让位压暗是 15%（`browser.css` 的 `.browser-overlay-paused`），
-                  只有通知类浮层才加到 60% 并带文字说明 —— 这里对齐同一个量级，别把页面压黑 */}
-              <div className="bg-background/15 absolute inset-0" />
-            </div>
-          </div>
-          {activeTab === undefined ? (
-            <div className="text-muted-foreground pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs">
-              <Icon
-                icon="lucide:globe"
-                className="size-6 opacity-60"
-              />
-              <span>还没有标签页，点 + 或直接输入地址</span>
-              <span className="opacity-70">agent 可以读取并操作这里打开的页面</span>
-            </div>
-          ) : activeTab.loaded === false ? (
-            /* 恢复出来的标签是「只有元数据、还没有 webview」的中间态。
-               必须显性画出来：否则这块区域就是一个既没页面也没提示的空 div，
-               看起来像「视图没建 / 点不动」，而实际只是在等 Rust 物化。 */
-            <div className="text-muted-foreground pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs">
-              <Icon
-                icon="lucide:loader-circle"
-                className="size-5 animate-spin opacity-60"
-              />
-              <span>正在创建浏览器视图…</span>
-              <span className="opacity-70">稍等，页面会在这里出现</span>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      <AsideBrowserPage
+        view={view}
+        panelRef={panelRef}
+        surfaceRef={surfaceRef}
+        deviceBox={deviceBox}
+        activeDevice={activeDevice}
+        fit={fit}
+        isPaused={isPaused}
+        pauseSrc={pauseSrc}
+        activeTab={activeTab}
+      />
 
       {/***** 网络视图：纯 HTML，webview 已让位 *****/}
       {view === 'network' ? (

@@ -42,7 +42,7 @@ import { WorkspaceFolderChips } from '@/views/agent/chat/components/workspace-fo
 import {
   buildFolderLabels,
   findFolderLabel
-} from '@/views/agent/chat/components/workspace-relative-path.ts'
+} from '@/features/agent/present/workspace-relative-path'
 import { BranchSwitcherView } from '@/views/code/workspace/scm/branch-switcher-view.tsx'
 import { CODE_MENU_CLASS_NAMES } from '@/views/code/lib/context-menu.ts'
 

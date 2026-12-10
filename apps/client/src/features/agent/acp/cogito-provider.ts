@@ -17,10 +17,7 @@ import { PATCH_COGITO_PROVIDER_TENANT, POST_COGITO_PROVIDER } from '@/apis/agent
 import { findAcpHandle } from '@/features/agent/port/agentd-connection'
 import { fetchProviderEntry } from '@/features/agent/acp/goose-providers'
 import { waitGooseReady } from '@/features/agent/port/session'
-import {
-  clearGatewayLabels,
-  rememberGatewayLabels
-} from '@/features/agent/model/gateway-labels'
+import { clearGatewayLabels, rememberGatewayLabels } from '@/features/agent/model/gateway-labels'
 import { stringifyModels, parseModels } from '@/features/agent/model/providers'
 import { GATEWAY_PROVIDER_KIND } from '@/features/quota/gate'
 import { reportCaught } from '@/utils/exception-report'
@@ -113,11 +110,18 @@ function isCogitoRowCurrent(row: AgentProvider, baseUrl: string, models: string[
 }
 
 /** 把网关目录写成本地 store 的「组织模型」行；目录空则返回 null。 */
-async function upsertCogitoCatalogRow(baseUrl: string, models: string[]): Promise<AgentProvider | null> {
+async function upsertCogitoCatalogRow(
+  baseUrl: string,
+  models: string[]
+): Promise<AgentProvider | null> {
   if (models.length === 0) return null
 
   const current = findCogitoRow(useProviderStore.getState().providers)
-  if (current && isCogitoRowCurrent(current, baseUrl, models) && current.id === COGITO_PROVIDER_ID) {
+  if (
+    current &&
+    isCogitoRowCurrent(current, baseUrl, models) &&
+    current.id === COGITO_PROVIDER_ID
+  ) {
     return current
   }
 
@@ -284,21 +288,29 @@ async function ensureCogitoProvider(): Promise<void> {
   const contextWindows = findCachedContextWindows()
 
   try {
-    await POST_COGITO_PROVIDER({ tenantId: tenantID, baseUrl, models, contextWindows, force: false })
+    await POST_COGITO_PROVIDER({
+      tenantId: tenantID,
+      baseUrl,
+      models,
+      contextWindows,
+      force: false
+    })
   } catch (error) {
-    throw softFailure(
-      `组织模型暂不可用：${asError(error, '注册网关供应商失败').message}`
-    )
+    throw softFailure(`组织模型暂不可用：${asError(error, '注册网关供应商失败').message}`)
   }
 
   let status = await findGooseCogitoStatus()
   if (status === 'missing') {
     try {
-      await POST_COGITO_PROVIDER({ tenantId: tenantID, baseUrl, models, contextWindows, force: true })
+      await POST_COGITO_PROVIDER({
+        tenantId: tenantID,
+        baseUrl,
+        models,
+        contextWindows,
+        force: true
+      })
     } catch (error) {
-      throw softFailure(
-        `组织模型暂不可用：${asError(error, '强制重载网关供应商失败').message}`
-      )
+      throw softFailure(`组织模型暂不可用：${asError(error, '强制重载网关供应商失败').message}`)
     }
     status = await findGooseCogitoStatus()
   }

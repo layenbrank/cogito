@@ -70,19 +70,15 @@ describe('AGENTS.md 归一与截断（S7）', function () {
 
 describe('buildSystemPrompt（S7）', function () {
   it('已给 project 时不再读盘，且段落在位', async function () {
-    const prompt = await buildSystemPrompt(
-      'general',
-      undefined,
-      {
-        cwd: 'C:\\repo',
-        project: {
-          path: 'C:\\repo\\AGENTS.md',
-          rawBytes: 16,
-          content: '禁止改 index.md',
-          truncated: false
-        }
+    const prompt = await buildSystemPrompt('general', undefined, {
+      cwd: 'C:\\repo',
+      project: {
+        path: 'C:\\repo\\AGENTS.md',
+        rawBytes: 16,
+        content: '禁止改 index.md',
+        truncated: false
       }
-    )
+    })
     expect(prompt).toContain(SEGMENT_TITLES.project)
     expect(prompt).toContain('禁止改 index.md')
     expect(prompt.startsWith(`## ${SEGMENT_TITLES.safety}`)).toBe(true)
@@ -131,10 +127,22 @@ describe('buildSystemPrompt（S7）', function () {
 
 describe('接线：会话入口真的用上 AGENTS.md（S7）', function () {
   // 前台会话是真机上唯一产出系统提示的入口：目标续跑已经搬进 agentd
-  // （`apps/agentd/src/goal/prompts.ts` 在服务端拼），这里只剩它需要钉住。
+  // （`apps/agentd/src/goal/prompts.ts` 在服务端拼），提示词组在 model/service/prompt.ts。
   // 只要有人把这里改回同步版 findSystemPrompt，AGENTS.md 就会静默失效 —— 用源码断言钉住。
   const entries = [
-    { file: join(process.cwd(), 'src', 'features', 'agent', 'port', 'model.ts'), wantsCwd: false }
+    {
+      file: join(
+        process.cwd(),
+        'src',
+        'features',
+        'agent',
+        'port',
+        'model',
+        'service',
+        'prompt.ts'
+      ),
+      wantsCwd: false
+    }
   ]
 
   for (const entry of entries) {

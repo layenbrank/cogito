@@ -55,7 +55,7 @@ import {
   AsideHead,
   AsideSection
 } from '@/views/agent/chat/components/aside-section'
-import { leaveNewThread } from '@/views/agent/chat/components/new-thread'
+import { leaveNewThread } from '@/features/agent/new-thread'
 import { subscribeAsideTasks } from '@/views/agent/chat/components/open-aside-tasks'
 import { formatTime } from '@/views/knowledge/lib/format.ts'
 import {

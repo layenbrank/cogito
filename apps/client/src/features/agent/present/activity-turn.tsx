@@ -16,7 +16,7 @@ import {
   toToolActivity,
   toTurnDetail,
   type ToolActivityMeta
-} from '@/views/agent/chat/components/activity/model'
+} from './activity-model'
 
 type ProcessGroupProps = ComponentProps<typeof DefaultProcessGroup>
 

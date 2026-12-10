@@ -27,8 +27,8 @@ import { chatModelPort } from '@/features/agent/port/instance'
 import { findHardDenyReplacement } from '@/features/agent/approval'
 import { findToolActivity } from '@/features/agent/tool-activity'
 import { isShellTool, toAgentToolLabel, usesWriteCard } from '@/features/agent/tool-labels'
-import { summarize } from '@/views/agent/chat/components/tool-card-format'
-import { toShellCommand } from '@/views/agent/chat/components/tool-output'
+import { summarize } from './tool-card-format'
+import { toShellCommand } from './tool-output'
 
 type ApprovalBarProps = Pick<
   ToolCallMessagePartProps,

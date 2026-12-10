@@ -26,7 +26,7 @@ import {
   toSubagentStatus,
   toToolActivity,
   type ToolActivityMeta
-} from '@/views/agent/chat/components/activity/model'
+} from './activity-model'
 import {
   mapToolCallState,
   parseCalendarEvents,
@@ -34,12 +34,12 @@ import {
   parseToolOutputText,
   parseWebSources,
   parseWriteCodeDiff
-} from '@/views/agent/chat/components/parse-tool-result'
-import { ApprovalBar } from '@/views/agent/chat/components/tool-card-approval-bar'
-import { formatDetail } from '@/views/agent/chat/components/tool-card-format'
-import { leaveNewThread } from '@/views/agent/chat/components/new-thread'
-import { openAsideTerminal } from '@/views/agent/chat/components/open-aside-terminal'
-import { toShellCommand } from '@/views/agent/chat/components/tool-output'
+} from './parse-tool-result'
+import { ApprovalBar } from './tool-card-approval-bar'
+import { formatDetail } from './tool-card-format'
+import { leaveNewThread } from '@/features/agent/new-thread'
+import { openAsideTerminal } from './open-aside-terminal'
+import { toShellCommand } from './tool-output'
 import { isEmbeddedTerminalTool } from '@/features/agent/tool-labels'
 
 type RowStatus = 'running' | 'done' | 'failed' | 'waiting' | 'cancelled'

@@ -15,7 +15,7 @@ import { PickerList } from '@/views/agent/chat/components/workspace-file-picker-
 import { DirectoryTrail } from '@/views/agent/chat/components/workspace-file-picker-trail'
 import { WorkspaceFilePickerToolbar } from '@/views/agent/chat/components/workspace-file-picker-toolbar'
 import { WorkspaceFolderChips } from '@/views/agent/chat/components/workspace-folder-chips'
-import { findParentRelative } from '@/views/agent/chat/components/workspace-relative-path.ts'
+import { findParentRelative } from '@/features/agent/present/workspace-relative-path'
 
 /** 选中项：`relative` 相对 `root`，只在这一个根下成立 */
 interface WorkspacePick {

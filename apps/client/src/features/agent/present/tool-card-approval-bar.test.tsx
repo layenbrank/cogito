@@ -4,8 +4,8 @@ import { AssistantLabelsProvider } from '@cogito/design/assistant/labels'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApprovalBar } from '@/views/agent/chat/components/tool-card-approval-bar'
-import { ASSISTANT_LABELS_ZH } from '@/views/agent/chat/labels'
+import { ApprovalBar } from './tool-card-approval-bar'
+import { ASSISTANT_LABELS_ZH } from './labels'
 
 // 离线图标集在 jsdom 里很贵，且用例只断言结构与交互
 vi.mock('@iconify/react/offline', function () {

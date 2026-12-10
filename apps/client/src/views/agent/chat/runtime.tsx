@@ -31,7 +31,7 @@ import { buildThreadHistoryAdapter } from '@/features/agent/port/thread-history'
 import { subscribeAutomationLife } from '@/features/automation/events'
 import { useAgentStore } from '@/stores/agent'
 import { AgentElicitationDataUI } from '@/views/agent/chat/components/elicitation-data-ui'
-import { parseWebSources } from '@/views/agent/chat/components/parse-tool-result'
+import { parseWebSources } from '@/features/agent/present/parse-tool-result'
 import { AgentPlanDataUI } from '@/views/agent/chat/components/plan-data-ui'
 import {
   findSessionKey,

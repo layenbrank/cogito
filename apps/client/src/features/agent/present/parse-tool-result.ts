@@ -18,8 +18,8 @@ import type { TimelineEvent } from '@cogito/design/assistant/timeline-state'
 import type { ToolCallState } from '@cogito/design/assistant/tool-call-state'
 import { toDomain } from '@cogito/design/assistant/web-search-state'
 import type { ToolCallMessagePartProps } from '@assistant-ui/react'
-import { invoke } from '@tauri-apps/api/core'
 
+import { fetchLineDiff } from '@/features/agent/tool-ipc'
 import {
   isCalendarTool,
   isCodeTool,
@@ -32,7 +32,6 @@ import {
   usesWriteCard,
   type ToolCardVariant
 } from '@/features/agent/tool-labels'
-import { CHANNELS } from '@/shared/ipc/channels'
 import { formatTerminalText, normalizeToolOutput } from './tool-output'
 import { canUseTauriIpc } from '@/features/window/shell-mode'
 
@@ -554,13 +553,11 @@ async function fetchWriteCodeDiff(args: unknown): Promise<WriteCodeDiff | null> 
   const first = pairs[0]
   if (pairs.length === 1 && first.before && first.after && canUseTauriIpc()) {
     try {
-      const diff = await invoke<{
+      const diff = await fetchLineDiff<{
         lines: WriteDiffLine[]
         additions: number
         deletions: number
-      }>(CHANNELS.AGENT_TOOL.LINE_DIFF, {
-        params: { oldText: first.before, newText: first.after }
-      })
+      }>(first.before, first.after)
       return { filename, ...diff }
     } catch (error) {
       console.warn('[agent] agentTool:lineDiff 失败，回退 TS LCS:', error)

@@ -10,7 +10,7 @@ import { AssistantLabelsProvider } from '@cogito/design/assistant/labels'
 import { createChatModelAdapter } from '@cogito/chat/adapters/chat-model'
 import { useEffect, useMemo, type ReactNode } from 'react'
 
-import { ASSISTANT_LABELS_ZH } from '@/views/agent/chat/labels'
+import { ASSISTANT_LABELS_ZH } from '@/features/agent/present/labels'
 
 import { buildDockPort, writeDockRunText } from './port'
 import { useDockStore } from './store'

@@ -2,7 +2,7 @@ import { Icon } from '@iconify/react/offline'
 import { Button } from '@cogito/design/components/button'
 import { Input } from '@cogito/design/components/input'
 
-import { findBaseName } from '@/views/agent/chat/components/workspace-relative-path.ts'
+import { findBaseName } from '@/features/agent/present/workspace-relative-path'
 
 function WorkspaceFilePickerToolbar(props: {
   relative: string

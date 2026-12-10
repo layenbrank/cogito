@@ -16,7 +16,7 @@ import { FileChangeTree } from '@cogito/design/assistant/file-change-tree'
 import { buildChangeNodes } from '@cogito/design/assistant/file-change-tree-state'
 import { useMemo } from 'react'
 
-import { collectFileChanges } from '@/views/agent/chat/components/file-changes'
+import { collectFileChanges } from './file-changes'
 
 interface AgentFileChangeTreeProps {
   /** 这条消息里的 part（只取其中的写入工具） */

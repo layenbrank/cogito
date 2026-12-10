@@ -22,9 +22,9 @@ import { clsx } from 'clsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AUTO_COMPACT_THRESHOLD } from '@/features/agent/acp/goose-providers'
 import {
   AUTO_COMPACT_RANGE,
+  AUTO_COMPACT_THRESHOLD,
   compactThreadSession,
   readGooseAutoCompactThreshold,
   writeGooseAutoCompactThreshold
@@ -137,7 +137,11 @@ function AsideContextSection() {
   const cardSegments = useMemo(
     function () {
       return [
-        { label: labels.contextSystem, tokens: breakdown.systemTokens ?? 0, tint: findTone('system') },
+        {
+          label: labels.contextSystem,
+          tokens: breakdown.systemTokens ?? 0,
+          tint: findTone('system')
+        },
         { label: labels.contextTools, tokens: breakdown.toolTokens ?? 0, tint: findTone('tool') },
         {
           label: labels.contextAttachments,

@@ -20,7 +20,7 @@ import { findModelPref, readModelPrefs } from '@/features/agent/model/model-pref
 import { parseModels } from '@/features/agent/model/providers'
 import { readTuning, writeTuning, type AgentTuning } from '@/features/agent/model/tuning'
 import { useProviderStore } from '@/stores/provider'
-import { ASSISTANT_LABELS_ZH } from '@/views/agent/chat/labels'
+import { ASSISTANT_LABELS_ZH } from '@/features/agent/present/labels'
 
 /** 分段控件放不下长列表：最多三段，当前模型一定在里面 */
 const MODEL_SEGMENT_LIMIT = 3

@@ -8,7 +8,7 @@ import { toast } from 'sonner'
 
 import type { MenuItem } from '@/components/contextmenu'
 import { toAgentPath } from '@/features/agent/workspace/paths.ts'
-import { findBaseName } from '@/views/agent/chat/components/workspace-relative-path.ts'
+import { findBaseName } from '@/features/agent/present/workspace-relative-path'
 import { joinPath } from '@/views/code/lib/path.ts'
 
 const ASIDE_PATH_TRIGGER = '[data-aside-path]'

@@ -10,7 +10,7 @@
  */
 import { Button } from '@cogito/design/components/button'
 import { Icon } from '@iconify/react/offline'
-import { convertFileSrc } from '@tauri-apps/api/core'
+import { toAssetSrc } from '@/features/agent/file-src'
 import { openPath } from '@tauri-apps/plugin-opener'
 import { clsx } from 'clsx'
 import { useRef, useState, type ReactNode } from 'react'
@@ -23,7 +23,7 @@ import { useAsideFilesEditor } from '@/views/agent/chat/components/use-aside-fil
 import {
   findBaseName,
   findParentRelative
-} from '@/views/agent/chat/components/workspace-relative-path.ts'
+} from '@/features/agent/present/workspace-relative-path'
 import { isSameText } from '@/views/agent/chat/components/write-review'
 import { readCodeFile, writeCodeFile } from '@/views/code/lib/fs.ts'
 
@@ -367,7 +367,7 @@ function AsideMediaPreview(props: {
   onAttach: () => void
   onOpenReview?: (relative: string) => void
 }) {
-  const src = convertFileSrc(props.absolutePath)
+  const src = toAssetSrc(props.absolutePath)
 
   return (
     <PreviewShell

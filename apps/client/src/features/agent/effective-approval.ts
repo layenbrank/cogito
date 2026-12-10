@@ -19,16 +19,20 @@ function findEffectiveApprovalMode(
 }
 
 /**
- * 问答 / 计划（且不在目标推进中）只读，goose 必须先问我们，不能走 `auto` 或 `chat`。
+ * 这一轮是不是只读能力面（问答 / 计划，且不在目标推进中）。
  *
- * `agentMode` 是**这一轮**的模式（调用方从消息快照算出）。不传才读会话偏好 ——
- * 重新生成老消息时两者可能不同：快照说「执行」而偏好已经切到「计划」，
- * 若按偏好锁只读，提示词要它动手、审批却一律拒绝（F-013）。
+ * goose 必须先问我们，不能走 `auto` 或 `chat`。`agentMode` 是本轮快照，不传才读会话偏好 ——
+ * 重新生成时两者可能不同：快照说「执行」而偏好已经切到「计划」，若按偏好锁只读，
+ * 提示词要它动手、审批却一律拒绝（F-013）。审批档、MCP 写工具、`runThreadPrompt` 都走这一份。
  */
-function isReadOnlySession(threadID: string, agentMode?: AgentMode): boolean {
+function isReadOnlyTurn(threadID: string, agentMode?: AgentMode): boolean {
   if (readGoalRun(threadID)) return false
   const mode = agentMode ?? readAgentModeFor(threadID)
   return mode === 'ask' || mode === 'plan'
+}
+
+function isReadOnlySession(threadID: string, agentMode?: AgentMode): boolean {
+  return isReadOnlyTurn(threadID, agentMode)
 }
 
 /** 这一轮实际发给 goose 的会话档。 */
@@ -37,8 +41,8 @@ function findRunGooseMode(
   agentMode?: AgentMode,
   approvalOverride?: ApprovalMode
 ): string {
-  if (isReadOnlySession(threadID, agentMode)) return 'approve'
+  if (isReadOnlyTurn(threadID, agentMode)) return 'approve'
   return findGooseMode(approvalOverride ?? findEffectiveApprovalMode(threadID))
 }
 
-export { findEffectiveApprovalMode, findRunGooseMode, isReadOnlySession }
+export { findEffectiveApprovalMode, findRunGooseMode, isReadOnlySession, isReadOnlyTurn }

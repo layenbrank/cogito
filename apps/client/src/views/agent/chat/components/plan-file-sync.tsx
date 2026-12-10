@@ -14,10 +14,10 @@
  *
  * 对话里的回声不会覆盖文件：`plan-recorder` 对 `source = 'file'` 直接跳过。
  */
-import { join } from '@tauri-apps/api/path'
 import { stat } from '@tauri-apps/plugin-fs'
 import { useEffect } from 'react'
 
+import { joinWorkspaceFile } from '@/features/agent/plan-path'
 import { useActiveWorkspace } from '@/features/agent/workspace/active'
 import { parsePlanText } from '@/features/agent/plan-draft'
 import { readPlanFile } from '@/features/agent/plan-file'
@@ -48,7 +48,7 @@ function PlanFileSync() {
 
       async function sync() {
         try {
-          const info = await stat(await join(root, relative))
+          const info = await stat(await joinWorkspaceFile(root, relative))
           const next = `${info.mtime ? new Date(info.mtime).getTime() : 0}:${info.size ?? 0}`
           if (next === stamp) return
           stamp = next

@@ -13,7 +13,7 @@ import { ActivitySection } from '@cogito/design/assistant/activity-section'
 import type { ThreadGroupPart } from '@cogito/design/assistant/thread.aui'
 import { Children, useMemo, type PropsWithChildren } from 'react'
 
-import { splitToolSections } from '@/views/agent/chat/components/activity/model'
+import { splitToolSections } from './activity-model'
 
 interface ActivityGroupProps {
   group: ThreadGroupPart

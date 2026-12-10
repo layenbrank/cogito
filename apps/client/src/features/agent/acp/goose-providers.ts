@@ -4,27 +4,26 @@
  */
 import type { ClientConnection } from '@agentclientprotocol/sdk'
 
-const GOOSE_PROVIDERS_LIST = '_goose/unstable/providers/list'
-const GOOSE_PROVIDERS_CONFIG_READ = '_goose/unstable/providers/config/read'
-const GOOSE_PROVIDERS_CONFIG_SAVE = '_goose/unstable/providers/config/save'
-const GOOSE_PROVIDERS_INVENTORY_REFRESH = '_goose/unstable/providers/inventory/refresh'
-const GOOSE_PROVIDERS_READINESS_CHECK = '_goose/unstable/providers/readiness/check'
-const GOOSE_DEFAULTS_READ = '_goose/unstable/defaults/read'
-const GOOSE_DEFAULTS_SAVE = '_goose/unstable/defaults/save'
-const GOOSE_CONFIG_READ = '_goose/unstable/config/read'
-const GOOSE_CONFIG_UPSERT = '_goose/unstable/config/upsert'
-const GOOSE_TOOLS_LIST = '_goose/unstable/tools/list'
-const GOOSE_TOOLS_PERMISSIONS_SET = '_goose/unstable/tools/permissions/set'
-
-const CONFIG_AUTO_COMPACT_THRESHOLD = 'GOOSE_AUTO_COMPACT_THRESHOLD'
-const AUTO_COMPACT_THRESHOLD = 0.8
-const CONFIG_TEMPERATURE = 'GOOSE_TEMPERATURE'
-/** 思考强度：goose 全局键，枚举 off/low/medium/high/max（与 cogito 五档同名） */
-const CONFIG_THINKING_EFFORT = 'GOOSE_THINKING_EFFORT'
-const THINKING_EFFORTS = ['off', 'low', 'medium', 'high', 'max'] as const
-
-const INVENTORY_POLL_MS = 100
-const INVENTORY_TIMEOUT_MS = 30_000
+import {
+  AUTO_COMPACT_THRESHOLD,
+  CONFIG_AUTO_COMPACT_THRESHOLD,
+  CONFIG_TEMPERATURE,
+  CONFIG_THINKING_EFFORT,
+  GOOSE_CONFIG_READ,
+  GOOSE_CONFIG_UPSERT,
+  GOOSE_DEFAULTS_READ,
+  GOOSE_DEFAULTS_SAVE,
+  GOOSE_PROVIDERS_CONFIG_READ,
+  GOOSE_PROVIDERS_CONFIG_SAVE,
+  GOOSE_PROVIDERS_INVENTORY_REFRESH,
+  GOOSE_PROVIDERS_LIST,
+  GOOSE_PROVIDERS_READINESS_CHECK,
+  GOOSE_TOOLS_LIST,
+  GOOSE_TOOLS_PERMISSIONS_SET,
+  INVENTORY_POLL_MS,
+  INVENTORY_TIMEOUT_MS,
+  THINKING_EFFORTS
+} from '@/features/agent/port/session/constant'
 
 interface GooseConfigKey {
   name: string
@@ -436,11 +435,7 @@ async function writeToolPermissions(
 }
 
 export {
-  AUTO_COMPACT_THRESHOLD,
   checkAcpReadiness,
-  CONFIG_AUTO_COMPACT_THRESHOLD,
-  CONFIG_TEMPERATURE,
-  CONFIG_THINKING_EFFORT,
   enableAcpProvider,
   ensureAutoCompactThreshold,
   fetchAutoCompactThreshold,

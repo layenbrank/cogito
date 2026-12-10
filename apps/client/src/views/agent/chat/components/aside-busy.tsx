@@ -40,11 +40,8 @@ import { useSessionCommands } from '@/features/agent/running-commands'
 import type { SessionCommandState } from '@/features/agent/running-commands'
 import { useActiveWorkspace } from '@/features/agent/workspace/active.ts'
 import { refreshNow, useWorkspaceGitSnapshot } from '@/features/agent/workspace/git.ts'
-import {
-  findGooseUsage,
-  formatGooseUsage,
-  subscribeGooseUsage
-} from '@/features/agent/acp/goose-usage'
+import { findGooseUsage, subscribeGooseUsage } from '@/features/agent/acp/goose-usage'
+import { buildSessionDashboard } from '@/features/agent/session-dashboard'
 import { Terminal } from '@/apis/terminal'
 import { syncTerminals } from '@/features/terminal/agent-tabs'
 import { useTerminalStore } from '@/stores/terminal'
@@ -979,39 +976,6 @@ function AsideBusy(props: AsideBusyProps) {
     return state.composer.attachments
   })
 
-  const summary = useMemo(
-    function () {
-      for (let i = messages.length - 1; i >= 0; i -= 1) {
-        const message = messages[i]
-        if (message.role !== 'user') continue
-        const text = message.content
-          .filter(function (part) {
-            return part.type === 'text'
-          })
-          .map(function (part) {
-            return part.type === 'text' ? part.text : ''
-          })
-          .join('')
-          .trim()
-        if (text) return text.length > 120 ? `${text.slice(0, 120)}…` : text
-      }
-      return '进行中'
-    },
-    [messages]
-  )
-
-  const updatedLabel = useMemo(
-    function () {
-      const last = messages[messages.length - 1]
-      const createdAt = last?.createdAt
-      if (!createdAt) return null
-      const date = createdAt instanceof Date ? createdAt : new Date(createdAt)
-      if (Number.isNaN(date.getTime())) return null
-      return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    },
-    [messages]
-  )
-
   const attachmentNames = useMemo(
     function () {
       const names: string[] = []
@@ -1034,10 +998,6 @@ function AsideBusy(props: AsideBusyProps) {
     return state.thread.isRunning
   })
   const sessionCommands = useSessionCommands()
-  const runningCommand =
-    sessionCommands.find(function (command) {
-      return command.status === 'running'
-    }) ?? null
   const gitSnapshot = useWorkspaceGitSnapshot(rootPath)
   const mainThreadID = useSessionThreadID()
   const usage = useSyncExternalStore(
@@ -1049,18 +1009,19 @@ function AsideBusy(props: AsideBusyProps) {
       return findGooseUsage(mainThreadID)
     }
   )
-  const toolCount = useMemo(
+  const dashboard = useMemo(
     function () {
-      let count = 0
-      for (const message of messages) {
-        for (const part of message.content) {
-          if (part.type === 'tool-call') count += 1
-        }
-      }
-      return count
+      return buildSessionDashboard({
+        messages,
+        commands: sessionCommands,
+        usage,
+        plan: findLatestPlan(messages),
+        probe
+      })
     },
-    [messages]
+    [messages, sessionCommands, usage, probe]
   )
+  const { summary, updatedLabel, toolCount, runningCommand, usageLabel } = dashboard
   // git status 只在「跑完一轮」后重查：运行中频繁查没意义，列表也会闪
   const wasRunning = useRef(isRunning)
   useEffect(
@@ -1106,7 +1067,8 @@ function AsideBusy(props: AsideBusyProps) {
         .then(function (result) {
           if (!cancelled) updateProbe(result)
         })
-        .catch(function () {
+        .catch(function (error: unknown) {
+          console.debug('[agent/aside] git probe 失败，按无仓库渲染:', error)
           if (!cancelled) updateProbe(null)
         })
       return function () {
@@ -1144,7 +1106,7 @@ function AsideBusy(props: AsideBusyProps) {
           modeIcon={agentMode.icon}
           messageCount={messages.length}
           toolCount={toolCount}
-          usageLabel={usage && usage.size > 0 ? formatGooseUsage(usage) : null}
+          usageLabel={usageLabel}
         />
 
         <AsideContextSection />

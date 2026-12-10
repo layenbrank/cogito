@@ -11,7 +11,7 @@ import {
   buildFolderLabels,
   findFolderLabel,
   findParentRelative
-} from '@/views/agent/chat/components/workspace-relative-path'
+} from '@/features/agent/present/workspace-relative-path'
 
 const ROOT = 'C:/repo/frontend'
 const OTHER = 'C:/repo/backend'
