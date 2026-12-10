@@ -156,7 +156,8 @@ export default defineConfig(
       'src/**/*.{test,spec}.{ts,tsx}',
       'src/__test__/**',
       // 知识库偏好仍用 localStorage；迁移到 @/features/persist 前豁免
-      'src/views/knowledge/**'
+      'src/views/knowledge/**',
+      'src/features/knowledge/**'
     ],
     rules: {
       'no-restricted-syntax': [
@@ -182,6 +183,44 @@ export default defineConfig(
             "CallExpression[callee.object.name='sessionStorage'][callee.property.name=/^(get|set|remove)Item$/]",
           message:
             '禁止业务路径使用 sessionStorage；JWT 走 OS Keyring + 内存 cache（@/features/persist/secrets）。'
+        }
+      ]
+    }
+  },
+  {
+    // 领域层不得反向依赖页面。存量违规在批次 B 清掉；规则保持 error。
+    name: 'client/agent-no-views',
+    files: ['src/features/agent/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@/views', '@/views/*', '@/views/**'],
+              message:
+                'features/agent 不得引用 @/views。展示放在 features/agent/present，wiki 配置放在 features/knowledge（批次 B）。'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    // 视图不得直接打 Tauri。IPC 留在 features 的 port / tool-ipc（批次 E）。
+    name: 'client/agent-view-no-tauri',
+    files: ['src/views/agent/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@tauri-apps/api', '@tauri-apps/api/*', '@tauri-apps/api/**'],
+              message:
+                'views/agent 不得直接引用 @tauri-apps/api。invoke / listen / convertFileSrc / join 下沉到 features（批次 E）。'
+            }
+          ]
         }
       ]
     }
