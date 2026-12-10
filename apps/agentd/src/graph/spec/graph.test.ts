@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { collectText } from './graph'
+import { collectText } from '@/graph/service/turn'
 
 describe('collectText', function () {
   it('只拼 text 段的 text 字段', function () {

@@ -10,9 +10,10 @@
 import { MemorySaver } from '@langchain/langgraph-checkpoint'
 import { describe, expect, it } from 'vitest'
 
-import { compileGooseGraph, isStaleSession } from './graph'
-import type { GooseSupervisorPort } from './graph'
-import type { GooseAcpClient } from './goose/client'
+import type { GooseAcpClient } from '@/goose/client'
+import { compileGooseGraph } from '@/graph/module'
+import type { GooseSupervisorPort } from '@/graph/module'
+import { isStaleSession } from '@/graph/service/session'
 
 interface FakeTurn {
   /** 本次 prompt 要吐的正文 */

@@ -5,24 +5,24 @@
  * 不做「先探测空闲端口再传进来」那种有 TOCTOU 的方案。
  */
 
-import { assembleAgentServer } from './agent-server'
-import { Lifecycle } from './bootstrap/lifecycle'
-import { ApprovalHub } from './approvals'
-import { SqliteSaver } from './checkpointer'
-import { readConfig } from './config'
-import { openDb } from './db'
-import { ElicitationHub } from './elicitations'
-import { EventHub } from './events'
-import { RunEventStore } from './event-store'
-import { GateStore } from './gate-store'
-import { compileGooseGraph } from './graph'
-import { GoalStore } from './goal-store'
-import { TaskStore } from './task-store'
-import { GooseSupervisor } from './goose/supervisor'
-import { Observability } from './observability'
-import { SERVICE_NAME, httpApp } from './server'
-import type { AgentdStatus } from './server'
-import { SessionRegistry } from './session-registry'
+import { assembleAgentServer } from '@/agent-server'
+import { Lifecycle } from '@/bootstrap/lifecycle'
+import { ApprovalHub } from '@/approvals'
+import { SqliteSaver } from '@/checkpointer'
+import { readConfig } from '@/config'
+import { openDb } from '@/db'
+import { ElicitationHub } from '@/elicitations'
+import { EventHub } from '@/events'
+import { RunEventStore } from '@/event-store'
+import { GateStore } from '@/gate-store'
+import { compileGooseGraph } from '@/graph/module'
+import { GoalStore } from '@/goal-store'
+import { TaskStore } from '@/task-store'
+import { GooseSupervisor } from '@/goose/supervisor'
+import { Observability } from '@/observability'
+import { SERVICE_NAME, httpApp } from '@/server'
+import type { AgentdStatus } from '@/server'
+import { SessionRegistry } from '@/session-registry'
 
 const STARTED_AT = Date.now()
 const SHUTDOWN_TIMEOUT_MS = 5_000
@@ -130,7 +130,7 @@ async function bootstrap(): Promise<void> {
   // 上一进程残留的 pending 一定无人回执（goose 随之退出），启动时统一作废
   const staleGates = gateStore.cancelPending()
 
-  // 计数器 + 结构化日志：单进程侧车，自己数一会儿就够了，不引 OTel
+  // 计数器仍是 Metrics。结构化事件只有一条路：event → childLogger → `AGENTD_EVENT` 单行 JSON
   const observability = new Observability()
 
   // 工具审批闸门：goose 的 `session/request_permission` 挂在这里等用户回执

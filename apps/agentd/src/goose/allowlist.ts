@@ -16,16 +16,23 @@
  * - `_goose/unstable/tools/permissions/set` —— 它会把 `never_allow` 改回 `always_allow`，
  *   等于给公开 HTTP 面开了一个「撤销硬禁用」的入口。
  *
- * 最后一条是 **agentd 内部专用**：`graph.ts` 的 `ensureHardDeny` 直接调用 ACP client，
+ * 最后一条是 **agentd 内部专用**：`graph/service/permissions.ts` 的 `syncHardDeny` 直接调用 ACP client，
  * 不经过 `/goose/invoke`。删除它时需要同步确认，不要让「设置页写工具权限」重新迁回透传面。
  *
  * 其余未列出的方法一律拒绝（fail-closed）：透传端点最怕变成万能代理。
  */
 
+/**
+ * 图编排也会调用的方法。名字只在这里定义，`graph/constant.ts` 导入，不另抄字符串。
+ */
+const ACP_SET_CONFIG = 'session/set_config_option'
+const ACP_PROMPT_SET = '_goose/unstable/session/system-prompt/set'
+const ACP_TOOLS_LIST = '_goose/unstable/tools/list'
+
 /** 允许透传的 ACP 方法（精确匹配）。 */
 const ALLOWED_GOOSE_METHODS: readonly string[] = [
   // 会话配置（温度 / 思考档 / provider / model 都在这条通道上）
-  'session/set_config_option',
+  ACP_SET_CONFIG,
   'session/set_mode',
   'session/load',
   'session/close',
@@ -50,8 +57,8 @@ const ALLOWED_GOOSE_METHODS: readonly string[] = [
   '_goose/unstable/session/extensions/add',
   '_goose/unstable/session/extensions/remove',
   // 系统提示与工具面
-  '_goose/unstable/session/system-prompt/set',
-  '_goose/unstable/tools/list',
+  ACP_PROMPT_SET,
+  ACP_TOOLS_LIST,
   // 诊断
   '_goose/unstable/diagnostics/get'
 ]
@@ -60,4 +67,10 @@ function isAllowedGooseMethod(method: string): boolean {
   return ALLOWED_GOOSE_METHODS.includes(method)
 }
 
-export { ALLOWED_GOOSE_METHODS, isAllowedGooseMethod }
+export {
+  ACP_PROMPT_SET,
+  ACP_SET_CONFIG,
+  ACP_TOOLS_LIST,
+  ALLOWED_GOOSE_METHODS,
+  isAllowedGooseMethod
+}

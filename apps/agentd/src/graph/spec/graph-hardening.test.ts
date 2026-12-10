@@ -11,9 +11,9 @@
 import { MemorySaver } from '@langchain/langgraph-checkpoint'
 import { describe, expect, it } from 'vitest'
 
-import { compileGooseGraph } from './graph'
-import type { GooseSupervisorPort } from './graph'
-import type { GooseAcpClient } from './goose/client'
+import type { GooseAcpClient } from '@/goose/client'
+import { compileGooseGraph } from '@/graph/module'
+import type { GooseSupervisorPort } from '@/graph/module'
 
 /** goose 会话里实际挂着的工具（含该禁的和不该禁的） */
 const SESSION_TOOLS = [
