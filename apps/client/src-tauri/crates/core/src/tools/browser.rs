@@ -25,11 +25,12 @@ pub const ACT: &str = "cogito_browser_act";
 pub const WAIT: &str = "cogito_browser_wait";
 pub const SCREENSHOT: &str = "cogito_browser_screenshot";
 pub const NETWORK: &str = "cogito_browser_network";
+pub const CONSOLE: &str = "cogito_browser_console";
 pub const INTERCEPT: &str = "cogito_browser_intercept";
 pub const DEVICE: &str = "cogito_browser_device";
 
-const NAMES: [&str; 10] = [
-    OPEN, CLOSE, TABS, READ, ACT, WAIT, SCREENSHOT, NETWORK, INTERCEPT, DEVICE,
+const NAMES: [&str; 11] = [
+    OPEN, CLOSE, TABS, READ, ACT, WAIT, SCREENSHOT, NETWORK, CONSOLE, INTERCEPT, DEVICE,
 ];
 
 /// `tab` 的公共属性：省略即当前活动标签页
@@ -188,6 +189,22 @@ pub fn specs() -> Vec<ToolSpec> {
                     "requestId": { "type": "string", "description": "列表里的 id；传了就返回这一条的请求体 / 响应体，而不是列表" },
                     "filter": { "type": "string", "description": "URL 子串过滤，例如 api/ 或某个域名" },
                     "limit": { "type": "integer", "minimum": 1, "description": "最多返回多少条，默认 200" }
+                }
+            }),
+        ),
+        spec(
+            CONSOLE,
+            "读取这个标签页的控制台输出与未捕获异常（最新的在前）。页面 JS 报错、console.error、资源加载失败的真实原因都在这里——比盯着 network 的状态码猜可靠得多。level 可只取 error / exception；回执里的 errorCount 一眼就能看出这页有没有报错。",
+            Effect::Read,
+            json!({
+                "type": "object",
+                "properties": {
+                    "tab": tab_property(),
+                    "level": {
+                        "type": "string",
+                        "description": "只看某一档：log / warning / error / info / debug / exception；省略返回全部"
+                    },
+                    "limit": { "type": "integer", "minimum": 1, "description": "最多返回多少条，默认 100，上限 300" }
                 }
             }),
         ),

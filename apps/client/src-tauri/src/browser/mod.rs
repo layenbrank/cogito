@@ -26,6 +26,7 @@ pub mod capture;
 pub mod cdp;
 pub mod cdp_events;
 pub mod command;
+pub mod console;
 pub mod emulate;
 pub mod endpoint;
 pub mod history_sync;

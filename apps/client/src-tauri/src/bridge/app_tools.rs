@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::browser::state::BrowserState;
-use crate::browser::{capture, emulate, intercept, lifecycle, network};
+use crate::browser::{capture, console, emulate, intercept, lifecycle, network};
 use crate::utils::agentd::{AgentdState};
 use crate::utils::terminal::{TerminalHub, resolve_agent_session_scoped};
 use cogito_core::tools::agents as agents_catalog;
@@ -30,6 +30,9 @@ const SUBAGENT_EVENT: &str = "agent://subagent-spawn";
 const DEFAULT_NETWORK_LIMIT: usize = 200;
 const MAX_NETWORK_LIMIT: usize = 500;
 
+/// console 默认 / 上限：一般只需看最近几十条，`error` 过滤后往往只剩几条
+const DEFAULT_CONSOLE_LIMIT: usize = 100;
+const MAX_CONSOLE_LIMIT: usize = 300;
 /// 名字是否归这里管（桥靠它决定「先试 app 工具，再落到数据库工具」）
 pub fn owns(name: &str) -> bool {
     browser_catalog::owns(name)
@@ -59,6 +62,7 @@ pub async fn call(
         browser_catalog::NETWORK => network_list(app, arguments).await,
         browser_catalog::INTERCEPT => intercept_rules(app, arguments).await,
         browser_catalog::DEVICE => device(app, arguments).await,
+        browser_catalog::CONSOLE => console_list(app, arguments).await,
         terminal_catalog::RUN => terminal_run(app, arguments, session).await,
         terminal_catalog::READ => terminal_read(app, arguments, session),
         terminal_catalog::WRITE => terminal_write(app, arguments, session),
@@ -420,6 +424,28 @@ async fn terminal_run(
         quiet_ms,
         timeout_ms,
     )
+/// 控制台输出与未捕获异常。
+///
+/// `errorCount` 单独给一个数：agent 常常只想知道「这页到底报没报错」，
+/// 不必先把几百条 log 读一遍。
+async fn console_list(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
+    let label = resolve_label(app, arguments).await?;
+    let level = text_arg(arguments, "level");
+    let limit = arguments
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+        .unwrap_or(DEFAULT_CONSOLE_LIMIT)
+        .clamp(1, MAX_CONSOLE_LIMIT);
+    let entries = console::list(&label, level, limit);
+    Ok(json!({
+        "tab": label,
+        "count": entries.len(),
+        "errorCount": console::error_count(&label),
+        "entries": entries
+    }))
+}
+
     .await?;
     remember_session_terminal(session, &run.id);
     let value =

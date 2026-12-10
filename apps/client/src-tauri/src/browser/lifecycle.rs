@@ -129,6 +129,7 @@ pub fn reconcile(app: &AppHandle, state: &BrowserState) {
         // 旁路订阅跟着旧视图一起没了：清掉，重新物化时再挂
         super::picker::forget(label);
         super::network::forget(label);
+        super::console::forget(label);
         super::history_sync::forget(label);
         super::toolbar_sync::forget(label);
         super::intercept::forget(label);
@@ -504,6 +505,8 @@ fn create_webview(
 /// 装齐一个 tab 的「旁路」：网络记录、同文档地址同步、前进后退灰态、元素拾取、label 标记。
 fn install_sidecars(app: &AppHandle, label: &str) {
     super::network::install(app, label);
+    // console 输出与未捕获异常：页面报错以前完全看不见，只能盯状态码猜
+    super::console::install(app, label);
     // SPA pushState / hash 不会触发 on_page_load，靠 CDP 同文档事件补地址栏
     super::history_sync::install(app, label);
     // 前进/后退灰态 + 实时 document.title（WebView2 原生事件）
@@ -650,6 +653,7 @@ pub fn close(app: &AppHandle, state: &BrowserState, label: &str) -> Result<(), S
     }
     // UUID label 虽不复用，仍清网络/拦截/设备/同文档/工具栏订阅，避免内存涨
     super::network::forget(&tab.label);
+    super::console::forget(&tab.label);
     super::history_sync::forget(&tab.label);
     super::toolbar_sync::forget(&tab.label);
     super::intercept::forget(&tab.label);
