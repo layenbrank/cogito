@@ -325,11 +325,41 @@ fn finish_with(
             image::load_from_memory(&bytes).map_err(|error| format!("解码截图失败：{error}"))?;
         (encode_png(&decoded)?, "image/png")
     };
-    Ok(json!({
+
+    let mut value = json!({
         "mimeType": mime,
         "base64": intercept::base64_encode(&encoded),
         "mode": mode
-    }))
+    });
+    // 只有「给模型/用户看的那张」才落盘：暂停占位帧（shrink=false）每让一次位都写一次，
+    // 纯属垃圾文件。
+    if shrink {
+        if let Some(path) = spill_screenshot(&encoded, mime) {
+            value["path"] = json!(path);
+        }
+    }
+    Ok(value)
+}
+
+/// 把截图同时落到 agent 缓存目录，回执里带上路径。
+///
+/// 为什么需要：MCP 侧已经会发 image content block，但下游客户端不一定认；
+/// 不认的时候模型只看到「已截取当前页面（image/jpeg，约 N 字节）」，等于没看到图。
+/// 落盘之后至少还有一条「拿到路径 → 直接读这张图」的路可走。
+///
+/// 目录放在缓存根下（不是某个会话子目录）：截图是跨会话的取证物，
+/// 由既有的 7 天保留策略统一回收，用户也能在「设置 → 诊断」里一键清空。
+fn spill_screenshot(bytes: &[u8], mime: &str) -> Option<String> {
+    let dir = crate::utils::agent_cache::agent_cache_root().join("screenshots");
+    std::fs::create_dir_all(&dir).ok()?;
+    let extension = if mime.contains("png") { "png" } else { "jpg" };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    let path = dir.join(format!("browser-{stamp}.{extension}"));
+    std::fs::write(&path, bytes).ok()?;
+    Some(path.to_string_lossy().to_string())
 }
 
 /// 采样点的亮度几乎一样：刚 show 出来的空白帧，或一张纯色图。
