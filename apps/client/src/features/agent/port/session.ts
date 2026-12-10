@@ -49,6 +49,7 @@ import type {
 import { humanizeRunError } from '@cogito/agent-runtime/agentd/run-error'
 import { pumpTurn, runTurn, TurnFailure } from '@cogito/agent-runtime/agentd/turn'
 import type { TurnCursor, TurnItem, TurnSyncInfo } from '@cogito/agent-runtime/agentd/turn'
+import type { AgentdMetricsPayload } from '@cogito/agent-runtime/agentd/runs'
 import type { ChatElicitationResponse, ChatStreamEvent, ChatToolApproval } from '@cogito/chat/ports'
 
 import {
@@ -69,6 +70,7 @@ import {
   forgetSentSystemText,
   rememberSentSystemText
 } from '@/features/agent/sent-system-text'
+import { recordRunMetrics } from '@/features/agent/run-metrics'
 import { pickWorkspaceCwd } from '@/features/agent/acp/workspace-cwd'
 import { buildCogitoMcpServer } from '@/features/agent/acp/mcp-profile'
 import { ensureToolEffects } from '@/features/agent/agent-tool-effects'
@@ -169,6 +171,51 @@ const READY_FALLBACK_POLL_MS = 1_000
 const sessionByThread = new Map<string, ThreadSession>()
 /** 每个 thread 的事件流序号（恢复订阅时用来续读） */
 const seqByThread = new Map<string, number>()
+
+/**
+ * 已写进 `agent_usage` 的 runID。
+ *
+ * 用量行以 runID 为唯一键，而同一条 `metrics` 会在断线重连时被补发一次；Rust 侧是纯
+ * INSERT（撞唯一索引会报错）。这里先挡一层；跨进程重启后的重复由写入失败兜底。
+ */
+const persistedUsageRuns = new Set<string>()
+
+function persistRunUsage(
+  metrics: { payload: AgentdMetricsPayload; runID: string | null },
+  sessionID: string | null,
+  providerID: string | null | undefined,
+  modelID: string | null | undefined
+): void {
+  const usage = metrics.payload.usage
+  const runID = metrics.runID
+  if (!usage || !runID || usage.totalTokens <= 0) return
+  if (persistedUsageRuns.has(runID)) return
+  persistedUsageRuns.add(runID)
+  // 有界：长开窗口不至于无限长；淘汰后重复写入由唯一索引挡下
+  while (persistedUsageRuns.size > 500) {
+    const oldest = persistedUsageRuns.values().next().value
+    if (oldest === undefined) break
+    persistedUsageRuns.delete(oldest)
+  }
+  void useAgentStore
+    .getState()
+    .toWriteUsage([
+      {
+        id: runID,
+        runID,
+        sessionID: sessionID ?? '',
+        providerID: providerID ?? null,
+        model: modelID ?? '',
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        totalTokens: usage.totalTokens,
+        createdAt: Date.now()
+      }
+    ])
+    .catch(function () {
+      // 唯一键冲突 = 已经记过；不打扰用户
+    })
+}
 
 /**
  * 审批票据与已拍板结果：与浏览器扩展共用同一份实现。
@@ -559,6 +606,10 @@ let lastThinkingEffort: string | null = null
  * 承诺与实际行为不对应。这里走 agentd 的白名单通道补一次，成功一次就不再写。
  */
 let autoCompactEnsured = false
+
+/** 允许用户调整的区间：太低会把刚建立的上下文立刻压掉，太高等于不压。 */
+const AUTO_COMPACT_RANGE = { min: 0.5, max: 0.95 } as const
+
 async function ensureGooseAutoCompact(): Promise<void> {
   if (autoCompactEnsured) return
   try {
@@ -579,6 +630,44 @@ async function ensureGooseAutoCompact(): Promise<void> {
     // 软参数：写不进去不影响这一轮，下一轮再试
     console.warn('[agent/session] 自动压缩阈值同步跳过:', error)
   }
+}
+
+/**
+ * 读 goose 当前的自动压缩阈值。
+ *
+ * 读不到（旧库 / goose 未就绪）返回 `null` —— UI 那时显示默认值，而不是编一个 0。
+ */
+async function readGooseAutoCompactThreshold(): Promise<number | null> {
+  try {
+    const current = await invokeGoose<{ value?: unknown } | null>(GOOSE_CONFIG_READ, {
+      key: CONFIG_AUTO_COMPACT_THRESHOLD,
+      isSecret: false
+    })
+    const raw = current?.value
+    const value = typeof raw === 'number' ? raw : Number(raw)
+    return Number.isFinite(value) && value > 0 && value <= 1 ? value : null
+  } catch (error) {
+    console.warn('[agent/session] 读取自动压缩阈值失败:', error)
+    return null
+  }
+}
+
+/**
+ * 写自动压缩阈值。
+ *
+ * 值落 goose 全局配置（不是本地偏好）：那是 goose 真正读的键，只写本地会出现
+ * 「界面改了、行为没变」。写成功后标记「已显式配置」，下一轮不必再补默认值。
+ */
+async function writeGooseAutoCompactThreshold(value: number): Promise<number> {
+  const next = Math.min(AUTO_COMPACT_RANGE.max, Math.max(AUTO_COMPACT_RANGE.min, Number(value)))
+  await waitGooseReady()
+  await invokeGoose(GOOSE_CONFIG_UPSERT, {
+    key: CONFIG_AUTO_COMPACT_THRESHOLD,
+    value: next,
+    isSecret: false
+  })
+  autoCompactEnsured = true
+  return next
 }
 
 /**
@@ -1137,6 +1226,12 @@ async function* runThreadPrompt(
         if (mapped) yield mapped
         continue
       }
+      if (item.kind === 'metrics') {
+        // 真实成本画像：只进侧栏，不进正文（也不是一条消息）
+        recordRunMetrics(key, item.payload)
+        persistRunUsage(item, record.sessionID, input.providerID, input.modelID)
+        continue
+      }
       yield { kind: 'stop', stopReason: item.stopReason }
     }
   } catch (error) {
@@ -1270,6 +1365,12 @@ async function* resumeThreadRun(
         if (mapped) yield mapped.event
         continue
       }
+      if (item.kind === 'metrics') {
+        recordRunMetrics(key, item.payload)
+        // 恢复路径的 provider/model 已不可知；会话与 runID 仍能把行写对
+        persistRunUsage(item, record.sessionID, null, null)
+        continue
+      }
       // 终态：恢复路径只补齐「这一轮已经结束」，不区分取消与正常结束
       yield { kind: 'finish', finishReason: item.stopReason, usage: {} }
       return
@@ -1316,6 +1417,7 @@ async function compactThreadSession(threadID: string): Promise<void> {
 }
 
 export {
+  AUTO_COMPACT_RANGE,
   applyGooseTemperature,
   applyGooseThinking,
   applyThinkingToOpenSessions,
@@ -1329,6 +1431,8 @@ export {
   hasThreadSession,
   humanizeRunError,
   readBuiltinMcpSwitches,
+  readGooseAutoCompactThreshold,
+  writeGooseAutoCompactThreshold,
   readGooseStatus,
   requestThreadElicitation,
   requestThreadPermission,

@@ -338,6 +338,10 @@ function buildBridgeModelPort(): ChatModelPort {
           yield toElicitationEvent(item.request)
           continue
         }
+        if (item.kind === 'metrics') {
+          // 成本画像只服务桌面端的上下文卡；扩展侧没有对应面板，直接丢弃
+          continue
+        }
         yield item.stopReason === 'cancelled'
           ? { kind: 'aborted', usage: {} }
           : { kind: 'finish', finishReason: 'end_turn', usage: {} }

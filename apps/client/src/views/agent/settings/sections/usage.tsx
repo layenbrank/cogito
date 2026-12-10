@@ -73,7 +73,7 @@ function UsageSection() {
       </div>
 
       <span className="text-xs text-muted-foreground">
-        {scopeLabel} · 每轮一次记录，来自 goose 返回的 token 用量
+        {scopeLabel} · 每轮一条，来自 goose 的用量账本（input/output 为上游真值，含缓存命中的输入）
       </span>
 
       {rows.length === 0 ? (
