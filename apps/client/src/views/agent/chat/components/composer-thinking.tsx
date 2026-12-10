@@ -161,8 +161,8 @@ function ComposerThinking() {
 
         {/* 与执行模式弹框的脚注同一位置同一字号：这里解释的是「你选的这档实际变成了什么」 */}
         <div className="border-border/70 mt-1 flex flex-col gap-1 border-t px-2 pt-2 pb-1">
-          <p className="text-muted-foreground/80 text-[11px] leading-snug">{dispatchNote}</p>
-          <p className="text-muted-foreground/80 text-[11px] leading-snug">
+          <p className="text-muted-foreground/80 text-xs leading-snug">{dispatchNote}</p>
+          <p className="text-muted-foreground/80 text-xs leading-snug">
             档位越高，回答前推演越多、也越慢；按模型保存，换模型互不影响。
           </p>
         </div>

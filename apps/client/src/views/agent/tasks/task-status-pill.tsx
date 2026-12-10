@@ -26,7 +26,7 @@ function TaskStatusPill(props: TaskStatusPillProps) {
   return (
     <span
       className={clsx(
-        'inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-[11px] font-medium whitespace-nowrap',
+        'inline-flex h-5 shrink-0 items-center rounded-full px-1.5 text-xs font-medium whitespace-nowrap',
         TONE_CLASS[props.tone],
         props.className
       )}>

@@ -152,7 +152,7 @@ function TaskRuns(props: TaskRunsProps) {
               {item.label}
               <span
                 className={clsx(
-                  'text-[11px] tabular-nums',
+                  'text-xs tabular-nums',
                   active ? 'text-muted-foreground' : 'opacity-70'
                 )}>
                 {count}

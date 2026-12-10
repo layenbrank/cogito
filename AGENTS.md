@@ -6,6 +6,8 @@
 - 设计 token 唯一源：`packages/design/src/styles/globals.css`；app 侧 `@source` 声明自己的源码
 - 新增组件走 registry：`pnpm --filter @cogito/design registry:add <items>`
 - chat 相关走 assistant-ui（`packages/chat` 提供端口契约与适配器）
+- **字号下限 12px**：最小字号用 `text-xs`（12px），不要写 `text-[10px]` / `text-[11px]` / `text-[9px]`
+  这类更小的字；徽标放不下 12px 时把自身高度提上去（`h-4` / `h-5`），不是把字缩小
 - 窗口装饰自绘：窗口一律 `decorations: false`，桌面壳走 `features/window-shell`（`ShellFrame` / `Caption` / `useShellSurface`；见 [client 组件文档](./docs/apps/client/components-api.md)）
 - 前端持久化：非密偏好走 Tauri Store（`features/persist`），密钥走 OS Keyring，领域实体仍 SQLite；见 [persist 分层](./docs/apps/client/persist.md)
 

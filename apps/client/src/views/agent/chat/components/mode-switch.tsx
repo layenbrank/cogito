@@ -131,10 +131,10 @@ function AgentModeSwitch() {
         {mode === 'goal' ? (
           <div className="border-border/70 mt-1 flex flex-col gap-1.5 border-t px-2 pt-2 pb-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground text-[11px] font-medium">
+              <span className="text-muted-foreground text-xs font-medium">
                 这条消息最多自动推进
               </span>
-              <span className="text-muted-foreground/60 text-[11px]">每条消息单独设置</span>
+              <span className="text-muted-foreground/60 text-xs">每条消息单独设置</span>
             </div>
             <div className="flex items-center gap-1">
               {GOAL_BUDGET_OPTIONS.map(function (option) {
@@ -164,7 +164,7 @@ function AgentModeSwitch() {
                 )
               })}
             </div>
-            <p className="text-muted-foreground/80 text-[11px] leading-snug">
+            <p className="text-muted-foreground/80 text-xs leading-snug">
               跑满即停并给出收尾总结；不会跨消息累加，下一条消息重新按这里的值算。
             </p>
           </div>

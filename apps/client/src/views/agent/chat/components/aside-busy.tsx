@@ -672,12 +672,12 @@ function CommandRow(props: {
         {props.command.workdir || props.command.background || isExternal ? (
           <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 ps-5.5 text-xs">
             {isExternal ? (
-              <span className="border-border bg-background/60 shrink-0 rounded-full border px-1.5 py-px text-[10px]">
+              <span className="border-border bg-background/60 shrink-0 rounded-full border px-1.5 py-px text-xs">
                 非面板终端
               </span>
             ) : null}
             {props.command.background ? (
-              <span className="border-border bg-background/60 shrink-0 rounded-full border px-1.5 py-px text-[10px]">
+              <span className="border-border bg-background/60 shrink-0 rounded-full border px-1.5 py-px text-xs">
                 后台
               </span>
             ) : null}

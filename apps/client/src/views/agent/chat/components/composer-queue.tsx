@@ -143,7 +143,7 @@ function QueueAttachmentBadge(props: { attachments: readonly QueueAttachment[] }
       title={title}
       className={cn(
         mono,
-        'text-foreground/40 flex shrink-0 items-center gap-1 text-[11px] leading-none'
+        'text-foreground/40 flex shrink-0 items-center gap-1 text-xs leading-none'
       )}>
       <Icon
         icon="lucide:paperclip"

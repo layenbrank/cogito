@@ -179,7 +179,7 @@ function ToolSurfaceBlock(props: { threadID: string }) {
         </span>
         {surface?.acpSessionID ? (
           <span
-            className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-[11px]"
+            className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-xs"
             title="与日志里的会话标识对应">
             {surface.acpSessionID}
           </span>

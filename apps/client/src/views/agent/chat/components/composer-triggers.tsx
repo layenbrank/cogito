@@ -719,7 +719,7 @@ function ComposerTriggerList(props: ComposerTriggerListProps) {
         </TooltipProvider>
       ) : null}
       {!isLoading && items.length > 0 && isMention ? (
-        <p className="text-muted-foreground border-border/60 border-t px-3 py-1.5 text-[11px]">
+        <p className="text-muted-foreground border-border/60 border-t px-3 py-1.5 text-xs">
           Tab 补全路径 · Enter 选为引用 · ↑↓ 切换
         </p>
       ) : null}

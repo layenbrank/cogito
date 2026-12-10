@@ -165,7 +165,7 @@ function WorkspaceMenu() {
                 }}>
                 <span className="min-w-0 flex-1 truncate">{item.title}</span>
                 {firstFolder ? (
-                  <span className="text-muted-foreground ml-auto shrink-0 truncate font-mono text-[11px]">
+                  <span className="text-muted-foreground ml-auto shrink-0 truncate font-mono text-xs">
                     {findBaseName(firstFolder.path)}
                   </span>
                 ) : null}
@@ -283,7 +283,7 @@ function GoalTurnControl() {
               size="sm"
               aria-label="继续推进目标"
               title="重置轮次并继续自动推进"
-              className="text-violet-700 hover:text-violet-800 dark:text-violet-300 h-5 shrink-0 gap-0.5 px-1 text-[11px]"
+              className="text-violet-700 hover:text-violet-800 dark:text-violet-300 h-5 shrink-0 gap-0.5 px-1 text-xs"
               onClick={function () {
                 // 恢复只改状态：续跑轮次由 agentd 自己发（以前是这里拼一段提示再开隐藏轮，
                 // 那套正文标记判定已经废弃，两边都发会双驱）
@@ -334,7 +334,7 @@ function GoalTurnControl() {
           {/* Label 是 base-ui GroupLabel：脱离 Group / RadioGroup 会抛 MenuGroupContext is missing (#31) */}
           <DropdownMenuGroup>
             <DropdownMenuLabel>目标推进轮次</DropdownMenuLabel>
-            <p className="text-muted-foreground px-2 pb-1 text-[11px] leading-snug">
+            <p className="text-muted-foreground px-2 pb-1 text-xs leading-snug">
               每次发送单独设置：这条任务最多自动推进几轮，跑满即停并给出收尾总结。
             </p>
             {GOAL_BUDGET_OPTIONS.map(function (option) {
@@ -357,7 +357,7 @@ function GoalTurnControl() {
                     <span className="text-[13px]">
                       {option} 轮{option === 6 ? '（默认）' : ''}
                     </span>
-                    <span className="text-muted-foreground text-[11px]">
+                    <span className="text-muted-foreground text-xs">
                       {option === 3
                         ? '小改动 / 单点验证'
                         : option === 6
@@ -390,7 +390,7 @@ function GoalTurnControl() {
         {label}
       </span>
       {progress ? (
-        <span className="text-muted-foreground text-[11px] tabular-nums">{progress}</span>
+        <span className="text-muted-foreground text-xs tabular-nums">{progress}</span>
       ) : null}
       <Button
         type="button"
