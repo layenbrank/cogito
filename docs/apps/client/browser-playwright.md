@@ -168,10 +168,11 @@ require(path.join(packageRoot, 'browsers.json'))    // 下载浏览器的注册�
 Node 原生错误 —— 原生报的是 `Cannot find module`）。早期用 `Module._load` 钩子改写的方案
 在这里**拦不到**，因为请求根本没走 Node 的 `require`。
 
-所以在**构建期**解决：`apps/agentd/rolldown.config.ts` 里一个 `transform` 插件，只对
+所以在**构建期**解决：`apps/agentd/vite.config.ts` 里一个 `transform` 插件，只对
 `playwright-core` 的模块，把上面两处 `require(<p>.join(packageRoot, "*.json"))` 换成内联
 对象字面量（`<p>` 用 `[\w$.]+` 覆盖 `path` / `node_path` / `import_path8.default` 等重命名），
-运行期不再碰磁盘。
+运行期不再碰磁盘。换 Vite 后插件原样保留（SSR transform 阶段同样生效，实测产物里两处
+require 已被内联）。
 
 约束：
 

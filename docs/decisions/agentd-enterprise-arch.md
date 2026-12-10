@@ -390,3 +390,27 @@ Select-String -Path src\*.ts,src\**\*.ts -Pattern '\bcreate[A-Z]\w*' -AllMatches
 
 
 
+
+## D19 构建换成 Vite 8 + `@/*` 别名（用户决策）
+
+- **背景**：`rolldown.config.ts` 只能手写 `resolve.alias`，而 `tsconfig` 的 `paths` 不参与打包；
+  agentd 又没有 vite/vitest 配置，`vitest.workspace.ts` 的 `**/*/vite.config.{ts,mts}` 匹配不到它 ——
+  别名要在「tsc / 打包 / 单测」三处各写一遍，且随时可能漂移。同时仓库其它 app 早已统一 Vite。
+- **选定**：`vite.config.ts`（Vite 8，底层就是 Rolldown）+ `tsconfig.paths` 一处声明
+  `@/* → src/*`，`resolve.tsconfigPaths: true` 让打包与 vitest 都读同一份；`src/**` 的存量相对导入
+  一次性改写成 `@/...`。
+- 候选项：① 只给 rolldown 加 `resolve.alias`（别名仍要写两份）；② 换 Vite 但保留相对导入；
+  ③ 换 Vite + 全量改写（选定）。
+- **必须先验证的三条 SEA 约束**（迁移前已用产物实测）：
+  1. `ssr.noExternal: true` —— 否则依赖被外部化成 `require('playwright-core')`，SEA 里没有
+     `node_modules`，启动即崩；
+  2. `format: 'cjs'` + `codeSplitting: false` —— SEA 只注入单个 `main.cjs`；
+  3. `inlinePlaywrightJson()` 插件原样可用：Vite 的 SSR transform 阶段同样对 `playwright-core`
+     生效，产物里只剩 `lib` / `bin` / `.local-browsers` / `cli.js` 四处**故意不动**的 join。
+- **实测对比**（同一台机器，同一入口）：rolldown 1.23 s / 10,208.77 kB；Vite 1.21 s / 10,192.07 kB。
+  两者 `node dist/main.cjs --version`、真进程 `AGENTD_READY` + `/health`、`--experimental-sea-config`
+  出 blob 全部通过，故换构建不改变运行时行为。
+- **边界**：`scripts/*.ts`（`node --experimental-strip-types` 直跑）**不受别名影响** —— Node 不认识
+  `@/`，跨这一层仍写相对路径（现只有 `migrate-fresh.ts` 引 `../src/db.ts`，而 `db.ts` 只依赖
+  node 内建，安全）。`scripts/build-sea.ts` 的 bundle 步骤改为 `vite build`。
+- 状态：**已完成**（type-check + lint + 50 files / 303 tests + 产物冒烟全绿）。
