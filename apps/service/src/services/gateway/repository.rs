@@ -16,6 +16,11 @@ pub struct UsageInput {
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
     pub total_tokens: i64,
+    /// 缓存命中/未命中的输入 token；`None` = 上游未上报
+    pub cache_hit_tokens: Option<i64>,
+    pub cache_miss_tokens: Option<i64>,
+    /// 思考 token；`None` = 上游未上报
+    pub reasoning_tokens: Option<i64>,
     pub status: String,
     pub latency_ms: i64,
 }
@@ -35,6 +40,9 @@ pub async fn record_usage(
         prompt_tokens: Set(input.prompt_tokens),
         completion_tokens: Set(input.completion_tokens),
         total_tokens: Set(input.total_tokens),
+        cache_hit_tokens: Set(input.cache_hit_tokens),
+        cache_miss_tokens: Set(input.cache_miss_tokens),
+        reasoning_tokens: Set(input.reasoning_tokens),
         status: Set(input.status.clone()),
         latency_ms: Set(input.latency_ms),
         created_at: Set(Utc::now().fixed_offset()),

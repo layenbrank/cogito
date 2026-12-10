@@ -1463,27 +1463,30 @@ async fn record_completion(
     redis: &RedisPool,
     config: &Configure,
     meta: &CompletionMeta,
-    usage: Option<(i64, i64, i64)>,
+    usage: Option<TokenUsage>,
     status: &str,
     latency_ms: i64,
     ip: Option<String>,
 ) {
-    let (prompt, completion, total) = usage.unwrap_or((0, 0, 0));
+    let usage = usage.unwrap_or_default();
     let input = UsageInput {
         tenant_id: meta.tenant_id,
         user_id: meta.user_id,
         provider_id: meta.provider_id,
         model_id: meta.model_id,
-        prompt_tokens: prompt,
-        completion_tokens: completion,
-        total_tokens: total,
+        prompt_tokens: usage.prompt,
+        completion_tokens: usage.completion,
+        total_tokens: usage.total,
+        cache_hit_tokens: usage.cache_hit,
+        cache_miss_tokens: usage.cache_miss,
+        reasoning_tokens: usage.reasoning,
         status: status.to_string(),
         latency_ms,
     };
 
-    persist(db, config, meta, &input, status, total, ip).await;
+    persist(db, config, meta, &input, status, usage.total, ip).await;
 
-    let _ = crate::services::gateway::quota::add_tokens(redis, &meta.quota_key, total).await;
+    let _ = crate::services::gateway::quota::add_tokens(redis, &meta.quota_key, usage.total).await;
 }
 
 /// 用量与审计在同一段作用域里落下：要么都成，要么都不成（不留半截记录）。
@@ -1536,6 +1539,20 @@ async fn persist(
     }
 }
 
+/// 一次上游调用的 token 账。
+///
+/// `cache_hit` / `cache_miss` / `reasoning` 是 `Option`：并非所有供应商都回这几个字段，
+/// **null 表示「上游没给」，不能用 0 冒充** —— 否则缓存命中率会被未上报的请求拉低。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TokenUsage {
+    prompt: i64,
+    completion: i64,
+    total: i64,
+    cache_hit: Option<i64>,
+    cache_miss: Option<i64>,
+    reasoning: Option<i64>,
+}
+
 struct Record {
     meta: CompletionMeta,
     db: Arc<Storage>,
@@ -1544,7 +1561,7 @@ struct Record {
     ip: Option<String>,
     started: Instant,
     buffer: String,
-    usage: Option<(i64, i64, i64)>,
+    usage: Option<TokenUsage>,
     failed: bool,
 }
 
@@ -1617,14 +1634,29 @@ fn sse_stream(
     )
 }
 
-fn parse_usage_json(u: &Value) -> (i64, i64, i64) {
-    (
-        u.get("prompt_tokens").and_then(|x| x.as_i64()).unwrap_or(0),
-        u.get("completion_tokens")
-            .and_then(|x| x.as_i64())
-            .unwrap_or(0),
-        u.get("total_tokens").and_then(|x| x.as_i64()).unwrap_or(0),
-    )
+fn parse_usage_json(u: &Value) -> TokenUsage {
+    let prompt = to_i64(u.get("prompt_tokens"));
+    let cache_hit = u.get("prompt_cache_hit_tokens").and_then(Value::as_i64);
+    // 上游只给 hit 时，未命中部分可以确定地推出来；两者都没给就留 null（未上报）
+    let cache_miss = u
+        .get("prompt_cache_miss_tokens")
+        .and_then(Value::as_i64)
+        .or_else(|| cache_hit.map(|hit| (prompt - hit).max(0)));
+    TokenUsage {
+        prompt,
+        completion: to_i64(u.get("completion_tokens")),
+        total: to_i64(u.get("total_tokens")),
+        cache_hit,
+        cache_miss,
+        reasoning: u
+            .get("completion_tokens_details")
+            .and_then(|details| details.get("reasoning_tokens"))
+            .and_then(Value::as_i64),
+    }
+}
+
+fn to_i64(value: Option<&Value>) -> i64 {
+    value.and_then(Value::as_i64).unwrap_or(0)
 }
 
 // ---- 转换 ----
@@ -1668,6 +1700,9 @@ fn usage_to_r(m: gateway_usage::Model) -> UsageR {
         prompt_tokens: m.prompt_tokens,
         completion_tokens: m.completion_tokens,
         total_tokens: m.total_tokens,
+        cache_hit_tokens: m.cache_hit_tokens,
+        cache_miss_tokens: m.cache_miss_tokens,
+        reasoning_tokens: m.reasoning_tokens,
         status: m.status,
         latency_ms: m.latency_ms,
         created_at: m.created_at.timestamp_millis(),
@@ -1737,6 +1772,50 @@ mod tests {
 
     fn bad_param(err: GatewayError) -> bool {
         matches!(err, GatewayError::BadParam(_))
+    }
+
+    #[test]
+    fn usage_reports_cache_and_reasoning_tokens_when_upstream_provides_them() {
+        let usage = parse_usage_json(&serde_json::json!({
+            "prompt_tokens": 1200,
+            "completion_tokens": 300,
+            "total_tokens": 1500,
+            "prompt_cache_hit_tokens": 1024,
+            "prompt_cache_miss_tokens": 176,
+            "completion_tokens_details": { "reasoning_tokens": 240 }
+        }));
+        assert_eq!(usage.prompt, 1200);
+        assert_eq!(usage.completion, 300);
+        assert_eq!(usage.total, 1500);
+        assert_eq!(usage.cache_hit, Some(1024));
+        assert_eq!(usage.cache_miss, Some(176));
+        assert_eq!(usage.reasoning, Some(240));
+    }
+
+    #[test]
+    fn usage_derives_cache_miss_only_when_hit_is_reported() {
+        let derived = parse_usage_json(&serde_json::json!({
+            "prompt_tokens": 1000,
+            "prompt_cache_hit_tokens": 900
+        }));
+        assert_eq!(derived.cache_hit, Some(900));
+        assert_eq!(derived.cache_miss, Some(100));
+
+        // 两者都没给：保持 null，不能把「未上报」写成 0
+        let unknown = parse_usage_json(&serde_json::json!({ "prompt_tokens": 10 }));
+        assert_eq!(unknown.cache_hit, None);
+        assert_eq!(unknown.cache_miss, None);
+        assert_eq!(unknown.reasoning, None);
+    }
+
+    #[test]
+    fn usage_tolerates_cache_hit_greater_than_prompt() {
+        // 上游字段偶发不一致时不能出现负的未命中数
+        let usage = parse_usage_json(&serde_json::json!({
+            "prompt_tokens": 100,
+            "prompt_cache_hit_tokens": 120
+        }));
+        assert_eq!(usage.cache_miss, Some(0));
     }
 
     #[test]

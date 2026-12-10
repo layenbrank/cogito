@@ -706,6 +706,10 @@ impl MigrationTrait for Migration {
                     .col(big_integer(GatewayUsage::PromptTokens).default(0))
                     .col(big_integer(GatewayUsage::CompletionTokens).default(0))
                     .col(big_integer(GatewayUsage::TotalTokens).default(0))
+                    // 缓存/推理 token：null 表示上游未上报（不是 0）
+                    .col(big_integer(GatewayUsage::CacheHitTokens).null())
+                    .col(big_integer(GatewayUsage::CacheMissTokens).null())
+                    .col(big_integer(GatewayUsage::ReasoningTokens).null())
                     .col(text(GatewayUsage::Status))
                     .col(big_integer(GatewayUsage::LatencyMs).default(0))
                     .col(timestamp_with_time_zone(GatewayUsage::CreatedAt))
@@ -2371,6 +2375,12 @@ enum GatewayUsage {
     CompletionTokens,
     #[sea_orm(iden = "totalTokens")]
     TotalTokens,
+    #[sea_orm(iden = "cacheHitTokens")]
+    CacheHitTokens,
+    #[sea_orm(iden = "cacheMissTokens")]
+    CacheMissTokens,
+    #[sea_orm(iden = "reasoningTokens")]
+    ReasoningTokens,
     Status,
     #[sea_orm(iden = "latencyMs")]
     LatencyMs,

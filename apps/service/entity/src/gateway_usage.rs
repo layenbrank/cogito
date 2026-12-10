@@ -21,6 +21,17 @@ pub struct Model {
     pub completion_tokens: i64,
     #[sea_orm(column_name = "totalTokens")]
     pub total_tokens: i64,
+    /// 缓存命中的输入 token（上游 `usage.prompt_cache_hit_tokens`）。
+    ///
+    /// `None` = **上游没有上报**，不能拿 0 冒充：否则缓存命中率会被未上报的请求拉低。
+    #[sea_orm(column_name = "cacheHitTokens", nullable)]
+    pub cache_hit_tokens: Option<i64>,
+    /// 缓存未命中的输入 token（上游 `usage.prompt_cache_miss_tokens`；缺省时由 prompt - hit 推出）
+    #[sea_orm(column_name = "cacheMissTokens", nullable)]
+    pub cache_miss_tokens: Option<i64>,
+    /// 思考 token（上游 `usage.completion_tokens_details.reasoning_tokens`）
+    #[sea_orm(column_name = "reasoningTokens", nullable)]
+    pub reasoning_tokens: Option<i64>,
     /// OK / QUOTA / UPSTREAM / ERROR
     #[sea_orm(column_type = "Text")]
     pub status: String,

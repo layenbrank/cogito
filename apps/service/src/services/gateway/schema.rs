@@ -259,6 +259,11 @@ pub struct UsageR {
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
     pub total_tokens: i64,
+    /// 缓存命中/未命中的输入 token；null = 上游未上报（不是 0）
+    pub cache_hit_tokens: Option<i64>,
+    pub cache_miss_tokens: Option<i64>,
+    /// 思考 token；null = 上游未上报
+    pub reasoning_tokens: Option<i64>,
     pub status: String,
     pub latency_ms: i64,
     #[serde(rename = "createdAt")]

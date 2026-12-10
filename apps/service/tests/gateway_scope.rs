@@ -323,6 +323,9 @@ fn usage_input(tenant: Option<Uuid>, user: UserId, fixture: &Fixture) -> UsageIn
         prompt_tokens: 10,
         completion_tokens: 5,
         total_tokens: 15,
+        cache_hit_tokens: None,
+        cache_miss_tokens: None,
+        reasoning_tokens: None,
         status: "SUCCESS".to_owned(),
         latency_ms: 12,
     }
