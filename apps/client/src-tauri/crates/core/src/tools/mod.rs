@@ -1,6 +1,6 @@
 //! Agent 本地工具面（`cogito_*`）：目录与实现只在这里定义一次。
 //!
-//! 两条消费者：app 内 loopback 桥（`bridge::http`，`cogito-mcp` 经它调用）与
+//! 两条消费者：app 内 loopback 桥（`bridge::controller::tool`，`cogito-mcp` 经它调用）与
 //! 前端审批/标签（按名字判断效果）。加工具只改本模块，桥与侧车都自动跟上。
 //!
 //! 边界：写工具必须由 app 侧执行（保持「app 是数据库唯一写者」）；Agent 的文件写入
@@ -112,6 +112,18 @@ pub async fn call(db: &DatabaseConnection, name: &str, arguments: &Value) -> Res
     result
 }
 
+/// 这个名字要宿主窗口才能执行（浏览器 / 终端 / 子 agent / 目标 / 任务）。
+///
+/// `dispatch` 只回报错。真正执行在 app 侧 `bridge::service::tools::owns`，两边必须是同一集合。
+#[must_use]
+pub fn is_host_tool(name: &str) -> bool {
+    browser::owns(name)
+        || terminal::owns(name)
+        || agents::owns(name)
+        || goal::owns(name)
+        || tasks::owns(name)
+}
+
 /// 真正的分发表：加工具只改这里（以及各实现模块的 `spec` / `owns`）。
 async fn dispatch(db: &DatabaseConnection, name: &str, arguments: &Value) -> Result<Value, String> {
     if name == calendar::NAME {
@@ -126,7 +138,7 @@ async fn dispatch(db: &DatabaseConnection, name: &str, arguments: &Value) -> Res
     if code::owns(name) {
         return code::call(db, name, arguments).await;
     }
-    if browser::owns(name) || terminal::owns(name) || agents::owns(name) || goal::owns(name) || tasks::owns(name) {
+    if is_host_tool(name) {
         // 浏览器工具要访问 webview、终端工具要访问 PTY 会话、子 agent 要把活派给
         // 渲染进程（ACP 连接在那边）、目标状态要调 agentd，都只能由 app 侧执行；
         // 走到这里说明桥没有拦截（例如直接调 `tools::call` 的单测），
@@ -241,5 +253,37 @@ mod tests {
         assert_eq!(rows[0].tool_name, "cogito_nope");
         assert!(!rows[0].ok);
         assert_eq!(rows[0].effect, "unknown");
+    }
+
+    fn spec_names(specs: Vec<ToolSpec>) -> Vec<String> {
+        let mut names = Vec::with_capacity(specs.len());
+        for spec in specs {
+            names.push(spec.name);
+        }
+        names
+    }
+
+    /// `dispatch` 的宿主分支就是这五个模块。app 侧 `owns` 必须与它对齐。
+    #[test]
+    fn host_tool_names_match_the_host_modules() {
+        let mut expected = Vec::new();
+        expected.extend(spec_names(browser::specs()));
+        expected.extend(spec_names(terminal::specs()));
+        expected.extend(spec_names(agents::specs()));
+        expected.extend(spec_names(goal::specs()));
+        expected.extend(spec_names(tasks::specs()));
+        expected.sort();
+
+        let mut host = Vec::new();
+        for spec in catalog() {
+            if is_host_tool(&spec.name) {
+                host.push(spec.name);
+            }
+        }
+        host.sort();
+        assert_eq!(host, expected);
+        assert!(!is_host_tool(calendar::NAME));
+        assert!(!is_host_tool(workspace::WRITE));
+        assert!(!is_host_tool("cogito_nope"));
     }
 }

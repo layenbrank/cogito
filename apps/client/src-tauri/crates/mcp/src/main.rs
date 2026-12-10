@@ -29,9 +29,9 @@ use rmcp::{
 };
 use serde_json::{Value, json};
 
-/// 与 `bridge::http::TOKEN_HEADER` 对齐。
+/// 与 `bridge::constant::TOKEN_HEADER` 对齐。
 const TOKEN_HEADER: &str = "x-bridge-token";
-/// 与 `bridge::http::SESSION_HEADER` 对齐。
+/// 与 `bridge::constant::SESSION_HEADER` 对齐。
 const SESSION_HEADER: &str = "x-cogito-session";
 const BRIDGE_URL_ENV: &str = "COGITO_BRIDGE_URL";
 const BRIDGE_TOKEN_FILE_ENV: &str = "COGITO_BRIDGE_TOKEN_FILE";

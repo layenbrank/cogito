@@ -256,7 +256,7 @@ pub async fn browser_agent_read(
         "limit": limit.unwrap_or(60).clamp(1, 200),
         "maxChars": max_chars.unwrap_or(8000).clamp(200, 200_000),
     });
-    crate::bridge::app_tools::forward_to_page_host(
+    crate::bridge::service::tools::forward_to_page_host(
         &app,
         cogito_core::tools::browser::READ,
         &arguments,
@@ -293,7 +293,7 @@ pub async fn browser_agent_act(
         "selector": selector,
         "value": value,
     });
-    crate::bridge::app_tools::forward_to_page_host(
+    crate::bridge::service::tools::forward_to_page_host(
         &app,
         cogito_core::tools::browser::ACT,
         &arguments,

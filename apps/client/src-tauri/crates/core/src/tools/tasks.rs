@@ -5,7 +5,7 @@
 //! - 清单写在正文里（Markdown）既不可校验也不可勾选，长任务中途就丢了；
 //! - 工具调用是唯一能让 agentd 在轮内更新状态、并在下一轮注入系统提示的入口。
 //!
-//! 实现不在 core：要调 agentd 的 `/threads/:id/tasks`，只能在 app 侧（`bridge::app_tools`）。
+//! 实现不在 core：要调 agentd 的 `/threads/:id/tasks`，只能在 app 侧（`bridge::service::tools`）。
 //!
 //! **effect 刻意标成 `Read`**：它只改 agentd 的任务状态，不触碰用户文件；
 //! 标成 Write 会让「勾一个待办」也弹审批，且计划模式（只读工具面）就没法写计划了。

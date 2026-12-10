@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::browser::state::BrowserState;
 use crate::browser::{capture, console, emulate, intercept, lifecycle, network};
-use crate::utils::agentd::{AgentdState};
+use crate::utils::agentd::AgentdState;
 use crate::utils::terminal::{TerminalHub, resolve_agent_session_scoped};
 use cogito_core::tools::agents as agents_catalog;
 use cogito_core::tools::browser as browser_catalog;
@@ -34,7 +34,9 @@ const MAX_NETWORK_LIMIT: usize = 500;
 const DEFAULT_CONSOLE_LIMIT: usize = 100;
 const MAX_CONSOLE_LIMIT: usize = 300;
 
-/// 名字是否归这里管（桥靠它决定「先试 app 工具，再落到数据库工具」）
+/// 名字是否归这里管（桥靠它决定「先试 app 工具，再落到数据库工具」）。
+///
+/// 必须与 `cogito_core::tools::is_host_tool` 是同一集合。
 pub fn owns(name: &str) -> bool {
     browser_catalog::owns(name)
         || terminal_catalog::owns(name)
@@ -110,8 +112,11 @@ fn remember_session_terminal(session: Option<&str>, id: &str) {
     let Some(session) = session.map(str::trim).filter(|value| !value.is_empty()) else {
         return;
     };
-    if let Ok(mut map) = last_terminals().lock() {
-        map.insert(session.to_string(), id.to_string());
+    match last_terminals().lock() {
+        Ok(mut map) => {
+            map.insert(session.to_string(), id.to_string());
+        }
+        Err(error) => log::warn!("终端会话表锁已污染，跳过记录: {error}"),
     }
 }
 
@@ -120,7 +125,13 @@ fn find_session_terminal(session: Option<&str>) -> Option<String> {
     if session.is_empty() {
         return None;
     }
-    last_terminals().lock().ok()?.get(session).cloned()
+    match last_terminals().lock() {
+        Ok(map) => map.get(session).cloned(),
+        Err(error) => {
+            log::warn!("终端会话表锁已污染，按没有记录处理: {error}");
+            None
+        }
+    }
 }
 
 /// 单次 `cogito_terminal_run` 回给模型的输出上限（字符）。
@@ -147,7 +158,10 @@ fn decorate_terminal_output(mut value: Value, with_cwd: bool, max_chars: Option<
     let total_chars = raw_output.chars().count();
     let (output, truncated) = match max_chars {
         Some(limit) if total_chars > limit => (
-            raw_output.chars().skip(total_chars - limit).collect::<String>(),
+            raw_output
+                .chars()
+                .skip(total_chars - limit)
+                .collect::<String>(),
             true,
         ),
         _ => (raw_output, false),
@@ -330,7 +344,7 @@ pub(crate) async fn forward_to_page_host(
         object.insert("tab".into(), json!(label));
     }
 
-    let response = super::agent::client()
+    let response = super::proxy_client()
         .post(format!(
             "{}/browser/call",
             endpoint.base_url.trim_end_matches('/')
@@ -347,10 +361,15 @@ pub(crate) async fn forward_to_page_host(
         .map_err(|error| format!("请求 agentd 页面服务失败：{error}"))?;
 
     let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-    let parsed: Value = serde_json::from_str(&body).map_err(|error| {
-        format!("agentd 页面服务返回了非 JSON（HTTP {status}）：{error}")
-    })?;
+    let body = match response.text().await {
+        Ok(text) => text,
+        Err(error) => {
+            log::warn!("读取 agentd 页面服务响应失败：{error}");
+            String::new()
+        }
+    };
+    let parsed: Value = serde_json::from_str(&body)
+        .map_err(|error| format!("agentd 页面服务返回了非 JSON（HTTP {status}）：{error}"))?;
     match parsed.get("ok").and_then(Value::as_bool) {
         Some(true) => Ok(parsed.get("value").cloned().unwrap_or(Value::Null)),
         Some(false) => Err(parsed
@@ -721,7 +740,7 @@ async fn agent_wait(arguments: &Value) -> Result<Value, String> {
                     "status": "unknown",
                     "waitedMs": started.elapsed().as_millis() as u64,
                     "hint": "没有这个 jobID：可能拼错，或任务板在进程重启后清空"
-                }))
+                }));
             }
         };
         let active = matches!(
@@ -770,7 +789,7 @@ fn agent_result(arguments: &Value) -> Result<Value, String> {
                 "jobID": job_id,
                 "status": "unknown",
                 "hint": "没有这个 jobID：可能拼错，或任务板在进程重启后清空"
-            }))
+            }));
         }
     };
     Ok(json!({
@@ -810,7 +829,7 @@ fn session_thread_id(session: Option<&str>) -> Result<String, String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "状态工具缺少会话绑定：只能由 agent 会话调用".to_string())?;
-    let thread = raw.strip_prefix("goose-acp:").unwrap_or(raw).trim();
+    let thread = super::session_thread_key(raw);
     if thread.is_empty() {
         return Err("状态工具的会话绑定为空".to_string());
     }
@@ -1033,7 +1052,7 @@ async fn plan_write(
 }
 
 #[cfg(test)]
-mod tests {
+mod spec {
     use super::*;
 
     #[test]
@@ -1098,8 +1117,14 @@ mod tests {
         // 定位头始终在，正文只保留末尾 4 个字符
         assert!(output.starts_with("[terminal id=agent:D:\\\\work"));
         assert!(output.ends_with("TAIL"));
-        assert_eq!(decorated.get("truncated").and_then(Value::as_bool), Some(true));
-        assert_eq!(decorated.get("outputChars").and_then(Value::as_u64), Some(24));
+        assert_eq!(
+            decorated.get("truncated").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            decorated.get("outputChars").and_then(Value::as_u64),
+            Some(24)
+        );
         assert!(decorated.get("hint").and_then(Value::as_str).is_some());
     }
 
@@ -1110,5 +1135,22 @@ mod tests {
         assert_eq!(session_thread_id(Some("th-2")).unwrap(), "th-2");
         assert!(session_thread_id(None).is_err());
         assert!(session_thread_id(Some("goose-acp:   ")).is_err());
+    }
+
+    /// 宿主工具名与 `dispatch` 的宿主分支是同一集合（core 不能反过来依赖 tauri）。
+    #[test]
+    fn owns_matches_host_tool_dispatch_set() {
+        let specs = cogito_core::tools::catalog();
+        assert!(specs.len() > 5, "工具目录不该是空的");
+        for spec in &specs {
+            assert_eq!(
+                owns(&spec.name),
+                cogito_core::tools::is_host_tool(&spec.name),
+                "{} 在 app 与 dispatch 的宿主集合不一致",
+                spec.name
+            );
+        }
+        assert!(!owns("cogito_nope"));
+        assert!(!cogito_core::tools::is_host_tool("cogito_nope"));
     }
 }

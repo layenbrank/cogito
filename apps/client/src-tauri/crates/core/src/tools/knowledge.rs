@@ -391,7 +391,8 @@ async fn read_wiki(db: &DatabaseConnection, arguments: &Value) -> Result<Value, 
         .clamp(1, HARD_MAX_CHARS);
 
     if let Some(path) = arguments.get("path").and_then(Value::as_str) {
-        let space_id = resolve_space_id(db, arguments.get("spaceId").and_then(Value::as_str)).await?;
+        let space_id =
+            resolve_space_id(db, arguments.get("spaceId").and_then(Value::as_str)).await?;
         let docs = Service::toListDocs(db, Some(&space_id))
             .await
             .map_err(|error| error.to_string())?;
@@ -788,11 +789,9 @@ async fn write_doc(db: &DatabaseConnection, arguments: &Value) -> Result<Value, 
         .and_then(Value::as_str)
         .unwrap_or("agent");
 
-    let staged = Service::toWriteStaging(
-        db, &space_id, session, name, content, page_type, title,
-    )
-    .await
-    .map_err(|error| error.to_string())?;
+    let staged = Service::toWriteStaging(db, &space_id, session, name, content, page_type, title)
+        .await
+        .map_err(|error| error.to_string())?;
     Ok(json!({
         "spaceId": staged.space_id,
         "stagingPath": staged.path,
@@ -833,7 +832,10 @@ fn parse_wikilinks(content: &str) -> Vec<String> {
 }
 
 /// spaceId 缺省时：仅有一个库则用它，否则要求显式传入（不再回落 slug=`default`）。
-async fn resolve_space_id(db: &DatabaseConnection, space_id: Option<&str>) -> Result<String, String> {
+async fn resolve_space_id(
+    db: &DatabaseConnection,
+    space_id: Option<&str>,
+) -> Result<String, String> {
     if let Some(space_id) = space_id.map(str::trim).filter(|value| !value.is_empty()) {
         return Ok(space_id.to_string());
     }
@@ -855,9 +857,15 @@ pub async fn publish(
     mode: crate::knowledge::PublishMode,
 ) -> Result<doc_schema::Model, String> {
     use crate::dict::knowledge_doc_source;
-    Service::toPublish(db, space_id, staging_path, mode, knowledge_doc_source::AGENT)
-        .await
-        .map_err(|error| error.to_string())
+    Service::toPublish(
+        db,
+        space_id,
+        staging_path,
+        mode,
+        knowledge_doc_source::AGENT,
+    )
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -895,7 +903,10 @@ mod tests {
         let (conn, _root) = setup("spaces").await;
         let db = conn.as_ref();
         let value = call(db, LIST_SPACES, &json!({})).await.expect("列库");
-        let spaces = value.get("spaces").and_then(Value::as_array).expect("spaces");
+        let spaces = value
+            .get("spaces")
+            .and_then(Value::as_array)
+            .expect("spaces");
         assert_eq!(spaces.len(), 1);
         assert_eq!(spaces[0]["slug"], "default");
         assert_eq!(spaces[0]["docCount"], 0);
@@ -949,9 +960,14 @@ mod tests {
         assert_eq!(written["status"], "staged");
 
         let staged_path = written["stagingPath"].as_str().expect("stagingPath");
-        let published = publish(db, &space_id, staged_path, crate::knowledge::PublishMode::Replace)
-            .await
-            .expect("发布");
+        let published = publish(
+            db,
+            &space_id,
+            staged_path,
+            crate::knowledge::PublishMode::Replace,
+        )
+        .await
+        .expect("发布");
         assert_eq!(published.rel_path, "wiki/notes/发布契约.md");
 
         let hits = call(db, SEARCH, &json!({ "query": "发布契约" }))

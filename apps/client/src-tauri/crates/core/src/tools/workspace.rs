@@ -153,7 +153,10 @@ fn outside_roots(path: &Path, roots: &[PathBuf]) -> String {
 /// 1. 在某个根内 → 就只搜那一个；
 /// 2. 不在任何根内 → 报错并列出可用的根（不静默替换成别的目录：那会让「0 个匹配」变成谎话）；
 /// 3. 传的是文件 → 报错。
-fn scope_roots(roots: Vec<PathBuf>, raw: Option<&str>) -> Result<(Vec<PathBuf>, Option<String>), String> {
+fn scope_roots(
+    roots: Vec<PathBuf>,
+    raw: Option<&str>,
+) -> Result<(Vec<PathBuf>, Option<String>), String> {
     let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok((roots, None));
     };
@@ -707,7 +710,8 @@ async fn search(db: &DatabaseConnection, arguments: &Value) -> Result<Value, Str
         if remaining == 0 {
             break;
         }
-        let (mut found, part) = find_hits(root, &matcher, remaining, files_only, context, &excludes)?;
+        let (mut found, part) =
+            find_hits(root, &matcher, remaining, files_only, context, &excludes)?;
         hits.append(&mut found);
         stats.files_scanned += part.files_scanned;
         stats.skipped_large += part.skipped_large;
@@ -854,9 +858,8 @@ async fn glob(db: &DatabaseConnection, arguments: &Value) -> Result<Value, Strin
         payload["cwd"] = json!(shown);
     }
     if count == 0 {
-        payload["hint"] = json!(
-            "没有匹配：确认 pattern 的写法（相对 cwd），以及目标是否被 .gitignore 忽略。"
-        );
+        payload["hint"] =
+            json!("没有匹配：确认 pattern 的写法（相对 cwd），以及目标是否被 .gitignore 忽略。");
     }
     Ok(payload)
 }
@@ -899,9 +902,7 @@ async fn write(db: &DatabaseConnection, arguments: &Value) -> Result<Value, Stri
                 ));
             }
             None => {
-                return Err(
-                    "文件不存在，无法校验 expectedHash；新建文件请去掉该参数".to_string()
-                );
+                return Err("文件不存在，无法校验 expectedHash；新建文件请去掉该参数".to_string());
             }
         }
     }
@@ -1896,8 +1897,7 @@ mod tests {
 
     #[test]
     fn find_hits_stops_at_the_hit_cap() {
-        let base =
-            std::env::temp_dir().join(format!("cogito-search-cap-{}", uuid::Uuid::new_v4()));
+        let base = std::env::temp_dir().join(format!("cogito-search-cap-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&base).expect("mkdir");
         fs::write(base.join("many.txt"), "hit\nhit\nhit\n").expect("write");
 
@@ -2363,10 +2363,7 @@ mod tests {
         .expect("files 模式应成功");
         assert_eq!(files["mode"], json!("files"));
         assert_eq!(files["count"], json!(1), "{files}");
-        assert!(files["files"][0]
-            .as_str()
-            .unwrap()
-            .ends_with("code.ts"));
+        assert!(files["files"][0].as_str().unwrap().ends_with("code.ts"));
 
         fs::remove_dir_all(&fixture.base).ok();
     }
@@ -2678,7 +2675,10 @@ mod tests {
         .expect_err("越界 cwd 必须报错");
         assert!(err.contains("不在已登记的工作区目录内"), "{err}");
         assert!(err.contains("可用的根"), "必须列出可用的根：{err}");
-        assert!(!err.contains(r"\\?\"), "报错里不该出现 verbatim 前缀：{err}");
+        assert!(
+            !err.contains(r"\\?\"),
+            "报错里不该出现 verbatim 前缀：{err}"
+        );
     }
 
     /// 目标模式（无人值守）：受保护文件放行，且回执里写明这次是豁免

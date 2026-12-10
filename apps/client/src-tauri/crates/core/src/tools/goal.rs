@@ -5,7 +5,7 @@
 //! - `blocked` 需要“同一阻塞连续 3 轮”的语义，正文标记无法可靠表达；
 //! - 真实状态在 agentd，工具调用是唯一能让 agentd 在轮内更新状态的入口。
 //!
-//! 实现不在 core：要调 agentd 的 `/threads/:id/goal`，只能在 app 侧（`bridge::app_tools`）。
+//! 实现不在 core：要调 agentd 的 `/threads/:id/goal`，只能在 app 侧（`bridge::service::tools`）。
 //! 这里只放描述，和浏览器/终端工具同款。
 use serde_json::json;
 

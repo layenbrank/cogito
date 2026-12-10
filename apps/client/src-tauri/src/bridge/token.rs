@@ -72,20 +72,6 @@ pub fn read_token(path: &Path) -> Result<String, String> {
     Ok(token)
 }
 
-/// 等长逐字节比较（避免 `!=` 按前缀提前返回）。
-pub fn token_matches(expected: &str, got: &str) -> bool {
-    let a = expected.as_bytes();
-    let b = got.as_bytes();
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (left, right) in a.iter().zip(b.iter()) {
-        diff |= left ^ right;
-    }
-    diff == 0
-}
-
 #[cfg(unix)]
 fn restrict_permissions(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
@@ -179,7 +165,7 @@ fn restrict_windows(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod spec {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
@@ -202,14 +188,6 @@ mod tests {
         write_token_to(&path, "   ").expect("write token");
         assert!(read_token(&path).is_err());
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
-    }
-
-    #[test]
-    fn token_compare_is_exact() {
-        assert!(token_matches("abc", "abc"));
-        assert!(!token_matches("abc", "abd"));
-        assert!(!token_matches("abc", "abcd"));
-        assert!(!token_matches("abc", ""));
     }
 
     #[cfg(windows)]

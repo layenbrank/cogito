@@ -1,6 +1,6 @@
 //! 浏览器 CDP 通道的自检探针（`browser:probe` / 前端「自检」按钮）。
 //!
-//! 页面读写已经交给 agentd 里的 Playwright（见 `bridge::app_tools::forward_to_page_host`），
+//! 页面读写已经交给 agentd 里的 Playwright（见 `bridge::service::tools::forward_to_page_host`），
 //! 这里只保留「宿主侧通道还能不能用」的诊断：`Runtime` / `Network` / 真实拦截往返 /
 //! 正式截图通道 / 设备模拟。它回答的是「这台机器上 CDP 有没有被别的策略挡住」，
 //! 与自动化实现无关，所以不随迁移删除。

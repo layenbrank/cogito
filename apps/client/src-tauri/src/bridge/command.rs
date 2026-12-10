@@ -2,21 +2,12 @@
 //!
 //! 令牌不在这里返回：渲染进程只传路径，`cogito-mcp` 自己读文件（见 `bridge::token`）。
 //! 调用时带上 `sessionID` 即完成会话登记，桥侧据此校验 `x-cogito-session`。
-use serde::Serialize;
 use tauri::State;
 
-use super::BridgeState;
+use super::controller::clip;
+use super::schema::{AgentToolEffectView, BridgeInfoView, WikiHttpConfigPatch};
+use super::service::{self, BridgeState};
 use crate::system::sidecar_command::find_cogito_mcp_path;
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BridgeInfoView {
-    pub url: String,
-    /// `<appLocalData>/bridge/token`：注入成 `COGITO_BRIDGE_TOKEN_FILE`
-    pub token_file: String,
-    /// 空串 = 没找到侧车（未 stage 或平台不支持），前端据此跳过注入
-    pub mcp_path: String,
-}
 
 #[tauri::command(rename = "bridge:info")]
 #[must_use]
@@ -56,21 +47,9 @@ pub fn agent_subagent_started(
     cogito_core::tools::agents::shared().attach_session(&job_id, &session_id)
 }
 
-/// 工具效果目录：审批判定的**权威来源**。
+/// 工具效果目录：审批判定的权威来源。
 ///
-/// 以前前端按工具名分词猜「读 / 写」，未知一律按写 —— 计划模式下 `tree` / `structure`
-/// 这类名字不在读动词表里的只读工具会被直接拒绝，模型只收到一句「用户拒绝」，
-/// 于是放弃取证。现在前端直接用 Rust 目录里的 `effect`（与 `/internal/tools/list` 同源）。
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentToolEffectView {
-    pub name: String,
-    /// `read` | `write`
-    pub effect: cogito_core::tools::Effect,
-    /// `read` | `write` | `guarded`
-    pub risk: cogito_core::tools::Risk,
-}
-
+/// 前端直接用 Rust 目录里的 `effect`（与 `/internal/tools/list` 同源）。
 #[tauri::command(rename = "agent:toolCatalog")]
 #[must_use]
 pub fn agent_tool_catalog() -> Vec<AgentToolEffectView> {
@@ -82,4 +61,20 @@ pub fn agent_tool_catalog() -> Vec<AgentToolEffectView> {
             risk: spec.risk,
         })
         .collect()
+}
+
+/// 供前端读取本机 API 开关（进程内；重启后读 settings 再灌）。
+#[tauri::command]
+pub fn wiki_http_status() -> serde_json::Value {
+    service::wiki_status()
+}
+
+/// 前端设置页灌入 Wiki API 鉴权 / LAN bind / MCP / agent 开关。
+/// LAN 变更会重绑端口。线格式字段名不变。
+#[tauri::command]
+pub fn wiki_http_configure(patch: WikiHttpConfigPatch) -> Result<(), String> {
+    if service::store_wiki_config(patch)? {
+        clip::schedule_restart();
+    }
+    Ok(())
 }
