@@ -45,6 +45,17 @@ pub fn agent_subagent_result(
     cogito_core::tools::agents::shared().settle(report)
 }
 
+/// 子会话已开（S10）：渲染进程建完会话、还没开始跑就调一次。
+///
+/// 深度必须在这时登记：子会话跑的过程中就可能再 spawn 孙任务，那时还没有 settle。
+#[tauri::command(rename = "agent:subagentStarted")]
+pub fn agent_subagent_started(
+    job_id: String,
+    session_id: String,
+) -> Result<cogito_core::tools::agents::Job, String> {
+    cogito_core::tools::agents::shared().attach_session(&job_id, &session_id)
+}
+
 /// 工具效果目录：审批判定的**权威来源**。
 ///
 /// 以前前端按工具名分词猜「读 / 写」，未知一律按写 —— 计划模式下 `tree` / `structure`

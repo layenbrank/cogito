@@ -7,10 +7,13 @@
 //!
 //! 三条边界：
 //! - **不提权**：子任务用父会话的 provider / model / workspace，模型改不了；
-//!   子任务的工具审批一律拒绝（渲染侧 `subagent.ts`），它拿不到比父会话更大的面。
+//!   写工具与命令能不能用由父会话的审批档决定（渲染侧 `subagent.ts`）：自动审批 / 目标推进
+//!   直接放行，只读档直接拒绝，询问档把卡片提升到父会话等用户点一下。
 //! - **深度 ≤ 2**：深度由 Rust 按「父会话 id」自己算（`depth_by_session`），
-//!   模型传什么 `depth` 都不作数；子会话再 spawn 就是深度 2，再下一层直接拒绝。
-//! - **摘要有上限**：`settle` 一律截到 2KB（按 UTF-8 字符边界，不切半个汉字）。
+//!   模型传什么 `depth` 都不作数；子会话建好就 `attach_session` 登记，所以它在**自己跑的
+//!   过程中**再 spawn 也是深度 2，再下一层直接拒绝。
+//! - **摘要有上限**：`settle` 一律截到 2KB（按 UTF-8 字符边界，不切半个汉字），
+//!   截断会在回执里标 `summaryTruncated`。
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -62,6 +65,9 @@ pub struct SpawnRequest {
     pub title: Option<String>,
     /// 发起方会话 id（桥从 `x-cogito-session` 拿）；没有则按顶层会话算深度 1
     pub parent_session: Option<String>,
+    /// 显式覆盖（仅调试用）；缺省表示继承父会话
+    pub provider: Option<String>,
+    pub model: Option<String>,
 }
 
 /// 任务视图：给 `wait` / `result` 与前端事件用。
@@ -77,10 +83,18 @@ pub struct Job {
     pub cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_session: Option<String>,
+    /// 子任务运行目标（诊断用；与父会话一致时也照样带上）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// 摘要被 2KB 上限截过：父 agent 看到这个就知道「完整产物不在摘要里」
+    #[serde(default)]
+    pub summary_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub created_at: i64,
@@ -215,8 +229,11 @@ impl Board {
             prompt_preview: preview(prompt),
             cwd: request.cwd,
             parent_session: request.parent_session,
+            provider: request.provider,
+            model: request.model,
             session_id: None,
             summary: None,
+            summary_truncated: false,
             error: None,
             created_at: timestamp,
             updated_at: timestamp,
@@ -243,10 +260,16 @@ impl Board {
         } else {
             Status::Failed
         };
-        let summary = report
+        let summary_source = report
             .summary
-            .map(|summary| truncate_summary(summary.trim(), SUMMARY_LIMIT))
+            .map(|summary| summary.trim().to_string())
             .filter(|summary| !summary.is_empty());
+        // 截断必须**可观察**：只把结果剪短，父 agent 会以为那就是全部内容，
+        // 于是照着半截摘要写结论。标记位 + 回执里的提示让它知道去要完整产物。
+        let summary_truncated = summary_source
+            .as_ref()
+            .is_some_and(|summary| summary.len() > SUMMARY_LIMIT);
+        let summary = summary_source.map(|summary| truncate_summary(&summary, SUMMARY_LIMIT));
         let error = report
             .error
             .map(|error| truncate_summary(error.trim(), SUMMARY_LIMIT))
@@ -256,6 +279,7 @@ impl Board {
         let updated = if let Some(job) = inner.jobs.get_mut(&report.job_id) {
             job.status = status;
             job.summary = summary;
+            job.summary_truncated = summary_truncated;
             job.error = error;
             job.session_id = session_id;
             job.updated_at = timestamp;
@@ -268,6 +292,37 @@ impl Board {
         if let Some(session) = updated.session_id.as_deref() {
             inner.depth_by_session.insert(session.to_string(), depth);
         }
+        Ok(updated)
+    }
+
+    /// 子会话已经开出来了：**在它开始跑之前**把深度登记上。
+    ///
+    /// 为什么不能等 `settle`：深度是「这一层还能不能再开子任务」的唯一依据，而子会话
+    /// 在**自己跑的过程中**就可能 spawn 孙任务 —— 那时 `settle` 还没发生，
+    /// `depth_by_session` 里没有它，孙任务会被算成第 1 层，嵌套上限等于失效
+    /// （孙任务还能再开曾孙，一路开下去）。渲染进程建完会话就调一次，此后这条线程
+    /// 再 spawn 就一定是 depth + 1。
+    pub fn attach_session(&self, job_id: &str, session_id: &str) -> Result<Job, String> {
+        let session = session_id.trim();
+        if session.is_empty() {
+            return Err("attach: sessionID 不能为空".to_string());
+        }
+        let mut inner = lock(self);
+        let Some(job) = inner.jobs.get(job_id) else {
+            return Err(format!("未知子任务：{job_id}"));
+        };
+        let depth = job.depth;
+        let updated = if let Some(job) = inner.jobs.get_mut(job_id) {
+            // 会话 id 在收尾前就对外可见（`agent_result` 能直接给出，便于用户点进去看）
+            if job.session_id.is_none() {
+                job.session_id = Some(session.to_string());
+            }
+            job.updated_at = now_ms();
+            job.clone()
+        } else {
+            return Err(format!("未知子任务：{job_id}"));
+        };
+        inner.depth_by_session.insert(session.to_string(), depth);
         Ok(updated)
     }
 
@@ -310,7 +365,7 @@ pub fn specs() -> Vec<ToolSpec> {
     vec![
         super::describe_with_risk(
             SPAWN,
-            "开一个子任务（并行会话）去干一件独立的事，立刻返回 jobID，不阻塞你当前回合。子任务用同一个 provider / model / workspace，工具审批一律拒绝（不需要人盯着）；最多同时 2 个、最多 2 层。干完用 cogito_agent_wait 等结果、cogito_agent_result 取摘要。",
+            "开一个子任务（并行会话）去干一件独立的事，立刻返回 jobID，不阻塞你当前回合。子任务用同一个 provider / model / workspace，最多同时 2 个、最多 2 层。它能用的工具由你这条会话的审批档决定：只读工具无条件可用；写文件与执行命令在「自动审批」下直接放行，在「询问审批」下会弹卡等用户点（子会话自己不会问），在「只读」下直接拒绝 —— 所以派活前先想好它到底需不需要写盘。干完用 cogito_agent_wait 等结果、cogito_agent_result 取摘要（摘要上限 2KB，summaryTruncated 为 true 说明被截了，让它把完整产物写进文件再回传路径）。",
             Effect::Write,
             super::Risk::Write,
             json!({
@@ -380,17 +435,41 @@ pub fn spawn_request(
         .map(str::trim)
         .filter(|cwd| !cwd.is_empty())
         .map(str::to_string);
+    // 启动前就把「目录不存在」挡掉：以前它会先回 queued，再由渲染进程失败
+    if let Some(path) = cwd.as_deref() {
+        let target = std::path::Path::new(path);
+        if !target.is_absolute() {
+            return Err("spawn: cwd 必须是绝对路径".to_string());
+        }
+        if !target.is_dir() {
+            return Err(format!("spawn: cwd 不存在或不是目录：{path}"));
+        }
+    }
     let title = arguments
         .get("title")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|title| !title.is_empty())
         .map(str::to_string);
+    let provider = arguments
+        .get("provider")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let model = arguments
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
     Ok(SpawnRequest {
         prompt: prompt.to_string(),
         cwd,
         title,
         parent_session: parent_session.map(str::to_string),
+        provider,
+        model,
     })
 }
 
@@ -416,7 +495,16 @@ mod tests {
             cwd: None,
             title: None,
             parent_session: parent.map(str::to_string),
+            provider: None,
+            model: None,
         }
+    }
+
+    #[test]
+    fn spawn_request_rejects_relative_cwd() {
+        let error = spawn_request(&json!({ "prompt": "x", "cwd": "relative/dir" }), None)
+            .expect_err("相对 cwd 必须拒绝");
+        assert!(error.contains("绝对路径"), "{error}");
     }
 
     #[test]
@@ -495,6 +583,32 @@ mod tests {
         assert!(error.contains("最多 2 层"), "{error}");
     }
 
+    /// 深度必须在**开跑前**登记：子会话跑的过程中就可能再开孙任务，那时还没有 settle。
+    #[test]
+    fn attach_session_caps_nesting_before_settle() {
+        let board = fresh();
+        let job = board.spawn(request("根任务", None)).expect("depth 1");
+        board.attach_session(&job.id, "child-x").expect("attach");
+        // 还没 settle，孙任务也应该算作第 2 层
+        let nested = board
+            .spawn(request("孙任务", Some("child-x")))
+            .expect("depth 2 允许");
+        assert_eq!(nested.depth, 2);
+        board.attach_session(&nested.id, "grand-x").expect("attach");
+        let error = board
+            .spawn(request("曾孙任务", Some("grand-x")))
+            .expect_err("深度 3 必须被拒");
+        assert!(error.contains("最多 2 层"), "{error}");
+    }
+
+    #[test]
+    fn attach_session_rejects_unknown_job_and_empty_session() {
+        let board = fresh();
+        assert!(board.attach_session("nope", "child").is_err());
+        let job = board.spawn(request("任务", None)).expect("spawn");
+        assert!(board.attach_session(&job.id, "   ").is_err());
+    }
+
     #[test]
     fn settle_truncates_summary_on_char_boundary() {
         let board = fresh();
@@ -512,6 +626,7 @@ mod tests {
             .expect("settle");
         let summary = settled.summary.expect("有摘要");
         assert!(summary.len() <= SUMMARY_LIMIT, "摘要超过 2KB");
+        assert!(settled.summary_truncated, "截断必须标记出来");
         assert!(summary.ends_with('…'));
         // 每个字符都是完整汉字：能重新解析回 UTF-8
         assert!(summary.is_char_boundary(summary.len()));

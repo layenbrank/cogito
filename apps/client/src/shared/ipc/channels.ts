@@ -318,7 +318,9 @@ export const CHANNELS = {
   },
   /** 子 agent（S10）：渲染进程跑完一轮后把结果交回 Rust 的任务板 */
   AGENT_SUBAGENT: {
-    RESULT: 'agent:subagentResult'
+    RESULT: 'agent:subagentResult',
+    /** 会话已建、还没开始跑：让 Rust 先登记深度（孙任务要靠它算层数） */
+    STARTED: 'agent:subagentStarted'
   },
   /** 输入框待发送队列（每会话一条替换写） */
   AGENT_COMPOSER_QUEUE: {

@@ -55,6 +55,8 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         crate::bridge::command::bridge_info,
         // 子任务回填（S10）：渲染进程跑完一轮后把结果交回 board
         crate::bridge::command::agent_subagent_result,
+        // 子会话已建：开跑前先登记深度（孙任务的层数靠它算）
+        crate::bridge::command::agent_subagent_started,
         // 工具效果目录：计划模式 / 只读档的「只读工具自动放行」靠它
         crate::bridge::command::agent_tool_catalog,
         crate::bridge::clip::wiki_http_status,

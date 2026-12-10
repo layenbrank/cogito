@@ -18,7 +18,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { v4 as UUIDV4 } from 'uuid'
 import { z } from 'zod'
 
-import { POST_AGENT_SUBAGENT_RESULT } from '@/apis/agent-runtime'
+import { POST_AGENT_SUBAGENT_RESULT, POST_AGENT_SUBAGENT_STARTED } from '@/apis/agent-runtime'
 import {
   ensureBackgroundTurn,
   followBackgroundTurn
@@ -32,6 +32,10 @@ import { parseAcpStreamEvent, type AcpStreamContext } from '@/features/agent/acp
 import { isWriteTool } from '@/features/agent/approval'
 import { findEffectiveApprovalMode } from '@/features/agent/effective-approval'
 import { readGoalRun } from '@/features/agent/goal-run'
+import {
+  clearSubagentApprovals,
+  waitForSubagentApproval
+} from '@/features/agent/subagent-approvals'
 import { buildPromptContext } from '@/features/agent/model/prompt-context'
 import { buildSystemPrompt } from '@/features/agent/model/prompt-project'
 import { EVENTS } from '@/shared/ipc/channels'
@@ -41,13 +45,24 @@ import { useProviderStore } from '@/stores/provider'
 /** 与 Rust `agents::MAX_DEPTH` 对齐：渲染侧再挡一次（第二道闸）。 */
 export const MAX_DEPTH = 2
 
+/**
+ * 子会话把审批提升给用户后最多等多久。
+ *
+ * 5 分钟：够用户回来看一眼，又不至于让一个卡住的子任务把槽位（最多 2 个）长期占着。
+ * 超时按拒约收尾 —— 父 agent 那边会把「工具被拒绝」写进子任务的摘要里。
+ */
+const SUBAGENT_APPROVAL_TIMEOUT_MS = 5 * 60_000
+
 export const SubagentSpawnSchema = z.object({
   jobID: z.string().min(1),
   depth: z.number().int().nonnegative(),
   title: z.string(),
   prompt: z.string().min(1),
   cwd: z.string().nullish(),
-  parentSession: z.string().nullish()
+  parentSession: z.string().nullish(),
+  /** 可选覆盖：默认继承父会话（仅用于调试/复现，不改变工具权限） */
+  provider: z.string().nullish(),
+  model: z.string().nullish()
 })
 
 export type SubagentSpawn = z.infer<typeof SubagentSpawnSchema>
@@ -76,26 +91,55 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * 本地 provider 行 id → goose 认的 `kind`（与 `port/model` / 自动化 runner 同口径：
- * 会话里存 id，发起运行再换成 kind）。父会话没选过就落到当前默认供应商。
+ * 本地 provider 行 id → goose 认的 kind。解析不到时返回 null（沿用 goose 自己的
+ * `active_provider`），**不再抛错**。
+ *
+ * 之前这里直接 `throw`，表现是「父会话能跑、goose 原生 delegate 能跑，只有
+ * `cogito_agent_spawn` 起不来」：会话里存的可能是 goose kind（或本地行已被删），
+ * `find(id)` 落空就把整个子任务判死。父会话能跑本身就说明 goose 的配置有效，
+ * 此时「不传 provider」比「报错」更接近正确语义。
  */
-function resolveProviderKind(localProviderID: string | null): string {
+function resolveProviderKind(localProviderID: string | null): string | null {
   const store = useProviderStore.getState()
-  const target = localProviderID
-    ? store.providers.find(function (item) {
-        return item.id === localProviderID
-      })
-    : (store.providers.find(function (item) {
-        return item.id === store.activeProviderID
-      }) ?? store.providers[0])
-  if (!target) throw new Error('没有可用的模型供应商，子任务无法启动')
-  return target.kind
+  const providers = store.providers
+  if (localProviderID) {
+    const row = providers.find(function (item) {
+      return item.id === localProviderID
+    })
+    // 是本地行就换成 kind；不是本地行 id（会话存的就是 kind / 行已删）时原样透传
+    return row ? row.kind : localProviderID
+  }
+  const active =
+    providers.find(function (item) {
+      return item.id === store.activeProviderID
+    }) ?? providers[0]
+  return active?.kind ?? null
 }
 
 function threadTitle(job: SubagentSpawn): string {
   const title = job.title.trim()
   if (title) return title
   return job.prompt.trim().slice(0, 24) || '子任务'
+}
+
+/**
+ * 一条工具审批在子会话里怎么被处理。
+ *
+ * 抽成纯函数是为了能单独测：真实链路（ACP → 审批票据 → 回执）太重，而「哪种档位放行、
+ * 哪种要问用户」正是这条链路上最容易改错的一段。
+ *
+ * - `allow`：直接放行（只读工具；父会话已授权无人值守）；
+ * - `deny`：直接拒绝且**不打扰用户**（父会话是只读档，用户已经表过态）；
+ * - `ask`：提升到父会话 UI，等用户点（询问档的本义）。
+ */
+export function decideSubagentApproval(input: {
+  toolName: string
+  unattended: boolean
+  parentApproval: 'ask' | 'auto' | 'readonly'
+}): 'allow' | 'deny' | 'ask' {  if (!isWriteTool(input.toolName)) return 'allow'
+  if (input.unattended) return 'allow'
+  if (input.parentApproval === 'readonly') return 'deny'
+  return 'ask'
 }
 
 /** 新会话挂在父会话的工作区下：左栏归拢一致，跑完用户能直接点进去看 */
@@ -137,7 +181,10 @@ async function runSubagentTurn(input: {
     : undefined
   const workspaceID = parent?.workspaceID ?? store.activeWorkspaceID
   const cwd = job.cwd ?? null
-  const providerID = resolveProviderKind(parent?.providerID ?? null)
+  // 默认继承父会话；显式 provider/model 只用于调试复现（不改工具面权限）
+  const inherited = resolveProviderKind(parent?.providerID ?? null)
+  const providerID = job.provider?.trim() || inherited || undefined
+  const modelID = job.model?.trim() || undefined
   // 子会话**继承父会话的有效档**：不提权、也不无下限地降级。
   // - 父会话是 `auto` → 放行（否则子任务必然缺一块）；
   // - 父会话被目标推进占着（无人值守）→ 同 auto；
@@ -154,6 +201,40 @@ async function runSubagentTurn(input: {
     }
   }
 
+  // 子会话的审批分三路（父会话的档位决定它自己在不在场）：
+  // - 只读工具：一律放行（子任务的本职工作）；
+  // - 父会话是自动审批 / 目标推进：写工具也放行（用户已经授权过无人值守）；
+  // - 父会话是只读：拒绝，且**不问**（用户明确说过不要写）；
+  // - 父会话是询问：把请求提升到父会话的 UI，由用户在那边点一下（见
+  //   `features/agent/subagent-approvals.ts`）。没人答就超时按拒约，不让回合永远挂着。
+  async function decideApproval(
+    event: { toolName: string; toolCallId: string; input: unknown },
+    job: SubagentSpawn,
+    threadID: string,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    const verdict = decideSubagentApproval({
+      toolName: event.toolName,
+      unattended: isUnattended,
+      parentApproval
+    })
+    if (verdict === 'allow') return true
+    if (verdict === 'deny' || !event.toolCallId) return false
+    return waitForSubagentApproval(
+      {
+        toolCallId: event.toolCallId,
+        threadID,
+        jobID: job.jobID,
+        jobTitle: job.title.trim() || threadTitle(job),
+        toolName: event.toolName,
+        input: event.input,
+        createdAt: Date.now()
+      },
+      SUBAGENT_APPROVAL_TIMEOUT_MS,
+      signal
+    )
+  }
+
   async function* start(signal: AbortSignal) {
     for await (const item of runThreadPrompt(threadID, {
       text: job.prompt,
@@ -161,6 +242,7 @@ async function runSubagentTurn(input: {
       workspaceID,
       cwd,
       providerID,
+      modelID,
       signal
     })) {
       if (item.kind === 'update') {
@@ -168,14 +250,14 @@ async function runSubagentTurn(input: {
         if (event) yield event
         continue
       }
-      // 子任务没人盯卡片。只读工具放行；写工具仅在父会话无人值守时放行。
+      // 子任务没人盯卡片：按父会话的审批档自动应答，或把请求提升给用户。
       // 追问走 decline（经 `respondToElicitation` 的 cancel 映射），不取消整轮。
       if (item.kind === 'approval') {
         if (item.event.kind === 'tool-approval-request') {
-          const allow = isUnattended || !isWriteTool(item.event.toolName)
+          const approved = await decideApproval(item.event, job, threadID, signal)
           respondToApproval({
             toolCallId: item.event.toolCallId,
-            approved: allow
+            approved
           })
         }
         continue
@@ -195,13 +277,36 @@ async function runSubagentTurn(input: {
     }
   }
 
-  await ensureBackgroundTurn(threadID, start)
-  let content = ''
-  for await (const event of followBackgroundTurn(threadID, undefined)) {
-    if (event.kind === 'text') content += event.text
-    if (event.kind === 'error') throw new Error(event.message)
+  // 有没有真的开跑：收到任何一条非 error 事件就算。用来区分「起不来」和「跑到一半失败」
+  let started = false
+  try {
+    await ensureBackgroundTurn(threadID, start)
+    let content = ''
+    for await (const event of followBackgroundTurn(threadID, undefined)) {
+      if (event.kind === 'error') throw new Error(event.message)
+      started = true
+      if (event.kind === 'text') content += event.text
+    }
+    return content
+  } catch (error) {
+    // 一条事件都没收到 = 这一轮压根没起来（provider 不对 / 起会话失败）：
+    // 留着就是个空壳会话，跑一批子任务就在左栏攒一堆。跑到一半失败的保留现场，
+    // 点进去能看到它做到哪一步 —— 那是有排查价值的，不能一起删。
+    if (!started) await discardEmptySession(threadID)
+    throw error
+  } finally {
+    // 会话收尾：还等在父会话里的审批卡一律收掉（否则它们点下去是死票据）
+    clearSubagentApprovals(threadID)
   }
-  return content
+}
+
+/** 起不来的子会话直接回收：它没有任何内容，留着只会污染左栏 */
+async function discardEmptySession(threadID: string): Promise<void> {
+  try {
+    await useAgentStore.getState().toRemoveSession([threadID])
+  } catch (error) {
+    console.warn('[agent/subagent] 回收空会话失败:', threadID, error)
+  }
 }
 
 /** 默认依赖：真实会话、真实回合、真实回填 */
@@ -253,6 +358,15 @@ export async function handleSpawn(
   let sessionId: string | undefined
   try {
     sessionId = await ports.createSession(job)
+    // 深度必须在**开跑之前**登记：子会话跑的过程中就可能再 spawn 孙任务，
+    // 那时还没有 settle，Rust 的 `depth_by_session` 里没有它 —— 孙任务会被算成
+    // 第 1 层，嵌套上限等于失效。失败只 warn：注册不上时后果是「层数限制偏松」，
+    // 不应该因此把整条子任务判死。
+    try {
+      await POST_AGENT_SUBAGENT_STARTED(job.jobID, sessionId)
+    } catch (error) {
+      console.warn('[agent/subagent] 登记子会话深度失败:', job.jobID, error)
+    }
     const summary = await ports.runTurn({ threadID: sessionId, job })
     await ports.report({ jobId: job.jobID, ok: true, summary, sessionId })
     return true
@@ -271,7 +385,6 @@ export async function handleSpawn(
 export async function watchSubagents(
   ports: SubagentPorts = defaultPorts
 ): Promise<UnlistenFn> {
-  return listen(EVENTS.AGENT_SUBAGENT_SPAWN, function (event) {
-    void handleSpawn(event.payload, ports)
+  return listen(EVENTS.AGENT_SUBAGENT_SPAWN, function (event) {    void handleSpawn(event.payload, ports)
   })
 }

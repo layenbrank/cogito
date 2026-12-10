@@ -15,6 +15,7 @@ vi.mock('@tauri-apps/api/event', function () {
 })
 
 import {
+  decideSubagentApproval,
   handleSpawn,
   MAX_DEPTH,
   SubagentSpawnSchema,
@@ -125,5 +126,49 @@ describe('子 agent 派发（S10）', function () {
       })
     })
     await expect(handleSpawn(job, fake)).resolves.toBe(true)
+  })
+})
+
+describe('子会话的工具审批档（父会话决定它自己在不在场）', function () {
+  it('只读工具：任何档位都直接放行', function () {
+    for (const parentApproval of ['ask', 'auto', 'readonly'] as const) {
+      expect(
+        decideSubagentApproval({
+          toolName: 'cogito_workspace_read',
+          unattended: false,
+          parentApproval
+        })
+      ).toBe('allow')
+    }
+  })
+
+  it('父会话自动审批 / 目标推进：写工具也放行', function () {
+    expect(
+      decideSubagentApproval({
+        toolName: 'cogito_terminal_run',
+        unattended: true,
+        parentApproval: 'auto'
+      })
+    ).toBe('allow')
+  })
+
+  it('父会话只读：写工具直接拒绝，不打扰用户', function () {
+    expect(
+      decideSubagentApproval({
+        toolName: 'cogito_workspace_write',
+        unattended: false,
+        parentApproval: 'readonly'
+      })
+    ).toBe('deny')
+  })
+
+  it('父会话询问：写工具提升给用户（这才是「询问审批」的本义）', function () {
+    expect(
+      decideSubagentApproval({
+        toolName: 'cogito_terminal_run',
+        unattended: false,
+        parentApproval: 'ask'
+      })
+    ).toBe('ask')
   })
 })

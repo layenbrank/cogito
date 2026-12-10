@@ -32,6 +32,8 @@ function POST_COGITO_PROVIDER(params: {
   tenantId: string
   baseUrl: string
   models: string[]
+  /** 模型名 → 上下文窗口；缺省时 Rust 侧用默认值（128k） */
+  contextWindows?: Record<string, number>
   force: boolean
 }): Promise<boolean> {
   return invoke<boolean>(CHANNELS.COGITO.PROVIDER_ENSURE, params)
@@ -53,6 +55,11 @@ function DELETE_COGITO_TOKEN(): Promise<void> {
 
 function POST_AGENT_SUBAGENT_RESULT(report: unknown): Promise<void> {
   return invoke(CHANNELS.AGENT_SUBAGENT.RESULT, { report })
+}
+
+/** 子会话已建：立刻登记深度（它跑起来之后再 spawn 就是更深一层） */
+function POST_AGENT_SUBAGENT_STARTED(jobID: string, sessionID: string): Promise<void> {
+  return invoke(CHANNELS.AGENT_SUBAGENT.STARTED, { jobId: jobID, sessionId: sessionID })
 }
 
 function POST_AGENT_TOOL_NORMALIZE_OUTPUT(params: unknown): Promise<{ text: string }> {
@@ -114,6 +121,7 @@ export {
   GET_IPC_READY,
   PATCH_COGITO_PROVIDER_TENANT,
   POST_AGENT_SUBAGENT_RESULT,
+  POST_AGENT_SUBAGENT_STARTED,
   POST_AGENT_TOOL_NORMALIZE_OUTPUT,
   POST_BRIDGE_INFO,
   POST_COGITO_PROVIDER,
