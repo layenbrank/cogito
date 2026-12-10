@@ -8,6 +8,7 @@
 //! 鉴权：`auth.command` 指向主程序自身（`cogito --token-helper --file <jwt>`），helper
 //! 每次读 `<appData>/cogito/jwt` 输出令牌（登录/刷新时由 `cogito_token` 原子落盘）。
 //! goose 会把它拼成 `Authorization: Bearer <token>` 打到网关，与渲染进程一致。
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -26,6 +27,8 @@ const REFRESH_INTERVAL_SECS: u64 = 120;
 const GATEWAY_CHAT_PATH: &str = "/api/v1/gateway/chat/completions";
 /// goose 声明式 `models[]` 现要求必填 `context_limit`；目录未下发时用与前端偏好一致的默认值。
 const MODEL_CONTEXT_LIMIT: u64 = 128_000;
+/// 目录下发值的硬上限：错误的窗口会把自动压缩阈值推到天上，宁可钳住。
+const MAX_MODEL_CONTEXT_LIMIT: u64 = 2_000_000;
 
 /// 校验前端传入的网关 URL：https（或本机 http）+ 精确 completions 路径，禁止 userinfo。
 fn validate_gateway_base_url(base_url: &str) -> Result<(), String> {
@@ -74,6 +77,7 @@ fn build_provider_json(
     tenant_id: &str,
     base_url: &str,
     models: &[String],
+    context_windows: &HashMap<String, u64>,
 ) -> Result<Value, String> {
     let jwt_path = cogito_token::cogito_jwt_path(app)?;
     let helper = token_helper_path()?;
@@ -85,9 +89,17 @@ fn build_provider_json(
         "models": models
             .iter()
             .map(|m| {
+                // 目录里下发的真实窗口优先（1M 的模型不该在 102k 就被自动压缩）；
+                // 未下发 / 非法值回退默认值，并钳一个上限防脏数据。
+                let context_limit = context_windows
+                    .get(m)
+                    .copied()
+                    .filter(|window| *window >= 8_000)
+                    .unwrap_or(MODEL_CONTEXT_LIMIT)
+                    .min(MAX_MODEL_CONTEXT_LIMIT);
                 json!({
                     "name": m,
-                    "context_limit": MODEL_CONTEXT_LIMIT
+                    "context_limit": context_limit
                 })
             })
             .collect::<Vec<_>>(),
@@ -142,6 +154,7 @@ pub async fn ensure_provider(
     tenant_id: &str,
     base_url: &str,
     models: &[String],
+    context_windows: &HashMap<String, u64>,
     force: bool,
 ) -> Result<bool, String> {
     validate_gateway_base_url(base_url)?;
@@ -151,7 +164,7 @@ pub async fn ensure_provider(
     if models.is_empty() {
         return Err("模型目录不能为空".to_string());
     }
-    let target = build_provider_json(app, tenant_id, base_url, models)?;
+    let target = build_provider_json(app, tenant_id, base_url, models, context_windows)?;
     if !force {
         if let Some(existing) = read_provider_json(app) {
             if existing == target {

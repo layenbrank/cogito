@@ -41,7 +41,12 @@ const MODELS_TTL_MS = 5 * 60_000
 const COGITO_PROVIDER_ID = GATEWAY_PROVIDER_KIND
 const COGITO_PROVIDER_NAME = '组织模型'
 
-let modelsCache: { at: number; models: string[] } | null = null
+let modelsCache: {
+  at: number
+  models: string[]
+  /** 模型名 → 上下文窗口（token）；目录没下发的模型不在表里 */
+  contextWindows: Record<string, number>
+} | null = null
 
 function findGatewayBaseURL(): string | null {
   const base = ENV_URLS.cogito?.trim()
@@ -65,9 +70,21 @@ function rememberCatalog(catalog: GatewayModel[]): string[] {
     return model.name
   })
   rememberGatewayLabels(catalog)
+  // 上下文窗口是**每个模型自己的事实**：写死 128k 会让 1M 窗口的模型在 ~102k 就被
+  // goose 自动压缩（既烧一次摘要，又把前缀缓存从压缩点之后全部作废）。
+  const contextWindows: Record<string, number> = {}
+  for (const model of catalog) {
+    const window = model.contextWindow
+    if (typeof window === 'number' && window > 0) contextWindows[model.name] = Math.round(window)
+  }
   // 空目录不缓存：管理员刚配完模型时不应被 5 分钟空结果挡住
-  modelsCache = models.length > 0 ? { at: Date.now(), models } : null
+  modelsCache = models.length > 0 ? { at: Date.now(), models, contextWindows } : null
   return models
+}
+
+/** 最近一次目录里的上下文窗口；未拉过目录时为空表（Rust 侧回退到默认值）。 */
+function findCachedContextWindows(): Record<string, number> {
+  return modelsCache?.contextWindows ?? {}
 }
 
 /** 网关模型目录：目录里的 `name` 就是 goose provider 要挂的模型名。带 5 分钟缓存。 */
@@ -264,9 +281,10 @@ async function ensureCogitoProvider(): Promise<void> {
     await dropStaleCogitoRow()
     throw softFailure('组织模型暂不可用：网关模型目录为空，请联系管理员启用模型')
   }
+  const contextWindows = findCachedContextWindows()
 
   try {
-    await POST_COGITO_PROVIDER({ tenantId: tenantID, baseUrl, models, force: false })
+    await POST_COGITO_PROVIDER({ tenantId: tenantID, baseUrl, models, contextWindows, force: false })
   } catch (error) {
     throw softFailure(
       `组织模型暂不可用：${asError(error, '注册网关供应商失败').message}`
@@ -276,7 +294,7 @@ async function ensureCogitoProvider(): Promise<void> {
   let status = await findGooseCogitoStatus()
   if (status === 'missing') {
     try {
-      await POST_COGITO_PROVIDER({ tenantId: tenantID, baseUrl, models, force: true })
+      await POST_COGITO_PROVIDER({ tenantId: tenantID, baseUrl, models, contextWindows, force: true })
     } catch (error) {
       throw softFailure(
         `组织模型暂不可用：${asError(error, '强制重载网关供应商失败').message}`

@@ -212,6 +212,7 @@ pub async fn cogito_provider_ensure(
     tenant_id: String,
     base_url: String,
     models: Vec<String>,
+    context_windows: Option<std::collections::HashMap<String, u64>>,
     force: Option<bool>,
 ) -> Result<bool, String> {
     crate::utils::cogito_provider::ensure_provider(
@@ -219,6 +220,7 @@ pub async fn cogito_provider_ensure(
         &tenant_id,
         &base_url,
         &models,
+        &context_windows.unwrap_or_default(),
         force.unwrap_or(false),
     )
     .await
