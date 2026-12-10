@@ -1,21 +1,19 @@
 /**
  * 结构化日志（pino）。
  *
- * 为什么要换：旧实现是「一个 `logEvent(name, fields)` 拼一行 `AGENTD_EVENT <json>`
- * + 各处 `console.warn`」——没有级别、没有 `threadID/runID` 统一注入点，
- * 于是同一类「可继续运行」的故障一半是 warn 一半是 error，按级别筛不出东西。
+ * 生产事件从 `Observability.event` 进 `childLogger`，再写成 stdout 上的一行
+ * `AGENTD_EVENT {json}`。Tauri 父进程按行读；前缀必须留着，否则握手行
+ * `AGENTD_READY` 会和别的 JSON 搅在一起。
  *
- * 为什么保留 stdout 单行 JSON：agentd 是 Tauri sidecar，日志被父进程按行读走；
- * 多行/彩色输出会把握手行与其他行搅在一起。
- *
- * **本轮不接线**：旧代码仍在用 `observability.event`。切换在 Phase 3 与组合根一起做，
- * 届时 `AGENTD_EVENT` 前缀通过 `hooks.logMethod` 或一次 `stdout.write` 兼容保留。
+ * 兼容窗口：`event` / `at` 与业务字段仍平铺在同一个 JSON 里。pino 额外写入
+ * `level`、`time`、`service`，以及 `threadID` / `runID` / `gooseSessionId` 这些 bindings。
+ * 计数器不走这里，`Metrics` 仍是唯一指标。
  */
 
 import { pino } from 'pino'
 import type { Logger } from 'pino'
 
-const SERVICE = 'cogito-agentd'
+import { AGENTD_EVENT_PREFIX, SERVICE_NAME } from '@/infrastructure/observability/constant'
 
 const LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const
 type LogLevel = (typeof LOG_LEVELS)[number]
@@ -41,17 +39,33 @@ if (configuredLevel && configuredLevel.trim().toLowerCase() !== level) {
   console.warn(`[agentd] 无法识别的 AGENTD_LOG_LEVEL=${configuredLevel}，回退为 ${level}`)
 }
 
-const logger = pino({
-  level,
-  base: { service: SERVICE },
-  timestamp: pino.stdTimeFunctions.isoTime,
-  // 单行 JSON、级别用字符串（数字级别在 ops 侧不可读）
-  formatters: {
-    level(label) {
-      return { level: label }
-    }
+/**
+ * 每条 pino JSON 前加 `AGENTD_EVENT `，并且只占一行。
+ *
+ * pino 自己的那一行已经以换行结尾；这里不再包一层对象，避免出现 `fields` 嵌套。
+ */
+const eventStdout = {
+  write(msg: string) {
+    const text = String(msg)
+    const line = text.endsWith('\n') ? text : `${text}\n`
+    process.stdout.write(`${AGENTD_EVENT_PREFIX} ${line}`)
   }
-})
+}
+
+const logger = pino(
+  {
+    level,
+    base: { service: SERVICE_NAME },
+    timestamp: pino.stdTimeFunctions.isoTime,
+    // 单行 JSON、级别用字符串（数字级别在 ops 侧不可读）
+    formatters: {
+      level(label) {
+        return { level: label }
+      }
+    }
+  },
+  eventStdout
+)
 
 /**
  * 带上下文的子日志器。

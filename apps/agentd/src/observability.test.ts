@@ -7,7 +7,8 @@
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { METRIC_NAMES, Metrics, Observability } from './observability'
+import { logger } from '@/infrastructure/observability/logger'
+import { METRIC_NAMES, Metrics, Observability } from '@/observability'
 
 describe('计数器', function () {
   it('所有指标初始为 0 且名字已登记', function () {
@@ -42,8 +43,15 @@ describe('计数器', function () {
 })
 
 describe('结构化日志', function () {
-  it('一行一条 JSON，带 event / at 与平铺字段', function () {
-    const spy = vi.spyOn(console, 'log').mockImplementation(function () {})
+  it('经 pino 仍是一行 AGENTD_EVENT JSON，event / at 与业务字段平铺', function () {
+    const previous = logger.level
+    logger.level = 'info'
+    const consoleSpy = vi.spyOn(console, 'log').mockImplementation(function () {})
+    const lines: string[] = []
+    const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(function (chunk) {
+      lines.push(String(chunk))
+      return true
+    })
     try {
       const observability = new Observability()
       observability.event('run.settled', {
@@ -52,19 +60,29 @@ describe('结构化日志', function () {
         status: 'success',
         durationMs: 42
       })
-      expect(spy).toHaveBeenCalledTimes(1)
-      const line = String(spy.mock.calls[0][0])
-      expect(line.startsWith('AGENTD_EVENT ')).toBe(true)
-      const payload = JSON.parse(line.slice('AGENTD_EVENT '.length)) as Record<string, unknown>
+      // 不再走 console.log，避免和 pino 各打一行
+      expect(consoleSpy).not.toHaveBeenCalled()
+      const events = lines.filter(function (line) {
+        return line.startsWith('AGENTD_EVENT ')
+      })
+      expect(events).toHaveLength(1)
+      const line = events[0]
+      expect(line.endsWith('\n')).toBe(true)
+      const body = line.slice('AGENTD_EVENT '.length).trim()
+      expect(body.includes('\n')).toBe(false)
+      const payload = JSON.parse(body) as Record<string, unknown>
       expect(payload.event).toBe('run.settled')
       expect(typeof payload.at).toBe('string')
+      expect(payload.level).toBe('info')
       // 字段必须平铺（不做嵌套），这样 jq / Select-String 都直接可用
       expect(payload.threadID).toBe('t1')
       expect(payload.runID).toBe('r1')
       expect(payload.durationMs).toBe(42)
       expect(payload).not.toHaveProperty('fields')
     } finally {
-      spy.mockRestore()
+      consoleSpy.mockRestore()
+      stdoutSpy.mockRestore()
+      logger.level = previous
     }
   })
 })

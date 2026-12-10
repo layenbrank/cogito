@@ -8,12 +8,16 @@
  *
  * 两个约定：
  *
- * 1. **一行一条 JSON**（`AGENTD_EVENT`）。日志是给人看的兜底，但机器要能 grep：
- *    `threadID` / `runID` / `node` / `gooseSessionId` / `status` / `durationMs` 一律平铺，
- *    不做嵌套，这样 `jq` 与 `Select-String` 都直接可用。
+ * 1. **一行一条 JSON**（`AGENTD_EVENT`）。`event()` 交给 pino 的 `childLogger`，
+ *    stdout 仍是 `AGENTD_EVENT {json}`。`event` / `at` 与业务字段平铺
+ *    （`threadID` / `runID` / `node` / `gooseSessionId` / `status` / `durationMs`），
+ *    不做 `fields` 嵌套，这样 `jq` 与 `Select-String` 都直接可用。
+ *    会话三元组走 logger bindings，级别由 pino 写入 `level`。
  * 2. **计数器只增不减**。需要「当前值」的（待审批数）走 `/health` 与接口查询，不在这里
  *    维护 Gauge —— 两处都存一份必然对不上。
  */
+
+import { childLogger } from '@/infrastructure/observability/logger'
 
 /** 目前关心的全部指标；新增时**同时**在这里显式列出，避免拼错名字后静默多出一个键 */
 const METRIC_NAMES = [
@@ -85,6 +89,34 @@ class Metrics {
   }
 }
 
+function isSessionBinding(key: string): boolean {
+  return key === 'threadID' || key === 'runID' || key === 'gooseSessionId'
+}
+
+/**
+ * 把一条事件交给 pino。
+ *
+ * 不读 `this`：`main.ts` 把 `observability.event` 直接交给图和路由，脱离实例调用也要能打日志。
+ * `undefined` 不进 JSON（与以前 `JSON.stringify` 丢键的口径一致）。
+ */
+function writeEvent(name: string, fields?: LogFields): void {
+  const bindings: Record<string, unknown> = {}
+  const rest: Record<string, unknown> = {}
+  if (fields) {
+    for (const key of Object.keys(fields)) {
+      const value = fields[key]
+      if (value === undefined) continue
+      if (isSessionBinding(key)) bindings[key] = value
+      else rest[key] = value
+    }
+  }
+  childLogger(bindings).info({
+    event: name,
+    at: new Date().toISOString(),
+    ...rest
+  })
+}
+
 /** 观测面：计数器 + 结构化事件行（`AGENTD_EVENT {...}`，由客户端日志采集解析） */
 class Observability {
   readonly metrics: Metrics
@@ -94,10 +126,7 @@ class Observability {
   }
 
   event(name: string, fields?: LogFields): void {
-    // JSON.stringify 自己会处理 undefined（丢掉该键），所以调用方不必清理
-    console.log(
-      `AGENTD_EVENT ${JSON.stringify({ event: name, at: new Date().toISOString(), ...fields })}`
-    )
+    writeEvent(name, fields)
   }
 }
 
