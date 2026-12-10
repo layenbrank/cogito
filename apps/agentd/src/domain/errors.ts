@@ -111,6 +111,12 @@ const ERROR_CODES = [
   /** 任务 id 不在当前目标里 */
   'task_not_found',
 
+  // ── 任务状态（todo / plan） ───────────────────────────────────
+  /** 任务状态存储未装配 */
+  'tasks_unavailable',
+  /** 任务状态请求不合法 */
+  'tasks_invalid',
+
   // ── 闸门（审批 / 追问） ────────────────────────────────────────────────
   /** 审批通道未装配 */
   'approvals_unavailable',
@@ -201,6 +207,9 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   goal_failed: 500,
   goal_action_invalid: 400,
   task_not_found: 404,
+
+  tasks_unavailable: 503,
+  tasks_invalid: 400,
 
   approvals_unavailable: 503,
   elicitations_unavailable: 503,

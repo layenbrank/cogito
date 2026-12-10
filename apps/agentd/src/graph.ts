@@ -10,12 +10,15 @@
  * 而是多轮对话根本不成立。goose 重启后旧 sessionId 会失效，所以失败时重开一次。
  */
 
+import { createHash } from 'node:crypto'
+
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph'
 import type { BaseCheckpointSaver } from '@langchain/langgraph'
 import { listHardDenyToolNames } from '@cogito/agent-protocol/policy'
 
 import { AcpTimeoutError } from './goose/client'
 import type { GooseAcpClient } from './goose/client'
+import { readTurnUsage } from './goose/usage-ledger'
 import type { GooseSupervisor } from './goose/supervisor'
 import type { ApprovalHub } from './approvals'
 import type { ElicitationHub } from './elicitations'
@@ -23,6 +26,7 @@ import { toErrorExcerpt } from './error-kind'
 import type { EventHub } from './events'
 import { BoundedKeySet, BoundedMap } from './infrastructure/bounded'
 import type { Metrics } from './observability'
+import type { TaskStore } from './task-store'
 
 /**
  * 进程内 session 表的上限。
@@ -31,6 +35,14 @@ import type { Metrics } from './observability'
  * 取 5000 既盖住正常使用，也不让长时间运行的表无限长。
  */
 const MAX_TRACKED_SESSIONS = 5_000
+
+/**
+ * 单轮工具调用上限：超过就主动取消这一轮。
+ *
+ * 失控循环是单轮成本最高的事故形态（一次能烧掉整轮预算），而 ACP 没有「轮次预算」——
+ * 只能在这里数 `tool_call`。80 远高于正常任务（常见 5–30），又能在跑飞时止损。
+ */
+const MAX_TOOL_CALLS_PER_TURN = 80
 
 const OrchestrationState = Annotation.Root({
   /** 客户端 `agent_session.id` */
@@ -150,6 +162,24 @@ interface TurnResult {
 }
 
 /**
+ * 一轮执行的成本画像（本地可观测量）。
+ *
+ * ACP 的 `usage_update` 只给上下文占用（used/size），拿不到 input/output/cache 拆分；
+ * 但「system 是否变了」「工具吐了多少字节」这两件事 agentd 自己就能算准 —— 它们恰好是
+ * 前缀缓存与上下文膨胀的两根主导因素。
+ */
+interface TurnRunResult {
+  reply: string
+  /** 本轮模型发起的工具调用次数 */
+  toolCalls: number
+  /** 工具终态负载的原始字节数（近似「进了上下文多少」） */
+  toolResultBytes: number
+  durationMs: number
+  /** 本轮开始的毫秒时间：用来从 goose 用量账本里圈出这一轮 */
+  startedAtMs: number
+}
+
+/**
  * MCP 配置指纹：`name` + `command` + `args` + 排序后的 `env`。
  *
  * 只取会影响「子进程怎么被拉起」的字段。`COGITO_BRIDGE_URL` 每次 app 重启都变，
@@ -218,6 +248,16 @@ function collectText(chunks: TextChunk[]): string {
     .join('')
 }
 
+/**
+ * 前缀指纹：用来判断「这一轮的系统提示与上一轮是否逐字节一致」。
+ *
+ * DeepSeek 的磁盘缓存按**从开头逐字节相同的前缀**命中，只要 system 里有一个字符变了，
+ * 变化点之后全部按未命中计费。这里只存 16 位十六进制摘要，不存全文。
+ */
+function hashText(text: string): string {
+  return createHash('sha1').update(text).digest('hex').slice(0, 16)
+}
+
 /** 工具名：与客户端同一口径（`name` → `title` → 占位），日志与工具卡才对得上 */
 function findToolTraceName(record: Record<string, unknown>): string {
   const name = typeof record.name === 'string' ? record.name.trim() : ''
@@ -282,11 +322,34 @@ interface GooseGraphOptions {
   metrics?: Metrics | null
   /** session 一建立/被复用就登记：agentd 的取消路径要在 checkpoint 落盘前拿到它 */
   onSession?: (threadID: string, sessionId: string) => void
+  /**
+   * goose 的数据根（`GOOSE_PATH_ROOT`）。给了才读 `usage_ledger`；CI / 单测不配就不读。
+   */
+  goosePathRoot?: string | null
+  /**
+   * 线程任务状态。给了就把快照渲染进本轮系统提示：
+   * 模型每轮都看到「目标 / 待办 / 计划」，不需要客户端另发一段消息。
+   */
+  tasks?: TaskStore | null
 }
 
 function compileGooseGraph(options: GooseGraphOptions) {
   const { supervisor, checkpointer, approvals, elicitations, events, logEvent, metrics, onSession } =
     options
+  const goosePathRoot = options.goosePathRoot ?? null
+  const taskStore = options.tasks ?? null
+
+  /**
+   * 把任务状态追加到系统提示。
+   *
+   * 追加而不是替换：渲染结果带 `<task-state>` 围栏，安全段与项目约定仍在前面；
+   * 状态一变哈希就变，`applySystemText` 会自动重发（这正是我们要的）。
+   */
+  function withTaskState(systemText: string, threadID: string): string {
+    if (!taskStore) return systemText
+    const block = taskStore.render(threadID)
+    return block ? `${systemText}\n\n${block}` : systemText
+  }
   /**
    * sessionId → threadID：审批请求只带 sessionId，得靠这张表回到线程。
    *
@@ -346,8 +409,11 @@ function compileGooseGraph(options: GooseGraphOptions) {
     prompt: string,
     threadID: string,
     runID?: string
-  ): Promise<string> {
+  ): Promise<TurnRunResult> {
     const chunks: TextChunk[] = []
+    const startedAt = Date.now()
+    let toolCalls = 0
+    let toolResultBytes = 0
     /**
      * 工具调用的开始时刻，按 `toolCallId` 对账。
      *
@@ -367,6 +433,21 @@ function compileGooseGraph(options: GooseGraphOptions) {
       // 工具卡在 goose 内部跑：成败只有这条流看得见，不记下来事后无从对账
       if (record.sessionUpdate === 'tool_call') {
         const toolCallId = typeof record.toolCallId === 'string' ? record.toolCallId : ''
+        toolCalls += 1
+        if (toolCalls > MAX_TOOL_CALLS_PER_TURN) {
+          logEvent?.('run.loop_guard', {
+            threadID,
+            runID,
+            gooseSessionId: sessionId,
+            toolCalls
+          })
+          // 只取消一次：后续工具调用还可能继续到达，重复 cancel 没有意义
+          if (toolCalls === MAX_TOOL_CALLS_PER_TURN + 1) {
+            void client.cancel(sessionId).catch(function () {
+              // goose 已经没了：不用再取消
+            })
+          }
+        }
         if (toolCallId) {
           pendingToolCalls.set(toolCallId, {
             name: findToolTraceName(record),
@@ -379,6 +460,8 @@ function compileGooseGraph(options: GooseGraphOptions) {
       if (record.sessionUpdate === 'tool_call_update') {
         // 中间态（in_progress）不记：一轮里几十条，日志会被进度刷满
         if (record.status !== 'completed' && record.status !== 'failed') return
+        // 终态负载近似「这一轮有多少字节回了模型」：不包含中间进度，口径稳定可比较
+        toolResultBytes += Buffer.byteLength(JSON.stringify(update), 'utf8')
         const toolCallId = typeof record.toolCallId === 'string' ? record.toolCallId : ''
         const started = toolCallId ? pendingToolCalls.get(toolCallId) : undefined
         if (toolCallId) pendingToolCalls.delete(toolCallId)
@@ -421,7 +504,13 @@ function compileGooseGraph(options: GooseGraphOptions) {
     } finally {
       unsubscribe()
     }
-    return collectText(chunks)
+    return {
+      reply: collectText(chunks),
+      toolCalls,
+      toolResultBytes,
+      durationMs: Date.now() - startedAt,
+      startedAtMs: startedAt
+    }
   }
 
   /** 设置本会话的权限档；空值不改（沿用 goose 当前档）。
@@ -447,6 +536,16 @@ function compileGooseGraph(options: GooseGraphOptions) {
   const hardenedSessions = new BoundedKeySet(MAX_TRACKED_SESSIONS)
 
   /**
+   * sessionId → 上一次写进 goose 的系统提示摘要。
+   *
+   * 同一 thread 的不同轮次会带同一份 systemText（除非场景/项目约定变了），重复
+   * `system-prompt/set` 只会白白把那一段前缀重新推一遍；更糟的是，若 goose 的 `append`
+   * 语义是「追加」而不是「按 key 替换」，每轮重发会让系统提示单调变长。
+   * 键是 sessionId：goose 重启后会话换了，缓存自然失效。
+   */
+  const appliedSystemPrompts = new BoundedMap<string, string>(MAX_TRACKED_SESSIONS)
+
+  /**
    * 把「黑盒 shell / 原厂写工具」写成 `never_allow`，**每个会话一次**。
    *
    * ## 为什么必须在 agentd 做
@@ -470,6 +569,14 @@ function compileGooseGraph(options: GooseGraphOptions) {
       for (const tool of listed.tools ?? []) {
         if (typeof tool.name === 'string' && tool.name.length > 0) names.push(tool.name)
       }
+      // 工具面是**固定前缀成本**：工具数量与 schema 字节每轮都要随 system 一起走。
+      // 没有这个基线，「关掉几个扩展能省多少」就只能猜。
+      logEvent?.('tools.surface', {
+        threadID: sessionThreads.get(sessionId),
+        gooseSessionId: sessionId,
+        count: listed.tools?.length ?? 0,
+        schemaBytes: Buffer.byteLength(JSON.stringify(listed.tools ?? []), 'utf8')
+      })
       const denied = listHardDenyToolNames(names)
       if (denied.length > 0) {
         await client.request('_goose/unstable/tools/permissions/set', {
@@ -484,20 +591,29 @@ function compileGooseGraph(options: GooseGraphOptions) {
     }
   }
 
-  /** 把本轮的附加系统提示挂到会话上；失败不拦这一轮（软参数）。 */
+  /**
+   * 把本轮的附加系统提示挂到会话上；失败不拦这一轮（软参数）。
+   *
+   * **内容没变就不重发**：这一段是请求最前面的前缀，重复推同一份内容除了浪费一次
+   * ACP 往返，没有任佥好处；内容变了才写，并且写完才记摘要（失败时下一轮会重试）。
+   */
   async function applySystemText(
     client: GooseAcpClient,
     sessionId: string,
     text: string
   ): Promise<void> {
-    if (!text.trim()) return
+    const body = text.trim()
+    if (!body) return
+    const digest = hashText(body)
+    if (appliedSystemPrompts.get(sessionId) === digest) return
     try {
       await client.request('_goose/unstable/session/system-prompt/set', {
         sessionId,
         mode: 'append',
         key: 'cogito',
-        text: text.trim()
+        text: body
       })
+      appliedSystemPrompts.set(sessionId, digest)
     } catch (error) {
       console.warn(`[agent] 设置 system prompt 失败（本轮继续）：${String(error)}`)
     }
@@ -521,6 +637,42 @@ function compileGooseGraph(options: GooseGraphOptions) {
     return typeof value === 'string' && value ? value : undefined
   }
 
+  /**
+   * 每轮结束时的成本画像：日志一行（`AGENTD_EVENT run.metrics`）+ 一条 `metrics` 事件。
+   *
+   * 为什么用事件而不是只写日志：客户端要能在「上下文/用量」面板里把「前缀是否稳定」
+   * 与「工具输出碎了多少」展示出来；日志只服务开发期排障。
+   */
+  function emitRunMetrics(
+    threadID: string,
+    runID: string | undefined,
+    sessionId: string,
+    systemText: string,
+    prompt: string,
+    turn: TurnRunResult
+  ): void {
+    // 真实 input/output/cache 只能从 goose 的用量账本里拿（ACP 只给 used/size）；
+    // 拿不到时 usage 为 null，而不是编一组 0 混淆「没上报」与「真为 0」。
+    const usage = readTurnUsage({ pathRoot: goosePathRoot, sessionId, sinceMs: turn.startedAtMs })
+    const metricsPayload = {
+      systemTextBytes: Buffer.byteLength(systemText, 'utf8'),
+      systemTextHash: hashText(systemText),
+      promptBytes: Buffer.byteLength(prompt, 'utf8'),
+      replyBytes: Buffer.byteLength(turn.reply, 'utf8'),
+      toolCalls: turn.toolCalls,
+      toolResultBytes: turn.toolResultBytes,
+      turnMs: turn.durationMs,
+      usage
+    }
+    logEvent?.('run.metrics', {
+      threadID,
+      runID,
+      gooseSessionId: sessionId,
+      ...metricsPayload
+    })
+    events?.emit(threadID, 'metrics', metricsPayload, runID)
+  }
+
   async function gooseNode(
     state: typeof OrchestrationState.State,
     config?: unknown
@@ -532,6 +684,7 @@ function compileGooseGraph(options: GooseGraphOptions) {
     bindIncoming(client)
     const threadID = state.threadID || threadIDFromConfig(config)
     const runID = runIDFromConfig(config)
+    const systemText = withTaskState(state.systemText, threadID)
 
     const fingerprint = fingerprintSession(state.cwd, state.mcpServers)
     // 会话能复用，前提是**工具面配置没变**。桥地址是内核随机端口，app 重启就换一个；
@@ -544,10 +697,18 @@ function compileGooseGraph(options: GooseGraphOptions) {
         await applyMode(client, state.sessionId, state.mode)
         await ensureHardDeny(client, state.sessionId)
         // 复用会话也要重挂：同一 thread 的不同轮次可能带不同场景的系统提示
-        await applySystemText(client, state.sessionId, state.systemText)
+        await applySystemText(client, state.sessionId, systemText)
         onSession?.(threadID, state.sessionId)
+        const turn = await runTurn(
+          client,
+          state.sessionId,
+          state.prompt,
+          threadID,
+          runID
+        )
+        emitRunMetrics(threadID, runID, state.sessionId, systemText, state.prompt, turn)
         return {
-          reply: await runTurn(client, state.sessionId, state.prompt, threadID, runID),
+          reply: turn.reply,
           sessionId: state.sessionId,
           mcpFingerprint: state.mcpFingerprint
         }
@@ -562,9 +723,10 @@ function compileGooseGraph(options: GooseGraphOptions) {
     onSession?.(threadID, session.sessionId)
     await applyMode(client, session.sessionId, state.mode)
     await ensureHardDeny(client, session.sessionId)
-    await applySystemText(client, session.sessionId, state.systemText)
-    const reply = await runTurn(client, session.sessionId, state.prompt, threadID, runID)
-    return { reply, sessionId: session.sessionId, mcpFingerprint: fingerprint }
+    await applySystemText(client, session.sessionId, systemText)
+    const turn = await runTurn(client, session.sessionId, state.prompt, threadID, runID)
+    emitRunMetrics(threadID, runID, session.sessionId, systemText, state.prompt, turn)
+    return { reply: turn.reply, sessionId: session.sessionId, mcpFingerprint: fingerprint }
   }
 
   const builder = new StateGraph(OrchestrationState)

@@ -112,6 +112,12 @@ const MIGRATIONS: readonly Migration[] = [
       );
       CREATE INDEX IF NOT EXISTS gate_requests_by_thread
         ON gate_requests(thread_id, state);
+      -- 线程任务状态（todo / plan / 目标）：一份状态，三种模式共用（见 task-store.ts）
+      CREATE TABLE IF NOT EXISTS task_state (
+        thread_id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
       -- 目标状态真源（见 goal-store.ts）：objective / 预算 / 已用轮次与 token / 6 态
       CREATE TABLE IF NOT EXISTS goal_runs (
         thread_id TEXT PRIMARY KEY,

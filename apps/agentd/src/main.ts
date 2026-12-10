@@ -17,6 +17,7 @@ import { RunEventStore } from './event-store'
 import { GateStore } from './gate-store'
 import { compileGooseGraph } from './graph'
 import { GoalStore } from './goal-store'
+import { TaskStore } from './task-store'
 import { GooseSupervisor } from './goose/supervisor'
 import { Observability } from './observability'
 import { SERVICE_NAME, httpApp } from './server'
@@ -120,6 +121,8 @@ async function bootstrap(): Promise<void> {
   })
   // 目标状态真源：预算 / 已用轮次与 token / 任务 DAG / 决策幂等键
   const goals = new GoalStore(db)
+  // 线程任务状态：todo / plan / 目标共用一份，每轮渲染进系统提示
+  const tasks = new TaskStore(db)
 
   // 事件日志与 gate 请求都落库：内存只服务实时尾部与当前进程的 waiter
   const eventStore = new RunEventStore(db)
@@ -202,6 +205,10 @@ async function bootstrap(): Promise<void> {
       approvals,
       elicitations,
       events,
+      // 每轮真实 input/output/cache 只能从 goose 的用量账本里读（ACP 只给 used/size）
+      goosePathRoot: config.goosePathRoot,
+      // 任务状态随系统提示注入：模型每轮都看得到目标 / 待办 / 计划
+      tasks,
       // session 一建立就登记：取消路径不等 checkpoint 落盘
       onSession: function (threadID, sessionID) {
         sessions.remember(threadID, sessionID)
@@ -215,6 +222,7 @@ async function bootstrap(): Promise<void> {
     events,
     sessions,
     goals,
+    tasks,
     validation: {
       allowedRoots: config.allowedRoots,
       mcpAllowedCommands: config.mcpAllowedCommands,

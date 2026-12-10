@@ -23,6 +23,7 @@ import type { ApprovalHub } from './approvals'
 import type { ElicitationHub } from './elicitations'
 import type { EventHub } from './events'
 import type { GoalStore } from './goal-store'
+import type { TaskStore } from './task-store'
 import { GoalLoop } from './goal/runner'
 import { GoalTurn } from './application/goal/goal-turn'
 import { RunRegistry } from './application/runs/run-registry'
@@ -41,6 +42,7 @@ import { mountGateRoutes } from './http/routes/gates'
 import { mountBrowserRoutes } from './http/routes/browser'
 import { mountThreadRoutes } from './http/routes/threads'
 import { mountGoalRoutes } from './http/routes/goal'
+import { mountTaskRoutes } from './http/routes/tasks'
 import { mountRunRoutes } from './http/routes/runs'
 import { mountEventRoutes } from './http/routes/events'
 import { childLogger } from './infrastructure/observability/logger'
@@ -86,6 +88,8 @@ interface AgentServerOptions {
   sessions?: SessionRegistry | null
   /** 目标状态真源（agentd）；为 null 时 `/threads/:id/goal` 一律 503 */
   goals?: GoalStore | null
+  /** 线程任务状态（todo / plan）：为 null 时 `/threads/:id/tasks` 一律 503 */
+  tasks?: TaskStore | null
   /**
    * 是否自动驱动目标（默认开）。
    *
@@ -141,6 +145,7 @@ function assembleAgentServer(options: AgentServerOptions): AgentServer {
   const runRegistry = new RunRegistry()
   const sessions = options.sessions ?? null
   const goals = options.goals ?? null
+  const tasks = options.tasks ?? null
   const limits = options.validation ?? null
   /** 长驻 SSE 连接：关停时主动结束，`server.close()` 才有机会回调 */
   const connections = new SSEConnections()
@@ -458,6 +463,21 @@ function assembleAgentServer(options: AgentServerOptions): AgentServer {
         interruptGoalLoop(threadID)
         goals?.clear(threadID)
         events?.emit(threadID, 'goal', { action: 'clear', goal: null, tasks: [] })
+      }
+    })
+
+    /**
+     * 任务状态（todo / plan）：工具与客户端都写这里；agentd 每轮把它渲染进系统提示。
+     */
+    mountTaskRoutes(app, {
+      tasks,
+      hasThread: function (threadID: string): boolean {
+        return ensureThread(threadID) !== null
+      },
+      broadcastTasks: function (threadID: string, action: string): void {
+        const state = tasks?.read(threadID) ?? null
+        events?.emit(threadID, 'tasks', { action, state })
+        logEvent?.('tasks', { threadID, action, status: state?.status ?? 'none' })
       }
     })
 

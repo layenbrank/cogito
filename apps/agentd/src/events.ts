@@ -44,6 +44,17 @@ interface RunEvent {
     | 'elicitation_settled'
     | 'status'
     | 'goal'
+    /**
+     * 任务状态变更（todo / plan）。与 `goal` 同构：客户端按 `state` 整份替换。
+     */
+    | 'tasks'
+    /**
+     * 每轮成本观测（system 哈希 / 工具输出字节 / 耗时）。
+     *
+     * 不参与渲染：旧客户端按 `ignored` 丢弃（`parseRunFrame` 的 default 分支），
+     * 所以新增它不会把任何人的会话打挂。
+     */
+    | 'metrics'
   payload?: unknown
   /** 归属哪一轮（approval/status 尽量带上，便于按 run 结案） */
   runID?: string
