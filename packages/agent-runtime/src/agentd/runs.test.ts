@@ -139,6 +139,40 @@ describe('parseRunFrame', function () {
     })
     expect(parseRunFrame({ event: 'ping', data: {} })).toEqual({ kind: 'ignored' })
   })
+
+  it('metrics 帧带出成本画像（含真实用量）', function () {
+    const frame = parseRunFrame({
+      event: 'run',
+      data: {
+        seq: 12,
+        runID: 'run-2',
+        kind: 'metrics',
+        payload: {
+          systemTextBytes: 1200,
+          systemTextHash: 'abc',
+          promptBytes: 40,
+          replyBytes: 80,
+          toolCalls: 2,
+          toolResultBytes: 900,
+          turnMs: 1500,
+          usage: {
+            requests: 3,
+            inputTokens: 1000,
+            outputTokens: 100,
+            totalTokens: 1100,
+            cacheReadTokens: 800,
+            cacheWriteTokens: 0,
+            compactionRequests: 0,
+            cost: null
+          }
+        }
+      }
+    })
+    expect(frame.kind).toBe('metrics')
+    if (frame.kind !== 'metrics') return
+    expect(frame.runID).toBe('run-2')
+    expect(frame.payload.usage?.cacheReadTokens).toBe(800)
+  })
 })
 
 describe('createRunCursor', function () {

@@ -84,4 +84,23 @@ describe('parseAcpStreamEvent', function () {
       )
     ).toMatchObject({ kind: 'tool-result', toolCallId: 't1' })
   })
+
+  it('执行中带产出 → tool-progress（命令尾巴是滚出来的）', function () {
+    expect(
+      parseAcpStreamEvent(
+        {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 't1',
+          name: 'cogito_terminal_run',
+          status: 'in_progress',
+          content: [{ type: 'content', content: { type: 'text', text: 'building…' } }]
+        } as never,
+        context()
+      )
+    ).toMatchObject({
+      kind: 'tool-progress',
+      toolCallId: 't1',
+      toolName: 'cogito_terminal_run'
+    })
+  })
 })

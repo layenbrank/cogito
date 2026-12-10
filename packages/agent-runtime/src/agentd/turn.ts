@@ -43,6 +43,7 @@ import type {
   AgentdApprovalTicket,
   AgentdElicitationPayload,
   AgentdGoalPayload,
+  AgentdMetricsPayload,
   AgentdRunFrame
 } from './runs'
 import { annotateRunFailure } from './run-error'
@@ -87,6 +88,8 @@ type TurnItem =
   | { kind: 'approval'; ticket: AgentdApprovalTicket }
   | { kind: 'approval_settled'; toolCallId: string; approved: boolean }
   | { kind: 'elicitation'; request: AgentdElicitationPayload['elicitation'] }
+  /** 每轮成本画像：系统前缀哈希、工具输出字节、真实用量（宿主展示用，不进正文） */
+  | { kind: 'metrics'; payload: AgentdMetricsPayload; runID: string | null }
   | { kind: 'stop'; stopReason: TurnStopReason }
 
 type TurnFailureCode =
@@ -471,6 +474,10 @@ async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
       case 'goal':
         // 目标快照只是「镜像」：不参与本轮正文，也不改游标以外的任何状态
         input.onGoal?.(decoded.payload)
+        return items
+      case 'metrics':
+        // 成本画像：交给宿主展示/落库，不进正文
+        items.push({ kind: 'metrics', payload: decoded.payload, runID: decoded.runID })
         return items
       case 'status': {
         if (decoded.payload.phase !== 'settled') return items

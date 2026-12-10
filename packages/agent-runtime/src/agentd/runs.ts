@@ -156,6 +156,39 @@ interface AgentdStatusPayload {
   errorKind?: RunFailureKind
 }
 
+/** 一轮的 token 用量（来自 goose `usage_ledger`；拿不到时为 null） */
+interface AgentdTurnUsage {
+  /** 本轮上游请求数（含压缩请求） */
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  /** 缓存命中的输入 token（DeepSeek 的 `prompt_cache_hit_tokens`） */
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  /** 本轮触发的压缩请求数；> 0 说明这一轮重写过上下文 */
+  compactionRequests: number
+  cost: number | null
+}
+
+/**
+ * 每轮成本观测（`kind:'metrics'`）：system 前缀是否稳定、工具吐了多少字节、真实用量。
+ *
+ * 与 `status` 分开：它是**诊断数据**，不参与终态判定、不渲染成消息；旧客户端
+ * 按 `ignored` 丢弃，不影响会话。
+ */
+interface AgentdMetricsPayload {
+  systemTextBytes: number
+  /** 系统提示的摘要：变了就说明请求前缀从那个点之后全失效 */
+  systemTextHash: string
+  promptBytes: number
+  replyBytes: number
+  toolCalls: number
+  toolResultBytes: number
+  turnMs: number
+  usage: AgentdTurnUsage | null
+}
+
 /**
  * 帧的判别结果。
  *
@@ -209,6 +242,7 @@ type AgentdRunFrame =
       payload: AgentdElicitationSettledPayload
     }
   | { kind: 'status'; seq: number | null; runID: string | null; payload: AgentdStatusPayload }
+  | { kind: 'metrics'; seq: number | null; runID: string | null; payload: AgentdMetricsPayload }
   /** 目标状态变更（agentd 是真源）：客户端只做 read-model + 审计落库 */
   | { kind: 'goal'; seq: number | null; runID: string | null; payload: AgentdGoalPayload }
   | { kind: 'ignored' }
@@ -294,6 +328,7 @@ function parseRunFrame(frame: SSEFrame): AgentdRunFrame {
     case 'elicitation_settled':
     case 'status':
     case 'goal':
+    case 'metrics':
       return toPayloadFrame(frame.data.kind, seq, runID, payload)
     default:
       return { kind: 'ignored' }
@@ -342,6 +377,8 @@ export type {
   AgentdElicitationPayload,
   AgentdElicitationSettledPayload,
   AgentdRunFrame,
+  AgentdMetricsPayload,
+  AgentdTurnUsage,
   AgentdStatusPayload,
   RunCursor
 }

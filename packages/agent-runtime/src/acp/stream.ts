@@ -333,15 +333,27 @@ const STREAM_MAPPER: Partial<{
   },
 
   tool_call_update(update) {
-    // 只有走到终态才算一次结果；中间态的进度更新不进事件流（卡片自己按 tool-call 展示）
-    if (update.status !== 'completed' && update.status !== 'failed') return null
-    return {
-      kind: 'tool-result',
-      toolCallId: update.toolCallId,
-      toolName: findToolName(update),
-      output: findToolOutput(update),
-      isError: update.status === 'failed'
+    const output = findToolOutput(update)
+    if (update.status === 'completed' || update.status === 'failed') {
+      return {
+        kind: 'tool-result',
+        toolCallId: update.toolCallId,
+        toolName: findToolName(update),
+        output,
+        isError: update.status === 'failed'
+      }
     }
+    // 执行中的进度：有产出就喂给界面（命令尾巴 / 浏览器读到一半的元素），
+    // 没有产出（纯状态跳变）就不进事件流 —— 那只是噪音。
+    if (update.status === 'in_progress' && output !== null) {
+      return {
+        kind: 'tool-progress',
+        toolCallId: update.toolCallId,
+        toolName: findToolName(update),
+        output
+      }
+    }
+    return null
   },
 
   plan(update) {
