@@ -8,7 +8,27 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { buildImmediateCallExpression } from './page-tools'
+import { buildImmediateCallExpression, toFrameArg } from './page-tools'
+
+describe('toFrameArg', function () {
+  it("原样识别 'all'", function () {
+    expect(toFrameArg('all')).toBe('all')
+  })
+
+  it('数字与数字字符串都收成整数', function () {
+    expect(toFrameArg(3)).toBe(3)
+    expect(toFrameArg('2')).toBe(2)
+    expect(toFrameArg(2.9)).toBe(2)
+  })
+
+  it('省略 / 空串 / 非法值都当作「没指定」', function () {
+    expect(toFrameArg(undefined)).toBeUndefined()
+    expect(toFrameArg(null)).toBeUndefined()
+    expect(toFrameArg('')).toBeUndefined()
+    expect(toFrameArg('  ')).toBeUndefined()
+    expect(toFrameArg('frame-1')).toBeUndefined()
+  })
+})
 
 describe('buildImmediateCallExpression', function () {
   it('函数字面量与参数拼成「立即调用」形态', function () {

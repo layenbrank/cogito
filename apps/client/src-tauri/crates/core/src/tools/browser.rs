@@ -42,9 +42,8 @@ fn tab_property() -> Value {
 /// 可选的 frame 序号：不传就在「主 frame → 各子 frame」里自动找
 fn frame_property() -> Value {
     json!({
-        "type": "integer",
-        "minimum": 0,
-        "description": "要操作的 iframe 序号（read 的 outline 结果里带 frame 字段）；省略则先找主 frame、再按顺序找各子 frame"
+        "type": ["integer", "string"],
+        "description": "iframe 序号（read 的 outline 结果里带 frame 字段）；省略则先找主 frame、再按顺序找各子 frame。read 的 text / outline 可传 'all' 合并全部帧；传了不存在的序号会直接报错，而不是静默返回空"
     })
 }
 
@@ -84,7 +83,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             READ,
-            "读取内嵌浏览器的页面：`outline` 返回可交互元素清单（带 selector，可直接喂给 cogito_browser_act），`text` 返回正文；`assertText` / `assertVisible` 做断言（失败返回 ok:false 与 reason，供重试）。iframe 里的元素也会被读到，条目上的 frame 字段说明它在第几个 frame（不传就用 0 或不传）。",
+            "读取内嵌浏览器的页面：`outline` 返回可交互元素清单（带 selector，可直接喂给 cogito_browser_act），`text` 返回正文。老后台的主体常在一个 iframe 里：正文读不到时先看 outline 返回的 frame 字段，再用 frame 指定或传 'all' 合并全部帧。`text` 配上 selector 则返回**单个元素的值**（innerText / value / checked / 属性），用来取“某个单元格/输入框到底写了什么”。`assertText` / `assertVisible` 做断言，失败时附当前文本片段、最相近的前缀命中与命中次数，不用再人工比对。",
             Effect::Read,
             json!({
                 "type": "object",
@@ -94,7 +93,7 @@ pub fn specs() -> Vec<ToolSpec> {
                     "mode": {
                         "type": "string",
                         "enum": ["outline", "text", "assertText", "assertVisible"],
-                        "description": "默认 outline；assertText 需 value=期望子串；assertVisible 需 selector"
+                        "description": "默认 outline；text 不带 selector 时返回正文（可配 frame）；assertText 需 value=期望子串；assertVisible 需 selector"
                     },
                     "limit": {
                         "type": "integer",
@@ -102,8 +101,9 @@ pub fn specs() -> Vec<ToolSpec> {
                         "description": "「outline」最多返回多少个可交互元素，默认 60，上限 200（不影响正文）"
                     },
                     "maxChars": { "type": "integer", "minimum": 200, "description": "「text」返回的正文上限（字符），默认 8000，上限 200000；超出时 truncated=true" },
-                    "selector": { "type": "string", "description": "assertVisible / 可选断言范围" },
-                    "value": { "type": "string", "description": "assertText 的期望子串" }
+                    "selector": { "type": "string", "description": "assertVisible 的选择器；assertText 的断言范围；text 模式下表示取这个元素的值（而不是整页正文）" },
+                    "value": { "type": "string", "description": "assertText 的期望子串" },
+                    "includeHidden": { "type": "boolean", "description": "outline 是否包含隐藏元素（默认 false；包含时隐藏项带 hidden:true，skippedHidden 仍会计数）" }
                 }
             }),
         ),

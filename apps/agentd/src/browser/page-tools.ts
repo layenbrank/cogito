@@ -39,7 +39,10 @@ export interface ReadArgs {
   maxChars?: number
   selector?: string
   value?: string
-  frame?: number
+  /** 数字 = 指定帧；`'all'` = 合并全部帧（仅 text 有意义） */
+  frame?: number | string
+  /** `outline` 是否把隐藏元素也收进来（默认 false，只统计到 skippedHidden） */
+  includeHidden?: boolean
 }
 
 export interface ActArgs {
@@ -47,7 +50,7 @@ export interface ActArgs {
   action: string
   selector?: string
   value?: string
-  frame?: number
+  frame?: number | string
 }
 
 export interface WaitArgs {
@@ -55,7 +58,7 @@ export interface WaitArgs {
   condition?: string
   selector?: string
   timeoutMs?: number
-  frame?: number
+  frame?: number | string
 }
 
 function toInteger(value: unknown, fallback: number, min: number, max: number): number {
@@ -115,8 +118,16 @@ const OUTLINE_SCRIPT = String.raw`
     let hidden = 0
     for (const el of nodes) {
       if (items.length >= options.limit) break
-      if (!isVisible(el)) { hidden += 1; continue }
-      items.push(describe(el))
+      const visible = isVisible(el)
+      if (!visible) {
+        hidden += 1
+        // 默认跳过隐藏节点；includeHidden 时也收进来并打标，
+        // 否则「明明有这个按钮却 outline 里没有」永远查不清
+        if (!options.includeHidden) continue
+      }
+      const item = describe(el)
+      if (!visible) item.hidden = true
+      items.push(item)
     }
     return { items, total: nodes.length, skippedHidden: hidden }
   }
@@ -131,13 +142,76 @@ const TEXT_SCRIPT = String.raw`
   }
 `
 
+/**
+ * 单元素取值：`mode=text` 带 `selector` 时用。
+ *
+ * 只给 `innerText` 不够 —— 「这个单元格到底写了什么」经常在 `value`（输入框）、
+ * `checked`（勾选态）或属性（`href` / `data-id`）里。返回 null 表示没命中，
+ * 让调用方继续看下一个 frame。
+ */
+const ELEMENT_SCRIPT = String.raw`
+  (input) => {
+    const el = document.querySelector(input.selector)
+    if (!el) return null
+    const attr = (name) => el.getAttribute(name)
+    const attrs = {}
+    for (const name of ['href', 'src', 'title', 'name', 'type', 'alt', 'placeholder', 'aria-label', 'data-id']) {
+      const value = attr(name)
+      if (value !== null) attrs[name] = value
+    }
+    const raw = String(el.innerText || el.textContent || '')
+    const text = raw.trim().replace(/\n{3,}/g, '\n\n')
+    return {
+      tag: el.tagName.toLowerCase(),
+      text: text.slice(0, input.maxChars),
+      chars: text.length,
+      value: typeof el.value === 'string' ? el.value : null,
+      checked: typeof el.checked === 'boolean' ? el.checked : null,
+      disabled: el.disabled === true || attr('aria-disabled') === 'true',
+      attrs: attrs
+    }
+  }
+`
+
 const ASSERT_TEXT_SCRIPT = String.raw`
   (input) => {
     const root = input.scope ? document.querySelector(input.scope) : document.body
-    if (!root) return { ok: false, reason: '断言范围无匹配元素' }
-    const text = (root.innerText || '').trim()
-    const ok = input.needle.length > 0 && text.includes(input.needle)
-    return { ok: ok, reason: ok ? null : '未找到期望文本' }
+    if (!root) return { ok: false, reason: '断言范围无匹配元素', chars: 0 }
+    const text = String(root.innerText || '').trim()
+    if (input.needle.length === 0) return { ok: false, reason: '缺少期望子串', chars: text.length }
+
+    // 命中次数：多处出现时本身就是有用信息（列表渲染两次 / 隐藏模板位）
+    let count = 0
+    let from = 0
+    while ((from = text.indexOf(input.needle, from)) >= 0) {
+      count += 1
+      from += input.needle.length
+    }
+    if (count > 0) return { ok: true, count: count, chars: text.length }
+
+    // 失败时把「当前文本开头」与「最相近的前缀命中」一起给回去，
+    // 否则模型只能再调一次 text 人工比对（而 text 又可能读错 frame）
+    const nearest = (() => {
+      const limit = Math.min(input.needle.length - 1, 12)
+      for (let length = limit; length >= 2; length -= 1) {
+        const head = input.needle.slice(0, length)
+        const at = text.indexOf(head)
+        if (at >= 0) {
+          return {
+            matchedPrefix: head,
+            around: text.slice(Math.max(0, at - 40), at + 80)
+          }
+        }
+      }
+      return null
+    })()
+    return {
+      ok: false,
+      reason: '未找到期望文本',
+      chars: text.length,
+      excerpt: text.slice(0, input.excerptChars),
+      nearest: nearest
+    }
   }
 `
 
@@ -186,12 +260,42 @@ function frameIndex(page: Page, frame: Frame): number {
   return index < 0 ? 0 : index
 }
 
-/** 主 frame 优先，其余按文档顺序；`only` 给了就只看那一帧 */
-function orderedFrames(page: Page, only?: number): Frame[] {
+type FrameArg = number | 'all' | undefined
+
+/** `frame` 参数可能是数字、数字字符串，也可能是 `'all'` */
+export function toFrameArg(value: unknown): FrameArg {
+  if (value === 'all') return 'all'
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value)
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return Math.trunc(parsed)
+  }
+  return undefined
+}
+
+interface FrameSelection {
+  frames: Frame[]
+  /** 越界等原因造成的失败；非空时调用方直接把它当 reason 返回 */
+  error?: string
+}
+
+/**
+ * 挑出要处理的 frame。
+ *
+ * 帧号越界**必须报错**：以前返回空数组，read 就静默给出 `{items:[], total:0}`，
+ * 和「这个 frame 本来就是空页面」完全无法区分，wait 也要白等到超时才发现。
+ */
+function pickFrames(page: Page, only: FrameArg): FrameSelection {
   const frames = page.frames()
-  if (only === undefined) return frames
+  if (only === undefined || only === 'all') return { frames }
   const picked = frames[only]
-  return picked ? [picked] : []
+  if (picked === undefined) {
+    return {
+      frames: [],
+      error: `没有第 ${only} 个 frame（本页共 ${frames.length} 个，序号从 0 开始）`
+    }
+  }
+  return { frames: [picked] }
 }
 
 interface OutlineItem {
@@ -204,6 +308,25 @@ interface OutlineItem {
   frame: number
 }
 
+/** 单个元素的取值结果（`mode=text` + `selector`） */
+interface ElementValue {
+  tag: string
+  text: string
+  chars: number
+  value: string | null
+  checked: boolean | null
+  disabled: boolean
+  attrs: Record<string, string>
+}
+
+/** `assertText` 的失败现场：给模型足够信息判断「是读错帧，还是真没有」 */
+interface AssertTextMiss {
+  reason?: string
+  chars?: number
+  excerpt?: string
+  nearest?: { matchedPrefix: string; around: string } | null
+}
+
 /** 读：outline / text / assertText / assertVisible */
 export async function readPage(page: Page, args: ReadArgs): Promise<Record<string, unknown>> {
   const mode = toStringValue(args.mode) || 'outline'
@@ -211,11 +334,61 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
   const title = await page.title().catch(function () {
     return ''
   })
+  const frameArg = toFrameArg(args.frame)
+  const selection = pickFrames(page, frameArg)
+
+  // 帧号越界先失败：不然后面所有模式都会静默返回「空」
+  if (selection.error !== undefined) {
+    return { ok: false, reason: selection.error, url, title, frame: frameArg }
+  }
+  const frames = selection.frames
 
   if (mode === 'text') {
     const maxChars = toInteger(args.maxChars, TEXT_MAX_DEFAULT, 200, TEXT_MAX_MAX)
+    const scope = toStringValue(args.selector)
+
+    // 带 selector：取这个元素的值（表格单元格 / 输入框 / 链接都走这条）
+    if (scope) {
+      for (const frame of frames) {
+        const value = await inFrame<ElementValue>(frame, ELEMENT_SCRIPT, {
+          selector: scope,
+          maxChars
+        })
+        if (value === null) continue
+        return { url, title, selector: scope, frame: frameIndex(page, frame), ...value }
+      }
+      return { ok: false, reason: `没有匹配 ${scope} 的元素`, selector: scope, url, title }
+    }
+
+    // frame=all：所有帧的正文按文档顺序拼起来，每段标上帧号
+    if (frameArg === 'all') {
+      const sections: { frame: number; chars: number }[] = []
+      let text = ''
+      let truncated = false
+      for (const frame of frames) {
+        const result = await inFrame<{ text: string; chars: number }>(
+          frame,
+          TEXT_SCRIPT,
+          TEXT_MAX_MAX
+        )
+        if (result === null || result.chars === 0) continue
+        const index = frameIndex(page, frame)
+        const block = `[frame ${index}] ${result.text}`
+        const remaining = maxChars - text.length
+        if (remaining <= 0) {
+          truncated = true
+          break
+        }
+        text += (text.length > 0 ? '\n\n' : '') + block.slice(0, remaining)
+        if (block.length > remaining) truncated = true
+        sections.push({ frame: index, chars: result.chars })
+      }
+      return { url, title, frame: 'all', text, chars: text.length, truncated, sections }
+    }
+
+    // 没指定帧：主 frame 正文（与旧行为一致）
     const result = await inFrame<{ text: string; chars: number; truncated: boolean }>(
-      page.mainFrame(),
+      frames[0] ?? page.mainFrame(),
       TEXT_SCRIPT,
       maxChars
     )
@@ -231,21 +404,34 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
   if (mode === 'assertText') {
     const needle = toStringValue(args.value)
     const scope = toStringValue(args.selector)
-    for (const frame of orderedFrames(page, args.frame)) {
-      const result = await inFrame<{ ok: boolean; reason: string | null }>(
-        frame,
-        ASSERT_TEXT_SCRIPT,
-        { needle, scope }
-      )
-      if (!result) continue
+    let miss: (AssertTextMiss & { frame: number }) | null = null
+    for (const frame of frames) {
+      const result = await inFrame<
+        { ok: boolean; count?: number } & AssertTextMiss
+      >(frame, ASSERT_TEXT_SCRIPT, { needle, scope, excerptChars: 400 })
+      if (result === null) continue
       if (result.ok) {
-        return { ok: true, reason: null, needle, url, title, frame: frameIndex(page, frame) }
+        return {
+          ok: true,
+          reason: null,
+          needle,
+          count: result.count ?? 1,
+          frame: frameIndex(page, frame),
+          url,
+          title
+        }
       }
+      // 记住首个失败帧的现场，但**继续找**后面的 frame（命中可能在后头）
+      if (miss === null) miss = { ...result, frame: frameIndex(page, frame) }
     }
     return {
       ok: false,
-      reason: needle ? '未找到期望文本' : '缺少 value（assertText 需要期望子串）',
+      reason: miss?.reason ?? (needle ? '未找到期望文本' : '缺少 value（assertText 需要期望子串）'),
       needle,
+      chars: miss?.chars ?? 0,
+      excerpt: miss?.excerpt ?? null,
+      nearest: miss?.nearest ?? null,
+      frame: miss?.frame ?? null,
       url,
       title
     }
@@ -254,7 +440,7 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
   if (mode === 'assertVisible') {
     const selector = toStringValue(args.selector)
     if (!selector) return { ok: false, reason: '缺少 selector', url, title }
-    for (const frame of orderedFrames(page, args.frame)) {
+    for (const frame of frames) {
       const result = await inFrame<{ ok: boolean; reason: string | null }>(
         frame,
         VISIBLE_SCRIPT,
@@ -269,17 +455,18 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
 
   // 默认 outline：逐帧聚合，条目带 frame 序号（0 = 主 frame）
   const limit = toInteger(args.limit, OUTLINE_LIMIT_DEFAULT, 1, OUTLINE_LIMIT_MAX)
+  const includeHidden = args.includeHidden === true
   const items: OutlineItem[] = []
   let total = 0
   let skippedHidden = 0
-  for (const frame of orderedFrames(page, args.frame)) {
+  for (const frame of frames) {
     const remaining = limit - items.length
     if (remaining <= 0) break
     const result = await inFrame<{
-      items: Omit<OutlineItem, 'frame'>[]
+      items: (Omit<OutlineItem, 'frame'> & { hidden?: boolean })[]
       total: number
       skippedHidden: number
-    }>(frame, OUTLINE_SCRIPT, { limit: remaining })
+    }>(frame, OUTLINE_SCRIPT, { limit: remaining, includeHidden })
     if (!result) continue
     total += result.total
     skippedHidden += result.skippedHidden
@@ -292,6 +479,8 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
 interface ResolvedTarget {
   frame: Frame
   locator: Locator
+  /** 其它帧里也命中同一 selector 的（0 条 = 没有歧义） */
+  others: { frame: number; count: number }[]
 }
 
 /**
@@ -300,14 +489,22 @@ interface ResolvedTarget {
  * 先主 frame（绝大多数情况，也最便宜），再按文档顺序看子 frame —— 这就是「能点进
  * iframe」的地方。`first()` 是有意的：strict mode 对重复选择器直接抛错，
  * 而旧实现取的就是第一个。
+ *
+ * 但「取第一个」有个隐患：`#btnSearch` 这种 id 在多个 iframe 里都存在时，会静默
+ * 落到主 frame 的那个上。所以这里把**其它帧的命中数**一起返回，调用方写进回执，
+ * 模型看到 `otherFrames` 就知道该用 `frame` 显式指定。
  */
 export async function resolveTarget(
   page: Page,
   selector: string,
-  only?: number
+  only?: FrameArg
 ): Promise<ResolvedTarget> {
   if (!selector) throw new Error('缺少 selector')
-  for (const frame of orderedFrames(page, only)) {
+  const selection = pickFrames(page, only)
+  if (selection.error !== undefined) throw new Error(selection.error)
+
+  const hits: { frame: Frame; locator: Locator; count: number }[] = []
+  for (const frame of selection.frames) {
     const locator = frame.locator(selector).first()
     let count = 0
     try {
@@ -315,13 +512,24 @@ export async function resolveTarget(
     } catch {
       continue
     }
-    if (count > 0) return { frame, locator }
+    if (count > 0) hits.push({ frame, locator, count })
   }
-  throw new Error(
-    only === undefined
-      ? `没有找到匹配 ${selector} 的元素（已搜索主 frame 与全部 ${page.frames().length - 1} 个子 frame）`
-      : `第 ${only} 个 frame 里没有匹配 ${selector} 的元素`
-  )
+
+  const first = hits[0]
+  if (first === undefined) {
+    throw new Error(
+      only === undefined
+        ? `没有找到匹配 ${selector} 的元素（已搜索主 frame 与全部 ${page.frames().length - 1} 个子 frame）`
+        : `第 ${String(only)} 个 frame 里没有匹配 ${selector} 的元素`
+    )
+  }
+  return {
+    frame: first.frame,
+    locator: first.locator,
+    others: hits.slice(1).map(function (hit) {
+      return { frame: frameIndex(page, hit.frame), count: hit.count }
+    })
+  }
 }
 
 /** 动页面：click / type / press / scroll / hover / reload / select */
@@ -364,14 +572,24 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
     return { ok: true, action, value, elapsedMs: Date.now() - started }
   }
 
-  const target = await resolveTarget(page, selector, args.frame)
+  const target = await resolveTarget(page, selector, toFrameArg(args.frame))
   const frame = frameIndex(page, target.frame)
+  // 其它帧里也有同名元素时一并报回去：跨 iframe 撞名只能靠 frame 显式消歧
+  const ambiguity = target.others.length > 0 ? { otherFrames: target.others } : {}
 
   if (action === 'click') {
     // 先按正常可交互性检查点；超时再 force（旧实现也有同样的降级链）
     try {
       await target.locator.click({ timeout: ACTION_TIMEOUT_MS })
-      return { ok: true, action, selector, frame, mode: 'playwright', elapsedMs: Date.now() - started }
+      return {
+        ok: true,
+        action,
+        selector,
+        frame,
+        mode: 'playwright',
+        ...ambiguity,
+        elapsedMs: Date.now() - started
+      }
     } catch (error) {
       await target.locator.click({ force: true, timeout: ACTION_TIMEOUT_MS })
       return {
@@ -381,6 +599,7 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
         frame,
         mode: 'force',
         reason: error instanceof Error ? error.message.split('\n')[0] : String(error),
+        ...ambiguity,
         elapsedMs: Date.now() - started
       }
     }
@@ -388,27 +607,48 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
 
   if (action === 'type') {
     await target.locator.fill(value, { timeout: ACTION_TIMEOUT_MS })
-    return { ok: true, action, selector, frame, value, elapsedMs: Date.now() - started }
+    return { ok: true, action, selector, frame, value, ...ambiguity, elapsedMs: Date.now() - started }
   }
 
   if (action === 'press') {
     await target.locator.press(value, { timeout: ACTION_TIMEOUT_MS })
-    return { ok: true, action, selector, frame, value, elapsedMs: Date.now() - started }
+    return { ok: true, action, selector, frame, value, ...ambiguity, elapsedMs: Date.now() - started }
   }
 
   if (action === 'hover') {
     await target.locator.hover({ timeout: ACTION_TIMEOUT_MS })
-    return { ok: true, action, selector, frame, elapsedMs: Date.now() - started }
+    return { ok: true, action, selector, frame, ...ambiguity, elapsedMs: Date.now() - started }
   }
 
   if (action === 'select') {
     // value 可以是 option value 也可以是可见文案：先按 value 试，失败再按 label 试
     try {
       const picked = await target.locator.selectOption({ value }, { timeout: ACTION_TIMEOUT_MS })
-      return { ok: true, action, selector, frame, value, picked, elapsedMs: Date.now() - started }
+      return {
+        ok: true,
+        action,
+        selector,
+        frame,
+        value,
+        picked,
+        ...ambiguity,
+        elapsedMs: Date.now() - started
+      }
     } catch {
-      const picked = await target.locator.selectOption({ label: value }, { timeout: ACTION_TIMEOUT_MS })
-      return { ok: true, action, selector, frame, value, picked, elapsedMs: Date.now() - started }
+      const picked = await target.locator.selectOption(
+        { label: value },
+        { timeout: ACTION_TIMEOUT_MS }
+      )
+      return {
+        ok: true,
+        action,
+        selector,
+        frame,
+        value,
+        picked,
+        ...ambiguity,
+        elapsedMs: Date.now() - started
+      }
     }
   }
 
@@ -443,7 +683,7 @@ export async function waitPage(page: Page, args: WaitArgs): Promise<Record<strin
   const state = condition === 'selector' ? 'attached' : 'visible'
 
   try {
-    const target = await resolveTarget(page, selector, args.frame)
+    const target = await resolveTarget(page, selector, toFrameArg(args.frame))
     await target.locator.waitFor({ state, timeout: timeoutMs })
     if (condition === 'clickable') {
       // waitFor 只看可见性；「可点」还要未 disabled 且能接事件
@@ -457,6 +697,7 @@ export async function waitPage(page: Page, args: WaitArgs): Promise<Record<strin
       condition,
       selector,
       frame: frameIndex(page, target.frame),
+      ...(target.others.length > 0 ? { otherFrames: target.others } : {}),
       elapsedMs: Date.now() - started
     }
   } catch (error) {
