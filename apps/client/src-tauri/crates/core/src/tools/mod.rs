@@ -12,6 +12,7 @@ pub mod calendar;
 pub mod code;
 pub mod goal;
 pub mod knowledge;
+pub mod tasks;
 pub mod terminal;
 pub mod workspace;
 
@@ -90,6 +91,7 @@ pub fn catalog() -> Vec<ToolSpec> {
     tools.extend(terminal::specs());
     tools.extend(agents::specs());
     tools.extend(goal::specs());
+    tools.extend(tasks::specs());
     tools
 }
 
@@ -124,7 +126,7 @@ async fn dispatch(db: &DatabaseConnection, name: &str, arguments: &Value) -> Res
     if code::owns(name) {
         return code::call(db, name, arguments).await;
     }
-    if browser::owns(name) || terminal::owns(name) || agents::owns(name) || goal::owns(name) {
+    if browser::owns(name) || terminal::owns(name) || agents::owns(name) || goal::owns(name) || tasks::owns(name) {
         // 浏览器工具要访问 webview、终端工具要访问 PTY 会话、子 agent 要把活派给
         // 渲染进程（ACP 连接在那边）、目标状态要调 agentd，都只能由 app 侧执行；
         // 走到这里说明桥没有拦截（例如直接调 `tools::call` 的单测），

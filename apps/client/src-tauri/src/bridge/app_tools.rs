@@ -20,6 +20,7 @@ use crate::utils::terminal::{TerminalHub, resolve_agent_session_scoped};
 use cogito_core::tools::agents as agents_catalog;
 use cogito_core::tools::browser as browser_catalog;
 use cogito_core::tools::goal as goal_catalog;
+use cogito_core::tools::tasks as tasks_catalog;
 use cogito_core::tools::terminal as terminal_catalog;
 
 /// 子任务派发事件（渲染进程接活）：与 `shared/ipc/channels.ts` 的
@@ -29,16 +30,17 @@ const SUBAGENT_EVENT: &str = "agent://subagent-spawn";
 /// 网络列表默认 / 上限：比 read 宽，因为单条很短
 const DEFAULT_NETWORK_LIMIT: usize = 200;
 const MAX_NETWORK_LIMIT: usize = 500;
-
 /// console 默认 / 上限：一般只需看最近几十条，`error` 过滤后往往只剩几条
 const DEFAULT_CONSOLE_LIMIT: usize = 100;
 const MAX_CONSOLE_LIMIT: usize = 300;
+
 /// 名字是否归这里管（桥靠它决定「先试 app 工具，再落到数据库工具」）
 pub fn owns(name: &str) -> bool {
     browser_catalog::owns(name)
         || terminal_catalog::owns(name)
         || agents_catalog::owns(name)
         || goal_catalog::owns(name)
+        || tasks_catalog::owns(name)
 }
 
 /// 执行；`None` 表示不认识这个名字。
@@ -53,16 +55,16 @@ pub async fn call(
 ) -> Option<Result<Value, String>> {
     let outcome = match name {
         browser_catalog::OPEN => open(app, arguments).await,
+        browser_catalog::CLOSE => close(app, arguments).await,
         browser_catalog::TABS => browser_tabs(app),
         browser_catalog::READ => read(app, arguments).await,
-        browser_catalog::CLOSE => close(app, arguments).await,
         browser_catalog::ACT => act(app, arguments).await,
         browser_catalog::WAIT => wait(app, arguments).await,
         browser_catalog::SCREENSHOT => screenshot(app, arguments).await,
         browser_catalog::NETWORK => network_list(app, arguments).await,
+        browser_catalog::CONSOLE => console_list(app, arguments).await,
         browser_catalog::INTERCEPT => intercept_rules(app, arguments).await,
         browser_catalog::DEVICE => device(app, arguments).await,
-        browser_catalog::CONSOLE => console_list(app, arguments).await,
         terminal_catalog::RUN => terminal_run(app, arguments, session).await,
         terminal_catalog::READ => terminal_read(app, arguments, session),
         terminal_catalog::WRITE => terminal_write(app, arguments, session),
@@ -72,6 +74,8 @@ pub async fn call(
         agents_catalog::RESULT => agent_result(arguments),
         goal_catalog::GET => goal_get(app, session).await,
         goal_catalog::UPDATE => goal_update(app, arguments, session).await,
+        tasks_catalog::TODO_WRITE => todo_write(app, arguments, session).await,
+        tasks_catalog::PLAN_WRITE => plan_write(app, arguments, session).await,
         _ => return None,
     };
     Some(outcome)
@@ -119,8 +123,14 @@ fn find_session_terminal(session: Option<&str>) -> Option<String> {
     last_terminals().lock().ok()?.get(session).cloned()
 }
 
+/// 单次 `cogito_terminal_run` 回给模型的输出上限（字符）。
+///
+/// 构建/测试日志动耢几十万字符，原样回传等于把整份日志塞进上下文；只保留末尾
+/// （报错通常在那里），需要更早的内容让模型用 `cogito_terminal_read` 带 `maxChars` 续读。
+const MAX_RUN_OUTPUT_CHARS: usize = 12_000;
+
 /// 输出首行带定位：调用方 `slice(-N)` 或只读 `output` 时，id 也不会被截掉
-fn decorate_terminal_output(mut value: Value, with_cwd: bool) -> Value {
+fn decorate_terminal_output(mut value: Value, with_cwd: bool, max_chars: Option<usize>) -> Value {
     let Some(record) = value.as_object_mut() else {
         return value;
     };
@@ -129,11 +139,19 @@ fn decorate_terminal_output(mut value: Value, with_cwd: bool) -> Value {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let output = record
+    let raw_output = record
         .get("output")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let total_chars = raw_output.chars().count();
+    let (output, truncated) = match max_chars {
+        Some(limit) if total_chars > limit => (
+            raw_output.chars().skip(total_chars - limit).collect::<String>(),
+            true,
+        ),
+        _ => (raw_output, false),
+    };
     let header = if with_cwd {
         let cwd = record
             .get("cwd")
@@ -151,6 +169,14 @@ fn decorate_terminal_output(mut value: Value, with_cwd: bool) -> Value {
         "output".to_string(),
         Value::String(format!("{header}\n{output}")),
     );
+    if truncated {
+        record.insert("truncated".to_string(), Value::Bool(true));
+        record.insert("outputChars".to_string(), json!(total_chars));
+        record.insert(
+            "hint".to_string(),
+            json!("输出过长，只保留了末尾部分；需要更早的内容用 cogito_terminal_read 带 maxChars / lines"),
+        );
+    }
     value
 }
 
@@ -243,6 +269,17 @@ async fn read(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
     forward_to_page_host(app, browser_catalog::READ, arguments, &label).await
 }
 
+/// 关闭标签页。`tab` 省略时关当前活动的那个。
+///
+/// 同步调用 `lifecycle::close` 是安全的：它内部只有 `webview.close()` 这类
+/// `send_user_message`（不阻塞），会阻塞主线程的只有 `add_child`。
+async fn close(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
+    let label = resolve_label(app, arguments).await?;
+    let state = app.state::<BrowserState>();
+    lifecycle::close(app, state.inner(), &label)?;
+    Ok(json!({ "closed": label }))
+}
+
 /// 列出所有标签页。
 ///
 /// 模型的上下文里不保留 label，重启 / 换会话后必须有个只读入口把它找回来；
@@ -267,17 +304,6 @@ fn browser_tabs(app: &AppHandle) -> Result<Value, String> {
         "count": tabs.len(),
         "tabs": tabs
     }))
-}
-
-/// 关闭标签页。`tab` 省略时关当前活动的那个。
-///
-/// 同步调用 `lifecycle::close` 是安全的：它内部只有 `webview.close()` 这类
-/// `send_user_message`（不阻塞），会阻塞主线程的只有 `add_child`。
-async fn close(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
-    let label = resolve_label(app, arguments).await?;
-    let state = app.state::<BrowserState>();
-    lifecycle::close(app, state.inner(), &label)?;
-    Ok(json!({ "closed": label }))
 }
 
 /// 页面读写等待交给 agentd 里的 Playwright 执行。
@@ -369,6 +395,12 @@ async fn screenshot(app: &AppHandle, arguments: &Value) -> Result<Value, String>
 
 async fn network_list(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
     let label = resolve_label(app, arguments).await?;
+
+    // 带 requestId = 要**单条详情**（请求体 + 响应体），不是列表
+    if let Some(id) = text_arg(arguments, "requestId") {
+        return network::detail(app, &label, id).await;
+    }
+
     let filter = text_arg(arguments, "filter");
     let limit = arguments
         .get("limit")
@@ -392,38 +424,6 @@ async fn network_list(app: &AppHandle, arguments: &Value) -> Result<Value, Strin
     Ok(json!({ "tab": label, "count": requests.len(), "requests": requests }))
 }
 
-async fn terminal_run(
-    app: &AppHandle,
-    arguments: &Value,
-    session: Option<&str>,
-) -> Result<Value, String> {
-    let command = text_arg(arguments, "command")
-        .ok_or_else(|| "缺少 command".to_string())?
-        .to_string();
-    let cwd = text_arg(arguments, "cwd").map(str::to_string);
-    let quiet_ms = arguments.get("quietMs").and_then(Value::as_u64);
-    let timeout_ms = arguments.get("timeoutMs").and_then(Value::as_u64);
-    // 作用域（线程 id）：给了就落到 `agent:<cwd>#<scope>`，两个线程在同目录跑命令
-    // 时不再共用同一个 PTY；不给退化为旧的 `agent:<cwd>`（兼容旧调用方）。
-    let scope = text_arg(arguments, "scope").map(str::to_string);
-
-
-    // 带 requestId = 要**单条详情**（请求体 + 响应体），不是列表
-    if let Some(id) = text_arg(arguments, "requestId") {
-        return network::detail(app, &label, id).await;
-    }
-
-    let state = app.state::<TerminalHub>();
-    let run = crate::utils::terminal::terminal_run(
-        app.clone(),
-        state,
-        command,
-        cwd,
-        None,
-        scope,
-        quiet_ms,
-        timeout_ms,
-    )
 /// 控制台输出与未捕获异常。
 ///
 /// `errorCount` 单独给一个数：agent 常常只想知道「这页到底报没报错」，
@@ -446,11 +446,41 @@ async fn console_list(app: &AppHandle, arguments: &Value) -> Result<Value, Strin
     }))
 }
 
+async fn terminal_run(
+    app: &AppHandle,
+    arguments: &Value,
+    session: Option<&str>,
+) -> Result<Value, String> {
+    let command = text_arg(arguments, "command")
+        .ok_or_else(|| "缺少 command".to_string())?
+        .to_string();
+    let cwd = text_arg(arguments, "cwd").map(str::to_string);
+    let quiet_ms = arguments.get("quietMs").and_then(Value::as_u64);
+    let timeout_ms = arguments.get("timeoutMs").and_then(Value::as_u64);
+    // 作用域（线程 id）：给了就落到 `agent:<cwd>#<scope>`，两个线程在同目录跑命令
+    // 时不再共用同一个 PTY；不给退化为旧的 `agent:<cwd>`（兼容旧调用方）。
+    let scope = text_arg(arguments, "scope").map(str::to_string);
+
+    let state = app.state::<TerminalHub>();
+    let run = crate::utils::terminal::terminal_run(
+        app.clone(),
+        state,
+        command,
+        cwd,
+        None,
+        scope,
+        quiet_ms,
+        timeout_ms,
+    )
     .await?;
     remember_session_terminal(session, &run.id);
     let value =
         serde_json::to_value(run).map_err(|error| format!("终端结果不可序列化：{error}"))?;
-    Ok(decorate_terminal_output(value, true))
+    Ok(decorate_terminal_output(
+        value,
+        true,
+        Some(MAX_RUN_OUTPUT_CHARS),
+    ))
 }
 
 fn terminal_read(
@@ -482,7 +512,7 @@ fn terminal_read(
     let read = crate::utils::terminal::terminal_read(state, id, max_chars)?;
     let value =
         serde_json::to_value(read).map_err(|error| format!("终端输出不可序列化：{error}"))?;
-    Ok(decorate_terminal_output(value, false))
+    Ok(decorate_terminal_output(value, false, None))
 }
 
 fn terminal_write(
@@ -649,7 +679,9 @@ async fn agent_spawn(
         "prompt": arguments.get("prompt").and_then(Value::as_str).unwrap_or_default(),
         "cwd": job.cwd,
         // 渲染进程按它解析父会话的 provider / model / workspace —— 子任务不提权
-        "parentSession": job.parent_session
+        "parentSession": job.parent_session,
+        "provider": job.provider,
+        "model": job.model
     });
     if let Err(error) = app.emit(SUBAGENT_EVENT, &payload) {
         let _ = agents_catalog::shared().settle(agents_catalog::Report {
@@ -681,7 +713,17 @@ async fn agent_wait(arguments: &Value) -> Result<Value, String> {
     let started = std::time::Instant::now();
     let deadline = started + std::time::Duration::from_millis(timeout);
     loop {
-        let job = board.view(&job_id)?;
+        let job = match board.view(&job_id) {
+            Ok(job) => job,
+            Err(_) => {
+                return Ok(json!({
+                    "jobID": job_id,
+                    "status": "unknown",
+                    "waitedMs": started.elapsed().as_millis() as u64,
+                    "hint": "没有这个 jobID：可能拼错，或任务板在进程重启后清空"
+                }))
+            }
+        };
         let active = matches!(
             job.status,
             agents_catalog::Status::Queued | agents_catalog::Status::Running
@@ -694,6 +736,12 @@ async fn agent_wait(arguments: &Value) -> Result<Value, String> {
                 "waitedMs": started.elapsed().as_millis() as u64,
                 "sessionID": job.session_id,
                 "summary": job.summary,
+                "summaryTruncated": job.summary_truncated,
+                "summaryHint": if job.summary_truncated {
+                    Some("摘要已截到 2KB：完整产物让子任务写进文件，再用 jobID 对应的会话取文件路径")
+                } else {
+                    None
+                },
                 "error": job.error
             }));
         }
@@ -715,7 +763,16 @@ fn agent_result(arguments: &Value) -> Result<Value, String> {
     let job_id = text_arg(arguments, "jobID")
         .ok_or_else(|| "result: 缺少 jobID".to_string())?
         .to_string();
-    let job = agents_catalog::shared().view(&job_id)?;
+    let job = match agents_catalog::shared().view(&job_id) {
+        Ok(job) => job,
+        Err(_) => {
+            return Ok(json!({
+                "jobID": job_id,
+                "status": "unknown",
+                "hint": "没有这个 jobID：可能拼错，或任务板在进程重启后清空"
+            }))
+        }
+    };
     Ok(json!({
         "jobID": job.id,
         "status": job.status,
@@ -723,6 +780,7 @@ fn agent_result(arguments: &Value) -> Result<Value, String> {
         "title": job.title,
         "sessionID": job.session_id,
         "summary": job.summary,
+        "summaryTruncated": job.summary_truncated,
         "error": job.error
     }))
 }
@@ -747,31 +805,43 @@ fn goal_client() -> &'static reqwest::Client {
 }
 
 /// `x-cogito-session` 形如 `goose-acp:<threadID>`；去掉前缀就是 agentd 的线程 id。
-fn goal_thread_id(session: Option<&str>) -> Result<String, String> {
+fn session_thread_id(session: Option<&str>) -> Result<String, String> {
     let raw = session
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| "目标工具缺少会话绑定：只能由 agent 会话调用".to_string())?;
+        .ok_or_else(|| "状态工具缺少会话绑定：只能由 agent 会话调用".to_string())?;
     let thread = raw.strip_prefix("goose-acp:").unwrap_or(raw).trim();
     if thread.is_empty() {
-        return Err("目标工具的会话绑定为空".to_string());
+        return Err("状态工具的会话绑定为空".to_string());
     }
     Ok(thread.to_string())
 }
 
-fn goal_endpoint(app: &AppHandle, thread: &str) -> Result<(reqwest::Url, String), String> {
+fn thread_endpoint(
+    app: &AppHandle,
+    thread: &str,
+    tail: &str,
+) -> Result<(reqwest::Url, String), String> {
     let endpoint = app
         .try_state::<AgentdState>()
         .and_then(|state| state.endpoint())
-        .ok_or_else(|| "agentd 未就绪，无法读取/更新目标".to_string())?;
+        .ok_or_else(|| format!("agentd 未就绪，无法访问 /threads/:id/{tail}"))?;
     let base = endpoint.base_url.trim_end_matches('/');
     let mut url = reqwest::Url::parse(&format!("{base}/threads"))
         .map_err(|error| format!("agentd 地址不合法：{error}"))?;
     url.path_segments_mut()
         .map_err(|_| "agentd 地址不支持路径分段".to_string())?
         .push(thread)
-        .push("goal");
+        .push(tail);
     Ok((url, endpoint.token))
+}
+
+fn goal_endpoint(app: &AppHandle, thread: &str) -> Result<(reqwest::Url, String), String> {
+    thread_endpoint(app, thread, "goal")
+}
+
+fn task_endpoint(app: &AppHandle, thread: &str) -> Result<(reqwest::Url, String), String> {
+    thread_endpoint(app, thread, "tasks")
 }
 
 async fn read_agentd_json(response: reqwest::Response) -> Result<Value, String> {
@@ -787,7 +857,7 @@ async fn read_agentd_json(response: reqwest::Response) -> Result<Value, String> 
 }
 
 async fn goal_get(app: &AppHandle, session: Option<&str>) -> Result<Value, String> {
-    let thread = goal_thread_id(session)?;
+    let thread = session_thread_id(session)?;
     let (url, token) = goal_endpoint(app, &thread)?;
     let response = goal_client()
         .get(url)
@@ -808,7 +878,7 @@ async fn goal_update(
     if !matches!(status, "complete" | "blocked" | "paused") {
         return Err("status 只能是 complete / blocked / paused".to_string());
     }
-    let thread = goal_thread_id(session)?;
+    let thread = session_thread_id(session)?;
     let (url, token) = goal_endpoint(app, &thread)?;
     let mut body = json!({ "action": "transition", "status": status });
     if let Some(summary) = text_arg(arguments, "summary") {
@@ -826,6 +896,140 @@ async fn goal_update(
         "goal": snapshot.get("goal").cloned().unwrap_or(Value::Null),
         "tasks": snapshot.get("tasks").cloned().unwrap_or_else(|| json!([]))
     }))
+}
+
+// ── 任务状态工具（todo / plan，调 agentd） ──────────────────────────────────
+//
+// 真源在 agentd 的 `task_state`：这里做「会话头 → threadID → 读当前状态 → 合并 → 整份写回」。
+// 合并而不是让模型每次重发全份，是因为模型很容易漏掉 objective 或另一类清单。
+
+async fn read_task_state(app: &AppHandle, session: Option<&str>) -> Result<Value, String> {
+    let thread = session_thread_id(session)?;
+    let (url, token) = task_endpoint(app, &thread)?;
+    let response = goal_client()
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|error| format!("读取任务状态失败：{error}"))?;
+    let envelope = read_agentd_json(response).await?;
+    Ok(envelope.get("state").cloned().unwrap_or(Value::Null))
+}
+
+async fn write_task_state(
+    app: &AppHandle,
+    session: Option<&str>,
+    state: Value,
+) -> Result<Value, String> {
+    let thread = session_thread_id(session)?;
+    let (url, token) = task_endpoint(app, &thread)?;
+    let response = goal_client()
+        .post(url)
+        .bearer_auth(token)
+        .json(&json!({ "action": "write", "state": state }))
+        .send()
+        .await
+        .map_err(|error| format!("写入任务状态失败：{error}"))?;
+    let envelope = read_agentd_json(response).await?;
+    let saved = envelope.get("state").cloned().unwrap_or(Value::Null);
+    Ok(json!({
+        "state": saved,
+        "todos": saved.get("todos").and_then(Value::as_array).map_or(0, Vec::len),
+        "steps": saved.pointer("/plan/steps").and_then(Value::as_array).map_or(0, Vec::len),
+        "hint": "已更新；从现在起每轮都会随系统提示注入。"
+    }))
+}
+
+fn to_read_state_object(current: &Value) -> serde_json::Map<String, Value> {
+    current.as_object().cloned().unwrap_or_default()
+}
+
+async fn todo_write(
+    app: &AppHandle,
+    arguments: &Value,
+    session: Option<&str>,
+) -> Result<Value, String> {
+    let todos = arguments
+        .get("todos")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "缺少 todos（数组）".to_string())?;
+    let mut state = to_read_state_object(&read_task_state(app, session).await?);
+    if let Some(objective) = text_arg(arguments, "objective") {
+        state.insert("objective".into(), json!(objective));
+    }
+    if let Some(status) = text_arg(arguments, "status") {
+        if !matches!(status, "idle" | "running" | "done" | "blocked") {
+            return Err("status 只能是 idle / running / done / blocked".to_string());
+        }
+        state.insert("status".into(), json!(status));
+    }
+    let mut items = Vec::with_capacity(todos.len());
+    for (index, raw) in todos.iter().enumerate() {
+        let content = raw
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if content.is_empty() {
+            return Err(format!("第 {} 项待办缺少 content", index + 1));
+        }
+        let id = raw
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map_or_else(|| format!("t{}", index + 1), str::to_string);
+        let status = raw
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("pending");
+        if !matches!(status, "pending" | "in_progress" | "completed") {
+            return Err(format!("第 {} 项待办状态不合法：{status}", index + 1));
+        }
+        items.push(json!({ "id": id, "content": content, "status": status }));
+    }
+    state.insert("todos".into(), Value::Array(items));
+    write_task_state(app, session, Value::Object(state)).await
+}
+
+async fn plan_write(
+    app: &AppHandle,
+    arguments: &Value,
+    session: Option<&str>,
+) -> Result<Value, String> {
+    let steps = arguments
+        .get("steps")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "缺少 steps（数组）".to_string())?;
+    let mut state = to_read_state_object(&read_task_state(app, session).await?);
+    let mut items = Vec::with_capacity(steps.len());
+    for (index, raw) in steps.iter().enumerate() {
+        let title = raw
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if title.is_empty() {
+            return Err(format!("第 {} 步缺少 title", index + 1));
+        }
+        let id = raw
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map_or_else(|| format!("s{}", index + 1), str::to_string);
+        let status = raw
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("pending");
+        if !matches!(status, "pending" | "in_progress" | "completed" | "skipped") {
+            return Err(format!("第 {} 步状态不合法：{status}", index + 1));
+        }
+        items.push(json!({ "id": id, "title": title, "status": status }));
+    }
+    let title = text_arg(arguments, "title").unwrap_or("");
+    state.insert("plan".into(), json!({ "title": title, "steps": items }));
+    write_task_state(app, session, Value::Object(state)).await
 }
 
 #[cfg(test)]
@@ -869,7 +1073,7 @@ mod tests {
             "output": "done",
             "isRunning": true
         });
-        let decorated = decorate_terminal_output(value, true);
+        let decorated = decorate_terminal_output(value, true, None);
         let output = decorated
             .get("output")
             .and_then(Value::as_str)
@@ -879,11 +1083,32 @@ mod tests {
     }
 
     #[test]
+    fn decorate_keeps_only_the_tail_when_run_output_is_too_long() {
+        let value = json!({
+            "id": "agent:D:\\\\work",
+            "cwd": "D:\\\\work",
+            "output": format!("{}TAIL", "x".repeat(20)),
+            "isRunning": false
+        });
+        let decorated = decorate_terminal_output(value, true, Some(4));
+        let output = decorated
+            .get("output")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        // 定位头始终在，正文只保留末尾 4 个字符
+        assert!(output.starts_with("[terminal id=agent:D:\\\\work"));
+        assert!(output.ends_with("TAIL"));
+        assert_eq!(decorated.get("truncated").and_then(Value::as_bool), Some(true));
+        assert_eq!(decorated.get("outputChars").and_then(Value::as_u64), Some(24));
+        assert!(decorated.get("hint").and_then(Value::as_str).is_some());
+    }
+
+    #[test]
     fn goal_session_strips_goose_acp_prefix() {
-        assert_eq!(goal_thread_id(Some("goose-acp:th-1")).unwrap(), "th-1");
+        assert_eq!(session_thread_id(Some("goose-acp:th-1")).unwrap(), "th-1");
         // 没有前缀也接受：扩展 / 旧调用方可能直接给 threadID
-        assert_eq!(goal_thread_id(Some("th-2")).unwrap(), "th-2");
-        assert!(goal_thread_id(None).is_err());
-        assert!(goal_thread_id(Some("goose-acp:   ")).is_err());
+        assert_eq!(session_thread_id(Some("th-2")).unwrap(), "th-2");
+        assert!(session_thread_id(None).is_err());
+        assert!(session_thread_id(Some("goose-acp:   ")).is_err());
     }
 }
