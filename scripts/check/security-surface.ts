@@ -288,7 +288,7 @@ const AUDIT_SCHEMA = join(
 )
 const AUDIT_CALL_SITES: readonly string[] = [
   join(CLIENT, 'src-tauri', 'crates', 'core', 'src', 'tools', 'mod.rs'),
-  join(CLIENT, 'src-tauri', 'src', 'bridge', 'http.rs')
+  join(CLIENT, 'src-tauri', 'src', 'bridge', 'service', 'mod.rs')
 ]
 
 function checkToolAudit(): void {
@@ -314,15 +314,15 @@ function checkToolAudit(): void {
     fail('crates/core/src/tools/mod.rs: 工具分发入口没有调用 audit::record（S6 审计点被删）')
   }
   if (!existsSync(httpRs)) {
-    fail('src/bridge/http.rs 不见了')
+    fail('src/bridge/service/mod.rs 不见了（桥的审计旁路）')
     return
   }
   const http = readFileSync(httpRs, 'utf8')
   if (!/audit::record_rejected\(/.test(http)) {
-    fail('src/bridge/http.rs: 被拒请求（401 / 会话）不再落审计')
+    fail('src/bridge/service/mod.rs: 被拒请求（401 / 会话）不再落审计')
   }
   if (!/audit::record\(/.test(http)) {
-    fail('src/bridge/http.rs: app 侧工具（浏览器 / 终端）不再落审计')
+    fail('src/bridge/service/mod.rs: app 侧工具（浏览器 / 终端）不再落审计')
   }
 }
 

@@ -1,11 +1,10 @@
 {
   "$comment": "plugin-fs 引用面基线（只许缩小）。S1/1A 会把下列文件逐个搬进 Rust 命令；新增文件必须显式改这里。",
   "$fsScopeDebt": "fs:scope 全盘通配账目：1B 收口完成前允许存在，清掉后删条目并用 --strict 跑一次门禁。",
-  "generatedAt": "2026-11-16T04:29:26.784Z",
+  "generatedAt": "2026-12-10T10:30:55.238Z",
   "files": [
     "src/features/agent/plan-file.test.ts",
     "src/features/agent/plan-file.ts",
-    "src/features/agent/port/session.ts",
     "src/features/capture/history.ts",
     "src/features/capture/import-recording.ts",
     "src/features/knowledge-clip/clip-inbox.ts",
@@ -45,6 +44,7 @@
     "src/views/knowledge/surface/review.tsx",
     "src/views/knowledge/surface/search.tsx",
     "src/views/knowledge/surface/sources-main.tsx",
+    "src/views/knowledge/surface/staging.tsx",
     "src/views/knowledge/workspace/use-knowledge-document-effects.ts",
     "src/views/marketplace/workspace/customize/tile-io.ts",
     "src/views/signboard/import-attachment.ts"
