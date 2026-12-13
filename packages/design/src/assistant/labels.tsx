@@ -66,6 +66,8 @@ type AssistantLabels = {
   composerPlaceholderRunning: string
   /** 输入框禁用时（线程运行中不允许队列 / 只读）的 title 说明 */
   composerDisabledHint: string
+  /** 只读视图（查看子代理会话）时输入框的 title 说明 */
+  composerReadOnlyHint: string
   /** 提示词库：搜索框（占位 + 无障碍名） */
   promptLibrarySearch: string
   /** 提示词库：列表的无障碍名 */
@@ -498,6 +500,7 @@ const ASSISTANT_LABELS_EN: AssistantLabels = {
 
   composerPlaceholderRunning: 'Queue with Enter · Ctrl+Enter to steer now',
   composerDisabledHint: 'Input is disabled while this run is in progress',
+  composerReadOnlyHint: 'Read-only view · this subagent session is driven from the parent chat',
   promptLibrarySearch: 'Search prompts',
   promptLibraryList: 'Saved prompts',
   promptLibraryEmpty: 'No saved prompts yet',

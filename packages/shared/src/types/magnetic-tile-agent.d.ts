@@ -1,5 +1,8 @@
 declare namespace MagneticTile {
   namespace Agent {
+    /** 会话来源：`subagent` = 子代理派生（有独立 transcript，但不进会话列表） */
+    type SessionOrigin = 'main' | 'subagent'
+
     interface Session {
       id: string
       title: string
@@ -10,6 +13,15 @@ declare namespace MagneticTile {
       updatedAt: number
       /** 有未读回复（跑完一轮但用户还没打开过）；对应列 agent_session.unread */
       unread: boolean
+      /**
+       * 会话来源；对应列 `agent_session.origin`。缺失（老库 / 老载荷）按 `main` 处理。
+       *
+       * `subagent` 的会话不进左栏、搜索与任务绑定 —— 它只是一次派生的内部工作区，
+       * 入口在父对话的子任务卡片上（对齐 VS Code / Codex / Claude Code / Cursor）。
+       */
+      origin?: SessionOrigin
+      /** 子会话的父会话 id；其它会话为 null（缺省同 null） */
+      parentID?: string | null
     }
 
     interface Workspace {

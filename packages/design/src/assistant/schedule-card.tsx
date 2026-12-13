@@ -67,7 +67,7 @@ function ScheduleCard({
     <div
       data-slot="schedule-card"
       data-enabled={enabled ? '' : undefined}
-      className={cn(paper, 'flex w-full flex-col gap-3 rounded-2xl p-4', className)}
+      className={cn(paper, 'flex w-full flex-col gap-2.5 rounded-2xl p-3.5', className)}
       {...props}>
       <div className="flex items-center gap-2.5">
         <span
@@ -118,7 +118,7 @@ function ScheduleCard({
         data-state={enabled ? 'scheduled' : 'paused'}
         className={cn(
           field,
-          'flex items-baseline gap-2 rounded-xl px-3 py-2',
+          'flex items-baseline gap-2 rounded-xl px-2.5 py-1.5',
           !enabled && 'opacity-60'
         )}>
         <span className={mono}>{labels.scheduleNext}</span>

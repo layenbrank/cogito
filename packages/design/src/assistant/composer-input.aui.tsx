@@ -385,6 +385,8 @@ interface ComposerInputProps {
   readonly className?: string | undefined
   readonly autoFocus?: boolean | undefined
   readonly submitMode?: 'enter' | 'ctrlEnter' | undefined
+  /** 只读视图：输入框退化成不可编辑的文本（子代理会话的查看态） */
+  readonly readOnly?: boolean | undefined
   readonly 'aria-label'?: string | undefined
 }
 
@@ -394,6 +396,7 @@ function ComposerInput(props: ComposerInputProps) {
     className,
     autoFocus = false,
     submitMode = 'enter',
+    readOnly = false,
     'aria-label': ariaLabel
   } = props
   const aui = useAui()
@@ -408,7 +411,7 @@ function ComposerInput(props: ComposerInputProps) {
   const dictationDisabled = useAuiState(function (state) {
     return state.composer.dictation?.inputDisabled === true
   })
-  const isDisabled = threadDisabled || dictationDisabled
+  const isDisabled = threadDisabled || dictationDisabled || readOnly
 
   const editorRef = useRef<HTMLDivElement>(null)
   const atomsRef = useRef<ComposerAtom[]>([])
@@ -862,7 +865,13 @@ function ComposerInput(props: ComposerInputProps) {
       aria-expanded={triggerID ? isListOpen : undefined}
       aria-controls={isListOpen ? listboxID : undefined}
       aria-activedescendant={activeOptionID}
-      title={isDisabled ? labels.composerDisabledHint : undefined}
+      title={
+        isDisabled
+          ? readOnly
+            ? labels.composerReadOnlyHint
+            : labels.composerDisabledHint
+          : undefined
+      }
       aria-placeholder={placeholder}
       data-placeholder={placeholder}
       data-empty={isEmpty ? 'true' : undefined}

@@ -239,6 +239,14 @@ export type ThreadComponents = {
 export type ThreadProps = {
   components?: ThreadComponents | undefined
   autoFocus?: boolean | undefined
+  /**
+   * 只读视图：输入框不可编辑，只用于「看别人的会话」。
+   *
+   * 目前唯一的使用方是 app 打开**子代理会话**（VS Code 的 Open Subagent 同款语义：
+   * 子会话可以查看，但不该在里面对话 —— 它的回合由父会话的派发驱动）。
+   * 不改只读标志以外的任何行为：渲染、折叠、工具卡都照旧。
+   */
+  readOnly?: boolean | undefined
 }
 
 const EMPTY_COMPONENTS: ThreadComponents = {}
@@ -281,7 +289,11 @@ const ThreadHistorySkeleton: FC = () => {
   )
 }
 
-export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS, autoFocus = true }) => {
+export const Thread: FC<ThreadProps> = ({
+  components = EMPTY_COMPONENTS,
+  autoFocus = true,
+  readOnly = false
+}) => {
   const isEmpty = useAuiState(isNewChatView)
 
   return (
@@ -289,12 +301,17 @@ export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS, autoFoc
       <ThreadRoot
         isEmpty={isEmpty}
         autoFocus={autoFocus}
+        readOnly={readOnly}
       />
     </ThreadComponentsContext.Provider>
   )
 }
 
-const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, autoFocus }) => {
+const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean; readOnly: boolean }> = ({
+  isEmpty,
+  autoFocus,
+  readOnly
+}) => {
   const { Welcome = ThreadWelcome, ComposerFooter } = useContext(ThreadComponentsContext)
   const showUserRuler = useAuiState(function (state) {
     if (isNewChatView(state)) return false
@@ -393,7 +410,10 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
           <ThreadScrollToBottom />
           <ThreadFollowupSuggestions />
         </div>
-        <Composer autoFocus={autoFocus} />
+        <Composer
+          autoFocus={autoFocus}
+          readOnly={readOnly}
+        />
         {ComposerFooter ? (
           <div className="mt-2">
             <ComposerFooter />
@@ -542,7 +562,7 @@ const ThreadSuggestionItem: FC = () => {
   )
 }
 
-const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
+const Composer: FC<{ autoFocus: boolean; readOnly: boolean }> = ({ autoFocus, readOnly }) => {
   const labels = useAssistantLabels()
   const { ComposerTriggers, ComposerTriggerList, ComposerQueue, ComposerPaste, ComposerDrop } =
     useContext(ThreadComponentsContext)
@@ -605,6 +625,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
             <ComposerInput
               placeholder={placeholder}
               autoFocus={autoFocus}
+              readOnly={readOnly}
               aria-label={labels.messageInput}
             />
             <ComposerAction />
