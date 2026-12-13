@@ -147,3 +147,12 @@ curl -s "$API/api/v1/automations" -H "Authorization: Bearer $TOKEN" -H "X-Tenant
 - agent 任务怎么跑：[`agent/README.md`](../agent/README.md)
 - 编排运行时与幂等：[`guide/agent-runtime.md`](../../guide/agent-runtime.md)
 - 契约与错误码：[`guide/api-versioning.md`](../../guide/api-versioning.md) / [`guide/error-codes.md`](../../guide/error-codes.md)
+
+## 分层
+
+| 文件 | 职责 |
+| ---- | ---- |
+| `controller.rs` | 路由入口 |
+| `service.rs` | 排期计算、保存即校验、权限判定、`lastStatus` 词表 |
+| `repository.rs` | `scheduled_job` 的读写与 CAS 认领（`WHERE id = ? AND nextRunAt = ?`） |
+| `schema.rs` | 契约类型 |

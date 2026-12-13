@@ -1,55 +1,30 @@
-use std::collections::BTreeMap;
+//! 异常上报与运维查询的用例编排。
+//!
+//! 本层只做三件事：校验入参、把契约摊成 [`NewException`]、把行摊成 [`ExceptionR`]。
+//! 条件拼装与原生 SQL 都在 [`super::repository`]。
 
-use chrono::{DateTime, FixedOffset, Utc};
 use entity::exception;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DbErr, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
-};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::filters::exception::Exception;
 use crate::guards::platform::PlatformScope;
+use crate::services::exception::error::ReportError;
+use crate::services::exception::repository::{self, NewException};
 use crate::services::exception::schema::{
     ExceptionR, GroupPageR, GroupR, LEVELS, PageR, QueryP, SummaryR, WriteP,
 };
-use crate::utils::code::{data, request, resource};
-use crate::utils::db::is_unique_violation;
 
 const PAGE_SIZE: u64 = 50;
 const MAX_TAKE: u64 = 100;
-
-#[derive(Debug, thiserror::Error)]
-pub enum ReportError {
-    #[error("{0}")]
-    BadParam(String),
-    #[error("异常事件不存在")]
-    NotFound,
-    #[error("eventID 已存在")]
-    DuplicateEvent,
-    #[error("Database error: {0}")]
-    Db(String),
-}
-
-impl From<ReportError> for Exception {
-    fn from(err: ReportError) -> Self {
-        match err {
-            ReportError::BadParam(msg) => Exception::custom(request::INVALID_PARAMETER_VALUE, msg),
-            ReportError::NotFound => Exception::custom(resource::NOT_FOUND, "异常事件不存在"),
-            ReportError::DuplicateEvent => {
-                Exception::custom(data::DUPLICATE_DATA, "eventID 已存在")
-            }
-            ReportError::Db(msg) => Exception::database(msg),
-        }
-    }
-}
 
 pub struct ExceptionService;
 
 impl ExceptionService {
     /// 客户端上报（eventID 由客户端提供；fingerprint 可缺省生成）。
+    ///
+    /// # Errors
+    /// 任一字段不合法，或 `eventID` 已存在。
     pub async fn to_write(
         scope: &PlatformScope,
         body: WriteP,
@@ -79,257 +54,116 @@ impl ExceptionService {
                     Some(default_env.to_string())
                 }
             });
-        let now = Utc::now().fixed_offset();
 
-        let model = exception::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            event_id: Set(validated.event_id),
-            fingerprint: Set(fingerprint),
-            source: Set(source),
-            level: Set(level),
-            message: Set(validated.message),
-            stack: Set(validated.stack),
-            status: Set(validated.status),
-            method: Set(validated.method),
-            url: Set(validated.url),
-            req_id: Set(validated.req_id),
-            ip: Set(validated.ip),
-            user_agent: Set(validated.user_agent),
-            user_id: Set(user_id),
-            environment: Set(environment),
-            release: Set(validated.release),
-            context: Set(validated.context),
-            timestamp: Set(validated.timestamp),
-            received_at: Set(now),
-            creator: Set(session_user),
-        };
-
-        let inserted = model.insert(scope.tx()).await.map_err(map_insert_err)?;
+        let inserted = repository::insert(
+            scope.tx(),
+            NewException {
+                event_id: validated.event_id,
+                fingerprint,
+                source,
+                level,
+                message: validated.message,
+                stack: validated.stack,
+                status: validated.status,
+                method: validated.method,
+                url: validated.url,
+                req_id: validated.req_id,
+                ip: validated.ip,
+                user_agent: validated.user_agent,
+                user_id,
+                environment,
+                release: validated.release,
+                context: validated.context,
+                timestamp: validated.timestamp,
+            },
+            session_user,
+        )
+        .await?;
         Ok(into_r(inserted))
     }
 
+    /// # Errors
+    /// 查询条件不合法，或数据库读取失败。
     pub async fn to_list(scope: &PlatformScope, query: QueryP) -> Result<PageR, ReportError> {
+        validate_query(&query)?;
         let (take, skip) = page_bounds(&query)?;
-        let filter = build_filter(&query, true)?;
-        let total = exception::Entity::find()
-            .filter(filter.clone())
-            .count(scope.tx())
-            .await
-            .map_err(|e| ReportError::Db(e.to_string()))?;
-        let rows = exception::Entity::find()
-            .filter(filter)
-            .order_by_desc(exception::Column::ReceivedAt)
-            .limit(take)
-            .offset(skip)
-            .all(scope.tx())
-            .await
-            .map_err(|e| ReportError::Db(e.to_string()))?;
+        let (rows, total) = repository::list(scope.tx(), &query, take, skip).await?;
         Ok(PageR {
             items: rows.into_iter().map(into_r).collect(),
             total,
         })
     }
 
+    /// # Errors
+    /// 事件不存在，或数据库读取失败。
     pub async fn to_read(scope: &PlatformScope, id: Uuid) -> Result<ExceptionR, ReportError> {
-        let row = exception::Entity::find_by_id(id)
-            .one(scope.tx())
-            .await
-            .map_err(|e| ReportError::Db(e.to_string()))?
+        let row = repository::find(scope.tx(), id)
+            .await?
             .ok_or(ReportError::NotFound)?;
         Ok(into_r(row))
     }
 
+    /// # Errors
+    /// 事件不存在，或数据库写入失败。
     pub async fn to_remove(scope: &PlatformScope, id: Uuid) -> Result<(), ReportError> {
-        let result = exception::Entity::delete_by_id(id)
-            .exec(scope.tx())
-            .await
-            .map_err(|e| ReportError::Db(e.to_string()))?;
-        if result.rows_affected == 0 {
-            return Err(ReportError::NotFound);
+        if repository::delete(scope.tx(), id).await? {
+            Ok(())
+        } else {
+            Err(ReportError::NotFound)
         }
-        Ok(())
     }
 
+    /// 按 `fingerprint` 聚合的问题分组（每组带最新一条样本）。
+    ///
+    /// # Errors
+    /// 查询条件不合法，或数据库读取失败。
     pub async fn groups(scope: &PlatformScope, query: QueryP) -> Result<GroupPageR, ReportError> {
+        validate_query(&query)?;
         let (take, skip) = page_bounds(&query)?;
-        let where_sql = filter_sql(&query, false)?;
-        let count_sql = format!(
-            r#"SELECT COUNT(DISTINCT fingerprint)::bigint AS total FROM exception e WHERE {where_sql}"#
-        );
-        let total = query_scalar_u64(scope.tx(), &count_sql, &bind_values(&query, false)?).await?;
-        if total == 0 {
-            return Ok(GroupPageR {
-                items: vec![],
-                total: 0,
-            });
-        }
-
-        // take/skip 已经过 page_bounds 校验为有界 u64，可安全嵌入 LIMIT/OFFSET。
-        let agg_sql = format!(
-            r#"
-            SELECT fingerprint,
-                   COUNT(*)::bigint AS count,
-                   MAX("receivedAt") AS "lastSeen",
-                   MIN("receivedAt") AS "firstSeen"
-            FROM exception e
-            WHERE {where_sql}
-            GROUP BY fingerprint
-            ORDER BY "lastSeen" DESC
-            LIMIT {take} OFFSET {skip}
-            "#
-        );
-        let aggregates = scope
-            .tx()
-            .query_all_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                &agg_sql,
-                bind_values(&query, false)?,
-            ))
-            .await
-            .map_err(|e| ReportError::Db(e.to_string()))?;
-
-        if aggregates.is_empty() {
-            return Ok(GroupPageR {
-                items: vec![],
-                total,
-            });
-        }
-
-        let fingerprints: Vec<String> = aggregates
-            .iter()
-            .filter_map(|row| row.try_get::<String>("", "fingerprint").ok())
-            .collect();
-
-        let samples = exception::Entity::find()
-            .filter(exception::Column::Fingerprint.is_in(fingerprints.clone()))
-            .order_by_asc(exception::Column::Fingerprint)
-            .order_by_desc(exception::Column::ReceivedAt)
-            .all(scope.tx())
-            .await
-            .map_err(|e| ReportError::Db(e.to_string()))?;
-
-        // 每个 fingerprint 取第一条（已按 fingerprint asc + receivedAt desc；手动去重）
-        let mut sample_by = BTreeMap::<String, exception::Model>::new();
-        for sample in samples {
-            sample_by
-                .entry(sample.fingerprint.clone())
-                .or_insert(sample);
-        }
+        let (aggregates, total) = repository::groups(scope.tx(), &query, take, skip).await?;
 
         let items = aggregates
             .into_iter()
-            .filter_map(|row| {
-                let fingerprint = row.try_get::<String>("", "fingerprint").ok()?;
-                let count = row.try_get::<i64>("", "count").ok()? as u64;
-                let last_seen = row
-                    .try_get::<DateTime<FixedOffset>>("", "lastSeen")
-                    .ok()?
-                    .timestamp_millis();
-                let first_seen = row
-                    .try_get::<DateTime<FixedOffset>>("", "firstSeen")
-                    .ok()?
-                    .timestamp_millis();
-                let sample = sample_by.get(&fingerprint);
-                Some(GroupR {
-                    fingerprint,
-                    count,
-                    last_seen,
-                    first_seen,
-                    message: sample.map(|s| s.message.clone()).unwrap_or_default(),
+            .map(|group| {
+                let sample = group.sample;
+                GroupR {
+                    fingerprint: group.fingerprint,
+                    count: group.count,
+                    last_seen: group.last_seen,
+                    first_seen: group.first_seen,
+                    message: sample
+                        .as_ref()
+                        .map(|s| s.message.clone())
+                        .unwrap_or_default(),
                     level: sample
+                        .as_ref()
                         .map(|s| s.level.clone())
                         .unwrap_or_else(|| "error".into()),
                     source: sample
+                        .as_ref()
                         .map(|s| s.source.clone())
                         .unwrap_or_else(|| "client".into()),
-                    url: sample.map(|s| s.url.clone()).unwrap_or_default(),
-                    environment: sample.and_then(|s| s.environment.clone()),
-                    status: sample.and_then(|s| s.status),
-                })
+                    url: sample.as_ref().map(|s| s.url.clone()).unwrap_or_default(),
+                    environment: sample.as_ref().and_then(|s| s.environment.clone()),
+                    status: sample.as_ref().and_then(|s| s.status),
+                }
             })
             .collect();
 
         Ok(GroupPageR { items, total })
     }
 
+    /// # Errors
+    /// 数据库读取失败。
     pub async fn sources(scope: &PlatformScope) -> Result<Vec<String>, ReportError> {
-        let sql = r#"
-            SELECT DISTINCT source
-            FROM exception
-            WHERE source IS NOT NULL AND source <> ''
-            ORDER BY source ASC
-        "#;
-        let rows = scope
-            .tx()
-            .query_all_raw(Statement::from_string(DatabaseBackend::Postgres, sql))
-            .await
-            .map_err(|e| ReportError::Db(e.to_string()))?;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            if let Ok(source) = row.try_get::<String>("", "source") {
-                out.push(source);
-            }
-        }
-        Ok(out)
+        repository::distinct_sources(scope.tx()).await
     }
 
+    /// # Errors
+    /// 查询条件不合法，或数据库读取失败。
     pub async fn summary(scope: &PlatformScope, query: QueryP) -> Result<SummaryR, ReportError> {
-        let where_sql = filter_sql(&query, false)?;
-        let binds = bind_values(&query, false)?;
-        let total_sql =
-            format!(r#"SELECT COUNT(*)::bigint AS total FROM exception e WHERE {where_sql}"#);
-        let total = query_scalar_u64(scope.tx(), &total_sql, &binds).await?;
-        if total == 0 {
-            return Ok(SummaryR {
-                total: 0,
-                by_level: BTreeMap::new(),
-                by_source: BTreeMap::new(),
-            });
-        }
-
-        let level_sql = format!(
-            r#"SELECT level, COUNT(*)::bigint AS count FROM exception e WHERE {where_sql} GROUP BY level"#
-        );
-        let source_sql = format!(
-            r#"SELECT source, COUNT(*)::bigint AS count FROM exception e WHERE {where_sql} GROUP BY source"#
-        );
-
-        let level_rows = scope
-            .tx()
-            .query_all_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                &level_sql,
-                binds.clone(),
-            ))
-            .await
-            .map_err(|e| ReportError::Db(e.to_string()))?;
-        let source_rows = scope
-            .tx()
-            .query_all_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                &source_sql,
-                binds,
-            ))
-            .await
-            .map_err(|e| ReportError::Db(e.to_string()))?;
-
-        let mut by_level = BTreeMap::new();
-        for row in level_rows {
-            let level = row
-                .try_get::<String>("", "level")
-                .map_err(|e| ReportError::Db(e.to_string()))?;
-            let count = row.try_get::<i64>("", "count").unwrap_or(0) as u64;
-            by_level.insert(level, count);
-        }
-        let mut by_source = BTreeMap::new();
-        for row in source_rows {
-            let source = row
-                .try_get::<String>("", "source")
-                .map_err(|e| ReportError::Db(e.to_string()))?;
-            let count = row.try_get::<i64>("", "count").unwrap_or(0) as u64;
-            by_source.insert(source, count);
-        }
-
+        validate_query(&query)?;
+        let (total, by_level, by_source) = repository::summary(scope.tx(), &query).await?;
         Ok(SummaryR {
             total,
             by_level,
@@ -436,6 +270,44 @@ fn validate_write(body: WriteP) -> Result<ValidatedWrite, ReportError> {
     })
 }
 
+/// 查询条件的长度 / 枚举 / 时间格式校验（拼 SQL 的那一层假定入参已合法）。
+fn validate_query(query: &QueryP) -> Result<(), ReportError> {
+    if let Some(source) = query.source.as_deref().filter(|s| !s.is_empty())
+        && source.len() > 64
+    {
+        return Err(ReportError::BadParam("source 过长（≤64）".into()));
+    }
+    if let Some(level) = query.level.as_deref().filter(|s| !s.is_empty())
+        && !LEVELS.contains(&level.to_ascii_lowercase().as_str())
+    {
+        return Err(ReportError::BadParam(
+            "level 仅允许 fatal|error|warning|info".into(),
+        ));
+    }
+    if let Some(fp) = query.fingerprint.as_deref().filter(|s| !s.is_empty())
+        && fp.len() > 64
+    {
+        return Err(ReportError::BadParam("fingerprint 过长（≤64）".into()));
+    }
+    if let Some(environment) = query.environment.as_deref().filter(|s| !s.is_empty())
+        && environment.len() > 32
+    {
+        return Err(ReportError::BadParam("environment 过长（≤32）".into()));
+    }
+    if let Some(q) = query.q.as_deref().filter(|s| !s.is_empty())
+        && q.len() > 200
+    {
+        return Err(ReportError::BadParam("q 过长（≤200）".into()));
+    }
+    if let Some(from) = &query.received_from {
+        repository::parse_iso(from, "receivedFrom")?;
+    }
+    if let Some(to) = &query.received_to {
+        repository::parse_iso(to, "receivedTo")?;
+    }
+    Ok(())
+}
+
 fn truncate_opt(
     value: Option<String>,
     max: usize,
@@ -480,168 +352,7 @@ fn page_bounds(query: &QueryP) -> Result<(u64, u64), ReportError> {
     if !(1..=MAX_TAKE).contains(&take) {
         return Err(ReportError::BadParam(format!("take 须在 1–{MAX_TAKE}")));
     }
-    let skip = query.skip.unwrap_or(0);
-    Ok((take, skip))
-}
-
-fn build_filter(query: &QueryP, include_fingerprint: bool) -> Result<Condition, ReportError> {
-    let mut condition = Condition::all();
-    if let Some(source) = query.source.as_deref().filter(|s| !s.is_empty()) {
-        if source.len() > 64 {
-            return Err(ReportError::BadParam("source 过长（≤64）".into()));
-        }
-        condition = condition.add(exception::Column::Source.eq(source));
-    }
-    if let Some(level) = query.level.as_deref().filter(|s| !s.is_empty()) {
-        let level = level.to_ascii_lowercase();
-        if !LEVELS.contains(&level.as_str()) {
-            return Err(ReportError::BadParam(
-                "level 仅允许 fatal|error|warning|info".into(),
-            ));
-        }
-        condition = condition.add(exception::Column::Level.eq(level));
-    }
-    if include_fingerprint && let Some(fp) = query.fingerprint.as_deref().filter(|s| !s.is_empty())
-    {
-        if fp.len() > 64 {
-            return Err(ReportError::BadParam("fingerprint 过长（≤64）".into()));
-        }
-        condition = condition.add(exception::Column::Fingerprint.eq(fp));
-    }
-    if let Some(environment) = query.environment.as_deref().filter(|s| !s.is_empty()) {
-        if environment.len() > 32 {
-            return Err(ReportError::BadParam("environment 过长（≤32）".into()));
-        }
-        condition = condition.add(exception::Column::Environment.eq(environment));
-    }
-    if let Some(q) = query.q.as_deref().filter(|s| !s.is_empty()) {
-        if q.len() > 200 {
-            return Err(ReportError::BadParam("q 过长（≤200）".into()));
-        }
-        let pattern = format!("%{q}%");
-        condition = condition.add(
-            Condition::any()
-                .add(exception::Column::Message.like(&pattern))
-                .add(exception::Column::Url.like(&pattern)),
-        );
-    }
-    if let Some(from) = &query.received_from {
-        let dt = parse_iso(from, "receivedFrom")?;
-        condition = condition.add(exception::Column::ReceivedAt.gte(dt));
-    }
-    if let Some(to) = &query.received_to {
-        let dt = parse_iso(to, "receivedTo")?;
-        condition = condition.add(exception::Column::ReceivedAt.lte(dt));
-    }
-    Ok(condition)
-}
-
-/// 动态 WHERE 片段（参数化）；`include_fingerprint=false` 时忽略 fingerprint（groups/summary）。
-fn filter_sql(query: &QueryP, include_fingerprint: bool) -> Result<String, ReportError> {
-    let mut parts = vec!["TRUE".to_string()];
-    let mut idx = 1u32;
-    if query.source.as_deref().is_some_and(|s| !s.is_empty()) {
-        parts.push(format!(r#"e.source = ${idx}"#));
-        idx += 1;
-    }
-    if query.level.as_deref().is_some_and(|s| !s.is_empty()) {
-        parts.push(format!(r#"e.level = ${idx}"#));
-        idx += 1;
-    }
-    if include_fingerprint && query.fingerprint.as_deref().is_some_and(|s| !s.is_empty()) {
-        parts.push(format!(r#"e.fingerprint = ${idx}"#));
-        idx += 1;
-    }
-    if query.environment.as_deref().is_some_and(|s| !s.is_empty()) {
-        parts.push(format!(r#"e.environment = ${idx}"#));
-        idx += 1;
-    }
-    if query.q.as_deref().is_some_and(|s| !s.is_empty()) {
-        parts.push(format!(r#"(e.message ILIKE ${idx} OR e.url ILIKE ${idx})"#));
-        idx += 1;
-    }
-    if query.received_from.is_some() {
-        parts.push(format!(r#"e."receivedAt" >= ${idx}"#));
-        idx += 1;
-    }
-    if query.received_to.is_some() {
-        parts.push(format!(r#"e."receivedAt" <= ${idx}"#));
-        let _ = idx;
-    }
-    // 触发一次校验（长度 / level 枚举 / ISO）
-    let _ = build_filter(query, include_fingerprint)?;
-    Ok(parts.join(" AND "))
-}
-
-fn bind_values(
-    query: &QueryP,
-    include_fingerprint: bool,
-) -> Result<Vec<sea_orm::Value>, ReportError> {
-    let mut values = Vec::new();
-    if let Some(source) = query.source.as_deref().filter(|s| !s.is_empty()) {
-        values.push(source.to_string().into());
-    }
-    if let Some(level) = query.level.as_deref().filter(|s| !s.is_empty()) {
-        values.push(level.to_ascii_lowercase().into());
-    }
-    if include_fingerprint && let Some(fp) = query.fingerprint.as_deref().filter(|s| !s.is_empty())
-    {
-        values.push(fp.to_string().into());
-    }
-    if let Some(environment) = query.environment.as_deref().filter(|s| !s.is_empty()) {
-        values.push(environment.to_string().into());
-    }
-    if let Some(q) = query.q.as_deref().filter(|s| !s.is_empty()) {
-        values.push(format!("%{q}%").into());
-    }
-    if let Some(from) = &query.received_from {
-        let dt = parse_iso(from, "receivedFrom")?;
-        values.push(dt.into());
-    }
-    if let Some(to) = &query.received_to {
-        let dt = parse_iso(to, "receivedTo")?;
-        values.push(dt.into());
-    }
-    let _ = build_filter(query, include_fingerprint)?;
-    Ok(values)
-}
-
-fn parse_iso(raw: &str, field: &str) -> Result<DateTime<FixedOffset>, ReportError> {
-    DateTime::parse_from_rfc3339(raw)
-        .or_else(|_| {
-            raw.parse::<DateTime<Utc>>()
-                .map(|dt| dt.fixed_offset())
-                .map_err(|_| ())
-        })
-        .map_err(|_| ReportError::BadParam(format!("{field} 须为 ISO8601 时间")))
-}
-
-async fn query_scalar_u64(
-    tx: &impl ConnectionTrait,
-    sql: &str,
-    binds: &[sea_orm::Value],
-) -> Result<u64, ReportError> {
-    let row = tx
-        .query_one_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            sql,
-            binds.to_vec(),
-        ))
-        .await
-        .map_err(|e| ReportError::Db(e.to_string()))?
-        .ok_or_else(|| ReportError::Db("empty scalar".into()))?;
-    let total = row
-        .try_get::<i64>("", "total")
-        .map_err(|e| ReportError::Db(e.to_string()))?;
-    Ok(total as u64)
-}
-
-fn map_insert_err(err: DbErr) -> ReportError {
-    if is_unique_violation(&err) {
-        ReportError::DuplicateEvent
-    } else {
-        ReportError::Db(err.to_string())
-    }
+    Ok((take, query.skip.unwrap_or(0)))
 }
 
 fn into_r(model: exception::Model) -> ExceptionR {
@@ -688,6 +399,20 @@ mod tests {
         assert_eq!(a.len(), 64);
     }
 
+    fn query() -> QueryP {
+        QueryP {
+            source: None,
+            level: None,
+            fingerprint: None,
+            environment: None,
+            q: None,
+            received_from: None,
+            received_to: None,
+            take: None,
+            skip: None,
+        }
+    }
+
     #[test]
     fn write_rejects_bad_event_id() {
         let err = validate_write(WriteP {
@@ -711,5 +436,38 @@ mod tests {
         })
         .unwrap_err();
         assert!(matches!(err, ReportError::BadParam(_)));
+    }
+
+    /// 拼 SQL 的那一层假定入参已合法，所以长度 / 枚举 / 时间格式必须先在这里被拦下。
+    #[test]
+    fn query_validation_rejects_before_sql_is_built() {
+        assert!(validate_query(&query()).is_ok());
+
+        let too_long = QueryP {
+            source: Some("s".repeat(65)),
+            ..query()
+        };
+        assert!(matches!(
+            validate_query(&too_long),
+            Err(ReportError::BadParam(_))
+        ));
+
+        let bad_level = QueryP {
+            level: Some("critical".into()),
+            ..query()
+        };
+        assert!(matches!(
+            validate_query(&bad_level),
+            Err(ReportError::BadParam(_))
+        ));
+
+        let bad_time = QueryP {
+            received_from: Some("昨天".into()),
+            ..query()
+        };
+        assert!(matches!(
+            validate_query(&bad_time),
+            Err(ReportError::BadParam(msg)) if msg.contains("receivedFrom")
+        ));
     }
 }

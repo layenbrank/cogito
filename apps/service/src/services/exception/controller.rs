@@ -12,8 +12,9 @@ use crate::guards::platform::PlatformScope;
 use crate::guards::session::Session;
 use crate::interceptors::envelope::Envelope;
 use crate::no_content;
+use crate::services::exception::error::ReportError;
 use crate::services::exception::schema::{QueryP, WriteP};
-use crate::services::exception::service::{ExceptionService, ReportError};
+use crate::services::exception::service::ExceptionService;
 use crate::utils::code::auth as auth_codes;
 
 pub struct ExceptionController;

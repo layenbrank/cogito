@@ -5,7 +5,10 @@
 
 use chrono::Utc;
 use entity::{agent_approval, agent_task};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QuerySelect, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
+    QueryFilter, QuerySelect, Set,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -46,6 +49,14 @@ pub async fn find<C: ConnectionTrait>(
     id: Uuid,
 ) -> Result<Option<agent_task::Model>, Error> {
     Ok(agent_task::Entity::find_by_id(id).one(conn).await?)
+}
+
+/// 统计在跑的任务行数（运维面汇总用；`Running` 字面量只在本 crate 出现）。
+pub async fn count_running<C: ConnectionTrait>(conn: &C) -> Result<u64, Error> {
+    Ok(agent_task::Entity::find()
+        .filter(agent_task::Column::Status.eq(TaskState::Running.as_str()))
+        .count(conn)
+        .await?)
 }
 
 /// 终态写回；返回**本次是否真的写了**（`false` = 已是终态或行不存在，什么都没改）。

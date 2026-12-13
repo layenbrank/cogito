@@ -50,3 +50,14 @@
 ```
 Controller → PlatformScope::open → ExceptionService → entity::exception
 ```
+
+## 分层
+
+| 文件 | 职责 |
+| ---- | ---- |
+| `controller.rs` | 路由入口 |
+| `service.rs` | 入参校验（长度 / 枚举 / ISO 时间 / 分页上限）、fingerprint 生成、行 → 契约 |
+| `repository.rs` | 台账读写与分组 / 汇总的原生 SQL；`count_open` 供运维汇总复用 |
+| `error.rs` | `ReportError` 与信封映射 |
+
+拼 SQL 的那一层假定入参已合法，所有边界校验必须先过 `service::validate_query`。

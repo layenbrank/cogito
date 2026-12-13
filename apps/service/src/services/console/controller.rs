@@ -8,8 +8,9 @@ use crate::filters::exception::Exception;
 use crate::guards::platform::PlatformScope;
 use crate::guards::session::Session;
 use crate::interceptors::envelope::Envelope;
+use crate::services::console::error::ConsoleError;
 use crate::services::console::schema::PreferenceP;
-use crate::services::console::service::{ConsoleError, ConsoleService};
+use crate::services::console::service::ConsoleService;
 
 pub struct ConsoleController;
 

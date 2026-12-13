@@ -194,6 +194,23 @@ guide/                    # 项目指南（人工文档）
 spec/                     # OpenAPI 生成物 + cogito↔compute 内部契约（internal.yaml，R11 强制）
 ```
 
+## 模块内分层
+
+每个 `src/services/{name}/` 按职责分文件，只在该层真有职责时才建：
+
+| 文件            | 职责                                                         |
+| --------------- | ------------------------------------------------------------ |
+| `controller.rs` | HTTP 边界：提取入参、开作用域、交给 service                        |
+| `service.rs`    | 用例编排与领域语义（校验、状态机、合并规则、文案）                   |
+| `repository.rs` | 数据访问：条件、排序、分页、时间戳与审计列、唯一冲突判定              |
+| `schema.rs`     | 契约类型（请求 / 响应 / 查询）                                    |
+| `error.rs`      | 本域错误枚举 + 到 `filters::Exception` 的映射                      |
+
+职责已经整体搬进能力 crate 的域（如 `upload` / `payment` / `subscription` / `auth` / `user` / `tenant` / `sso`），
+`repository.rs` 只剩契约映射，真正的 SQL 在 `crates/<name>/src/persistence.rs`。反过来，**没有能力 crate 的域**
+（`dict` / `console` / `exception` / `schedule`）自己持有 `repository.rs`——不为「每域一个 crate」造空 crate，
+也不让 crate 去承载只在一个 api 域里存在的台账逻辑。
+
 ## 模块文档
 
 每个 `src/services/{name}/` 的职责、路由、数据表与错误码见其 README：

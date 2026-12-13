@@ -1,59 +1,33 @@
-use std::collections::HashMap;
+//! 字典合并语义与用例编排。
+//!
+//! 读写都在 [`super::repository`]；本层决定「合并成什么形状」与「什么时候算失败」：
+//! `label = tenant ?? type_item ?? item`、`enabled = tenant ?? item`、`revision` 取各项最大值，
+//! 成员面目录再加一道 `enabled` 裁剪。
 
-use chrono::Utc;
-use entity::{dict_item, dict_tenant_item, dict_type, dict_type_item};
+use entity::dict_item;
 use identity::TenantId;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
-};
 use uuid::Uuid;
 
-use crate::filters::exception::Exception;
 use crate::guards::dictionary::DictionaryScope;
 use crate::guards::platform::PlatformScope;
+use crate::services::dict::error::DictError;
+use crate::services::dict::repository::{
+    self, ClaimMap, ItemPatch, NewItem, NewType, OverrideMap, PoolMap, TypeUpdate,
+};
 use crate::services::dict::schema::{
     CatalogR, ClaimP, ItemAllocateP, ItemR, ItemUpdateP, TenantItemP, TenantViewR, TypeItemR,
     TypeP, TypeR, TypeUpdateP,
 };
-use crate::utils::code::request;
-
-#[derive(Debug, thiserror::Error)]
-pub enum DictError {
-    #[error("Invalid parameter: {0}")]
-    BadParam(String),
-    #[error("Not found: {0}")]
-    NotFound(String),
-    #[error("Conflict: {0}")]
-    Conflict(String),
-    #[error("Database error: {0}")]
-    Db(String),
-}
-
-impl From<DictError> for Exception {
-    fn from(err: DictError) -> Self {
-        match err {
-            DictError::BadParam(msg) => Exception::custom(request::INVALID_PARAMETER_VALUE, msg),
-            DictError::NotFound(msg) => Exception::not_found(msg),
-            DictError::Conflict(msg) => {
-                Exception::custom(crate::utils::code::data::DUPLICATE_DATA, msg)
-            }
-            DictError::Db(msg) => Exception::database(msg),
-        }
-    }
-}
 
 pub struct DictService;
 
 impl DictService {
+    /// # Errors
+    /// 数据库读取失败。
     pub async fn find_types(scope: &PlatformScope) -> Result<Vec<TypeR>, DictError> {
-        let types = dict_type::Entity::find()
-            .order_by_asc(dict_type::Column::Code)
-            .all(scope.tx())
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
-        let pool = load_pool(scope.tx()).await?;
-        let claims = load_claims(scope.tx()).await?;
+        let types = repository::list_types(scope.tx()).await?;
+        let pool = repository::list_pool(scope.tx()).await?;
+        let claims = repository::list_claims(scope.tx()).await?;
         let mut out = Vec::with_capacity(types.len());
         for row in types {
             let items = merge_type_items(&claims, &row.code, &pool, None, false);
@@ -67,6 +41,8 @@ impl DictService {
         Ok(out)
     }
 
+    /// # Errors
+    /// `code` 为空或已被占用。
     pub async fn create_type(
         scope: &PlatformScope,
         actor: Uuid,
@@ -75,22 +51,19 @@ impl DictService {
         if body.code.trim().is_empty() {
             return Err(DictError::BadParam("code 不能为空".into()));
         }
-        let now = Utc::now().fixed_offset();
-        let code = body.code.clone();
-        let name = body.name.clone();
-        let description = body.description.clone();
-        dict_type::ActiveModel {
-            code: Set(code.clone()),
-            name: Set(name.clone()),
-            description: Set(description.clone()),
-            created_at: Set(now),
-            creator: Set(Some(actor)),
-            updated_at: Set(now),
-            updater: Set(Some(actor)),
-        }
-        .insert(scope.tx())
-        .await
-        .map_err(map_unique_type)?;
+        let code = body.code;
+        let name = body.name;
+        let description = body.description;
+        repository::insert_type(
+            scope.tx(),
+            NewType {
+                code: code.clone(),
+                name: name.clone(),
+                description: description.clone(),
+            },
+            actor,
+        )
+        .await?;
 
         Ok(TypeR {
             code,
@@ -100,31 +73,30 @@ impl DictService {
         })
     }
 
+    /// # Errors
+    /// 类型不存在，或数据库写入失败。
     pub async fn update_type(
         scope: &PlatformScope,
         actor: Uuid,
         code: &str,
         body: TypeUpdateP,
     ) -> Result<TypeR, DictError> {
-        let row = dict_type::Entity::find_by_id(code.to_string())
-            .one(scope.tx())
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?
+        let row = repository::find_type(scope.tx(), code)
+            .await?
             .ok_or_else(|| DictError::NotFound("字典类型不存在".into()))?;
+        let updated = repository::save_type(
+            scope.tx(),
+            row,
+            TypeUpdate {
+                name: body.name,
+                description: body.description,
+            },
+            actor,
+        )
+        .await?;
 
-        let now = Utc::now().fixed_offset();
-        let mut active: dict_type::ActiveModel = row.clone().into();
-        active.name = Set(body.name.clone());
-        active.description = Set(body.description.clone());
-        active.updated_at = Set(now);
-        active.updater = Set(Some(actor));
-        let updated = active
-            .update(scope.tx())
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
-
-        let pool = load_pool(scope.tx()).await?;
-        let claims = load_claims(scope.tx()).await?;
+        let pool = repository::list_pool(scope.tx()).await?;
+        let claims = repository::list_claims(scope.tx()).await?;
         let items = merge_type_items(&claims, &updated.code, &pool, None, false);
 
         Ok(TypeR {
@@ -135,15 +107,15 @@ impl DictService {
         })
     }
 
+    /// # Errors
+    /// 数据库读取失败。
     pub async fn find_items(scope: &PlatformScope) -> Result<Vec<ItemR>, DictError> {
-        let rows = dict_item::Entity::find()
-            .order_by_asc(dict_item::Column::Value)
-            .all(scope.tx())
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
+        let rows = repository::list_items(scope.tx()).await?;
         Ok(rows.into_iter().map(into_item_r).collect())
     }
 
+    /// # Errors
+    /// `key` 为空、全局池 `value` 用尽，或 `key` 已被占用。
     pub async fn allocate_item(
         scope: &PlatformScope,
         actor: Uuid,
@@ -152,67 +124,52 @@ impl DictService {
         if body.key.trim().is_empty() {
             return Err(DictError::BadParam("key 不能为空".into()));
         }
-        let next = next_value(scope).await?;
-        let now = Utc::now().fixed_offset();
-        let sort = body.sort.unwrap_or(10);
-        let model = dict_item::ActiveModel {
-            value: Set(next.clone()),
-            key: Set(body.key),
-            label: Set(body.label),
-            sort: Set(sort),
-            enabled: Set(true),
-            meta: Set(body.meta),
-            revision: Set(1),
-            created_at: Set(now),
-            creator: Set(Some(actor)),
-            updated_at: Set(now),
-            updater: Set(Some(actor)),
-        }
-        .insert(scope.tx())
-        .await
-        .map_err(map_unique_key)?;
+        let value = next_value(scope).await?;
+        let model = repository::insert_item(
+            scope.tx(),
+            NewItem {
+                value,
+                key: body.key,
+                label: body.label,
+                sort: body.sort.unwrap_or(10),
+                meta: body.meta,
+            },
+            actor,
+        )
+        .await?;
 
         Ok(into_item_r(model))
     }
 
+    /// # Errors
+    /// 条目不存在，或数据库写入失败。
     pub async fn update_item(
         scope: &PlatformScope,
         actor: Uuid,
         value: &str,
         body: ItemUpdateP,
     ) -> Result<ItemR, DictError> {
-        let row = dict_item::Entity::find_by_id(value.to_string())
-            .one(scope.tx())
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?
+        let row = repository::find_item(scope.tx(), value)
+            .await?
             .ok_or_else(|| DictError::NotFound("字典项不存在".into()))?;
-
-        let now = Utc::now().fixed_offset();
-        let next_revision = row.revision + 1;
-        let mut active: dict_item::ActiveModel = row.into();
-        if let Some(label) = body.label {
-            active.label = Set(label);
-        }
-        if let Some(sort) = body.sort {
-            active.sort = Set(sort);
-        }
-        if let Some(enabled) = body.enabled {
-            active.enabled = Set(enabled);
-        }
-        if body.meta.is_some() {
-            active.meta = Set(body.meta);
-        }
-        active.revision = Set(next_revision);
-        active.updated_at = Set(now);
-        active.updater = Set(Some(actor));
-        let updated = active
-            .update(scope.tx())
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
+        let updated = repository::save_item(
+            scope.tx(),
+            row,
+            ItemPatch {
+                label: body.label,
+                sort: body.sort,
+                enabled: body.enabled,
+                meta: body.meta,
+            },
+            actor,
+        )
+        .await?;
 
         Ok(into_item_r(updated))
     }
 
+    /// # Errors
+    /// 类型不存在、`value` 未入池、重复认领，或数据库写入失败。
     pub async fn claim_items(
         scope: &PlatformScope,
         code: &str,
@@ -224,40 +181,37 @@ impl DictService {
         }
 
         for claim in claims {
-            dict_type_item::ActiveModel {
-                type_code: Set(code.to_string()),
-                value: Set(claim.value.clone()),
-                label: Set(claim.label),
-                is_default: Set(claim.is_default),
-                sort: Set(claim.sort),
-            }
-            .insert(scope.tx())
-            .await
-            .map_err(map_unique_claim)?;
+            repository::insert_claim(
+                scope.tx(),
+                code,
+                &claim.value,
+                claim.label,
+                claim.is_default,
+                claim.sort,
+            )
+            .await?;
         }
 
-        let pool = load_pool(scope.tx()).await?;
-        let all_claims = load_claims(scope.tx()).await?;
+        let pool = repository::list_pool(scope.tx()).await?;
+        let all_claims = repository::list_claims(scope.tx()).await?;
         Ok(merge_type_items(&all_claims, code, &pool, None, false))
     }
 
+    /// # Errors
+    /// 认领关系不存在，或数据库写入失败。
     pub async fn remove_claim(
         scope: &PlatformScope,
         code: &str,
         value: &str,
     ) -> Result<(), DictError> {
-        let result = dict_type_item::Entity::delete_many()
-            .filter(dict_type_item::Column::TypeCode.eq(code))
-            .filter(dict_type_item::Column::Value.eq(value))
-            .exec(scope.tx())
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
-        if result.rows_affected == 0 {
+        if repository::delete_claim(scope.tx(), code, value).await? == 0 {
             return Err(DictError::NotFound("认领关系不存在".into()));
         }
         Ok(())
     }
 
+    /// # Errors
+    /// 类型不存在、`value` 未入池或未被该类型认领，或数据库写入失败。
     pub async fn upsert_tenant_items(
         scope: &PlatformScope,
         tenant_id: TenantId,
@@ -267,57 +221,29 @@ impl DictService {
             ensure_type(scope, &item.type_code).await?;
             ensure_pool_value(scope, &item.value).await?;
             ensure_claimed(scope, &item.type_code, &item.value).await?;
-
-            let pk = (
-                tenant_id.as_uuid(),
-                item.type_code.clone(),
-                item.value.clone(),
-            );
-            let existing = dict_tenant_item::Entity::find_by_id(pk)
-                .one(scope.tx())
-                .await
-                .map_err(|e| DictError::Db(e.to_string()))?;
-
-            if let Some(row) = existing {
-                let mut active: dict_tenant_item::ActiveModel = row.into();
-                if item.label.is_some() {
-                    active.label = Set(item.label);
-                }
-                if item.enabled.is_some() {
-                    active.enabled = Set(item.enabled);
-                }
-                active
-                    .update(scope.tx())
-                    .await
-                    .map_err(|e| DictError::Db(e.to_string()))?;
-            } else {
-                dict_tenant_item::ActiveModel {
-                    tenant_id: Set(tenant_id.as_uuid()),
-                    type_code: Set(item.type_code),
-                    value: Set(item.value),
-                    label: Set(item.label),
-                    enabled: Set(item.enabled),
-                }
-                .insert(scope.tx())
-                .await
-                .map_err(|e| DictError::Db(e.to_string()))?;
-            }
+            repository::upsert_override(
+                scope.tx(),
+                tenant_id,
+                &item.type_code,
+                &item.value,
+                item.label,
+                item.enabled,
+            )
+            .await?;
         }
         Ok(())
     }
 
+    /// # Errors
+    /// 数据库读取失败。
     pub async fn find_tenant_view(
         scope: &PlatformScope,
         tenant_id: TenantId,
     ) -> Result<TenantViewR, DictError> {
-        let overrides = load_tenant_overrides(scope, tenant_id).await?;
-        let types = dict_type::Entity::find()
-            .order_by_asc(dict_type::Column::Code)
-            .all(scope.tx())
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
-        let pool = load_pool(scope.tx()).await?;
-        let claims = load_claims(scope.tx()).await?;
+        let overrides = repository::list_overrides(scope.tx(), tenant_id).await?;
+        let types = repository::list_types(scope.tx()).await?;
+        let pool = repository::list_pool(scope.tx()).await?;
+        let claims = repository::list_claims(scope.tx()).await?;
         let mut merged_types = Vec::with_capacity(types.len());
         let mut revision = 0i32;
         for row in types {
@@ -342,18 +268,17 @@ impl DictService {
     /// 当前租户看到的合并目录：全局词表（平台侧）+ 本租户覆盖（租户侧）。
     ///
     /// 两套作用域由 [`DictionaryScope`] 合成，本函数只负责合并语义。
+    ///
+    /// # Errors
+    /// 任一侧数据库读取失败。
     pub async fn find_catalog(scope: &DictionaryScope<'_>) -> Result<CatalogR, DictError> {
         let tenant_id = scope.tenant_id();
         let platform = scope.platform();
 
-        let types = dict_type::Entity::find()
-            .order_by_asc(dict_type::Column::Code)
-            .all(platform)
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
-        let pool = load_pool(platform).await?;
-        let claims = load_claims(platform).await?;
-        let overrides = load_tenant_overrides_tx(scope.tenant(), tenant_id).await?;
+        let types = repository::list_types(platform).await?;
+        let pool = repository::list_pool(platform).await?;
+        let claims = repository::list_claims(platform).await?;
+        let overrides = repository::list_overrides(scope.tenant(), tenant_id).await?;
 
         let mut merged_types = Vec::with_capacity(types.len());
         let mut revision = 0i32;
@@ -378,69 +303,12 @@ impl DictService {
     }
 }
 
-type PoolMap = HashMap<String, dict_item::Model>;
-type ClaimMap = HashMap<String, Vec<dict_type_item::Model>>;
-type TenantOverrideMap = HashMap<(String, String), dict_tenant_item::Model>;
-
-async fn load_pool(tx: &DatabaseTransaction) -> Result<PoolMap, DictError> {
-    let rows = dict_item::Entity::find()
-        .all(tx)
-        .await
-        .map_err(|e| DictError::Db(e.to_string()))?;
-    Ok(rows
-        .into_iter()
-        .map(|row| (row.value.clone(), row))
-        .collect())
-}
-
-async fn load_claims(tx: &DatabaseTransaction) -> Result<ClaimMap, DictError> {
-    let rows = dict_type_item::Entity::find()
-        .order_by_asc(dict_type_item::Column::Sort)
-        .all(tx)
-        .await
-        .map_err(|e| DictError::Db(e.to_string()))?;
-    let mut map: ClaimMap = HashMap::new();
-    for row in rows {
-        map.entry(row.type_code.clone()).or_default().push(row);
-    }
-    Ok(map)
-}
-
-async fn load_tenant_overrides(
-    scope: &PlatformScope,
-    tenant_id: TenantId,
-) -> Result<TenantOverrideMap, DictError> {
-    let rows = dict_tenant_item::Entity::find()
-        .filter(dict_tenant_item::Column::TenantId.eq(tenant_id.as_uuid()))
-        .all(scope.tx())
-        .await
-        .map_err(|e| DictError::Db(e.to_string()))?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ((row.type_code.clone(), row.value.clone()), row))
-        .collect())
-}
-
-async fn load_tenant_overrides_tx(
-    tx: &sea_orm::DatabaseTransaction,
-    tenant_id: TenantId,
-) -> Result<TenantOverrideMap, DictError> {
-    let rows = dict_tenant_item::Entity::find()
-        .filter(dict_tenant_item::Column::TenantId.eq(tenant_id.as_uuid()))
-        .all(tx)
-        .await
-        .map_err(|e| DictError::Db(e.to_string()))?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ((row.type_code.clone(), row.value.clone()), row))
-        .collect())
-}
-
+/// 认领 + 池 + 覆盖 → 展示项。`members_only` 时丢掉未启用的项。
 fn merge_type_items(
     claims: &ClaimMap,
     type_code: &str,
     pool: &PoolMap,
-    overrides: Option<&TenantOverrideMap>,
+    overrides: Option<&OverrideMap>,
     members_only: bool,
 ) -> Vec<TypeItemR> {
     let Some(type_claims) = claims.get(type_code) else {
@@ -479,18 +347,12 @@ fn merge_type_items(
     items
 }
 
+/// 三位定长 value 的下一个（`000`–`999`，字典序即数值序）。
 async fn next_value(scope: &PlatformScope) -> Result<String, DictError> {
-    let rows = dict_item::Entity::find()
-        .order_by_desc(dict_item::Column::Value)
-        .limit(1)
-        .all(scope.tx())
-        .await
-        .map_err(|e| DictError::Db(e.to_string()))?;
-    let next_num = rows
-        .first()
-        .and_then(|row| row.value.parse::<u32>().ok())
-        .map(|n| n + 1)
-        .unwrap_or(1);
+    let next_num = repository::last_value(scope.tx())
+        .await?
+        .and_then(|value| value.parse::<u32>().ok())
+        .map_or(1, |n| n + 1);
     if next_num > 999 {
         return Err(DictError::Conflict("全局池 value 已用尽".into()));
     }
@@ -498,24 +360,14 @@ async fn next_value(scope: &PlatformScope) -> Result<String, DictError> {
 }
 
 async fn ensure_type(scope: &PlatformScope, code: &str) -> Result<(), DictError> {
-    let exists = dict_type::Entity::find_by_id(code.to_string())
-        .one(scope.tx())
-        .await
-        .map_err(|e| DictError::Db(e.to_string()))?
-        .is_some();
-    if !exists {
+    if !repository::type_exists(scope.tx(), code).await? {
         return Err(DictError::NotFound("字典类型不存在".into()));
     }
     Ok(())
 }
 
 async fn ensure_pool_value(scope: &PlatformScope, value: &str) -> Result<(), DictError> {
-    let exists = dict_item::Entity::find_by_id(value.to_string())
-        .one(scope.tx())
-        .await
-        .map_err(|e| DictError::Db(e.to_string()))?
-        .is_some();
-    if !exists {
+    if !repository::item_exists(scope.tx(), value).await? {
         return Err(DictError::NotFound("字典项不存在".into()));
     }
     Ok(())
@@ -526,12 +378,7 @@ async fn ensure_claimed(
     type_code: &str,
     value: &str,
 ) -> Result<(), DictError> {
-    let exists = dict_type_item::Entity::find_by_id((type_code.to_string(), value.to_string()))
-        .one(scope.tx())
-        .await
-        .map_err(|e| DictError::Db(e.to_string()))?
-        .is_some();
-    if !exists {
+    if !repository::claim_exists(scope.tx(), type_code, value).await? {
         return Err(DictError::BadParam("该 value 尚未被此类型认领".into()));
     }
     Ok(())
@@ -547,32 +394,4 @@ fn into_item_r(model: dict_item::Model) -> ItemR {
         meta: model.meta,
         revision: model.revision,
     }
-}
-
-fn map_unique_type(err: sea_orm::DbErr) -> DictError {
-    if is_unique_violation(&err) {
-        DictError::Conflict("字典类型 code 已存在".into())
-    } else {
-        DictError::Db(err.to_string())
-    }
-}
-
-fn map_unique_key(err: sea_orm::DbErr) -> DictError {
-    if is_unique_violation(&err) {
-        DictError::Conflict("字典 key 已存在".into())
-    } else {
-        DictError::Db(err.to_string())
-    }
-}
-
-fn map_unique_claim(err: sea_orm::DbErr) -> DictError {
-    if is_unique_violation(&err) {
-        DictError::Conflict("认领关系已存在".into())
-    } else {
-        DictError::Db(err.to_string())
-    }
-}
-
-fn is_unique_violation(err: &sea_orm::DbErr) -> bool {
-    err.to_string().contains("duplicate key") || err.to_string().contains("UniqueViolation")
 }

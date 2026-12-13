@@ -30,3 +30,13 @@
 合并规则：`label = tenant ?? type_item ?? item`；`enabled = tenant.enabled ?? item.enabled`。
 
 契约种子见 `docs/contracts/dict.yaml`；迁移 `up` 写入初始池 / 类型 / 认领。
+
+## 分层
+
+| 文件 | 职责 |
+| ---- | ---- |
+| `controller.rs` | 路由入口，只做提取与信封 |
+| `service.rs` | 合并语义（label/enabled 覆盖、revision 汇总、成员面裁剪）与用例编排；失败文案在这里 |
+| `repository.rs` | 四张表的读写：条件、排序、时间戳、唯一冲突判定 |
+| `error.rs` | `DictError` 与其到 HTTP 信封的映射 |
+| `schema.rs` | 契约类型（请求 / 响应 / 查询） |

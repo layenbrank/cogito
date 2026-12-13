@@ -13,15 +13,14 @@ use authz::{Action, Permission, Resource};
 use chrono::{DateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use cron::Schedule;
-use entity::scheduled_job::{self, Entity as Jobs};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-};
+use entity::scheduled_job;
+use sea_orm::DbErr;
 use uuid::Uuid;
 
 use crate::databases::database::Storage;
 use crate::filters::exception::Exception;
 use crate::guards::tenant::TenantCtx;
+use crate::services::schedule::repository;
 use crate::services::schedule::schema::{JobP, JobPatchP, JobR};
 
 /// `scheduled_job.lastStatus`（dict 001 / automation_run_status）
@@ -70,10 +69,7 @@ impl Service {
 
     pub async fn list(ctx: &TenantCtx) -> Result<Vec<JobR>, Exception> {
         ctx.require(READ_JOB)?;
-        let rows = Jobs::find()
-            .filter(scheduled_job::Column::TenantId.eq(ctx.tenant_id().as_uuid()))
-            .order_by_asc(scheduled_job::Column::CreatedAt)
-            .all(ctx.tx())
+        let rows = repository::list_for_tenant(ctx.tx(), ctx.tenant_id().as_uuid())
             .await
             .map_err(db_error)?;
         Ok(rows.iter().map(JobR::of).collect())
@@ -120,23 +116,28 @@ impl Service {
         let row = match req.id {
             Some(id) => {
                 let job_id = parse_uuid(&id)?;
-                let existing = Jobs::find_by_id(job_id)
-                    .filter(scheduled_job::Column::TenantId.eq(ctx.tenant_id().as_uuid()))
-                    .one(ctx.tx())
-                    .await
-                    .map_err(db_error)?
-                    .ok_or_else(|| Exception::custom(code::JOB_NOT_FOUND, "任务不存在"))?;
-                let mut active: scheduled_job::ActiveModel = existing.into();
-                active.name = Set(name);
-                active.prompt = Set(prompt);
-                active.cron = Set(cron);
-                active.timezone = Set(timezone);
-                active.enabled = Set(enabled);
-                active.run_as_kind = Set(run_as_kind);
-                active.run_as_user_id = Set(run_as_user_id);
-                active.next_run_at = Set(next_run_at);
-                active.updated_at = Set(now);
-                active.update(ctx.tx()).await.map_err(db_error)?
+                let existing =
+                    repository::find_for_tenant(ctx.tx(), ctx.tenant_id().as_uuid(), job_id)
+                        .await
+                        .map_err(db_error)?
+                        .ok_or_else(|| Exception::custom(code::JOB_NOT_FOUND, "任务不存在"))?;
+                repository::save(
+                    ctx.tx(),
+                    existing,
+                    repository::JobWrite {
+                        name,
+                        prompt,
+                        cron,
+                        timezone,
+                        enabled,
+                        run_as_kind,
+                        run_as_user_id,
+                        next_run_at,
+                    },
+                    now,
+                )
+                .await
+                .map_err(db_error)?
             }
             None => {
                 let model = scheduled_job::Model {
@@ -158,11 +159,9 @@ impl Service {
                     created_at: now,
                     updated_at: now,
                 };
-                scheduled_job::Entity::insert(scheduled_job::ActiveModel::from(model.clone()))
-                    .exec(ctx.tx())
+                repository::insert(ctx.tx(), model)
                     .await
-                    .map_err(db_error)?;
-                model
+                    .map_err(db_error)?
             }
         };
         Ok(JobR::of(&row))
@@ -172,9 +171,7 @@ impl Service {
     pub async fn patch(ctx: &TenantCtx, id: &str, patch: JobPatchP) -> Result<JobR, Exception> {
         ctx.require(WRITE_JOB)?;
         let job_id = parse_uuid(id)?;
-        let existing = Jobs::find_by_id(job_id)
-            .filter(scheduled_job::Column::TenantId.eq(ctx.tenant_id().as_uuid()))
-            .one(ctx.tx())
+        let existing = repository::find_for_tenant(ctx.tx(), ctx.tenant_id().as_uuid(), job_id)
             .await
             .map_err(db_error)?
             .ok_or_else(|| Exception::custom(code::JOB_NOT_FOUND, "任务不存在"))?;
@@ -190,46 +187,49 @@ impl Service {
             None
         };
 
-        let mut active: scheduled_job::ActiveModel = existing.into();
-        if let Some(name) = patch.name {
-            active.name = Set(name.trim().to_owned());
+        if let Some(kind) = patch.run_as_kind.as_deref()
+            && !matches!(kind, "user" | "tenant")
+        {
+            return Err(Exception::custom(
+                code::JOB_INVALID,
+                "执行身份只能是 user 或 tenant",
+            ));
         }
-        if let Some(prompt) = patch.prompt {
-            active.prompt = Set(prompt.trim().to_owned());
-        }
-        if let Some(kind) = patch.run_as_kind {
-            if !matches!(kind.as_str(), "user" | "tenant") {
-                return Err(Exception::custom(
-                    code::JOB_INVALID,
-                    "执行身份只能是 user 或 tenant",
-                ));
-            }
-            active.run_as_kind = Set(kind);
-        }
-        if let Some(user_id) = patch.run_as_user_id {
-            active.run_as_user_id = Set(Some(parse_uuid(&user_id)?));
-        }
-        active.cron = Set(cron);
-        active.timezone = Set(timezone);
-        active.enabled = Set(enabled);
-        active.next_run_at = Set(next_run_at);
-        active.updated_at = Set(now);
-        Ok(JobR::of(&active.update(ctx.tx()).await.map_err(db_error)?))
+        let run_as_user_id = match patch.run_as_user_id {
+            Some(user_id) => Some(Some(parse_uuid(&user_id)?)),
+            None => None,
+        };
+
+        let updated = repository::patch(
+            ctx.tx(),
+            existing,
+            repository::JobPatch {
+                name: patch.name.map(|name| name.trim().to_owned()),
+                prompt: patch.prompt.map(|prompt| prompt.trim().to_owned()),
+                cron,
+                timezone,
+                enabled,
+                run_as_kind: patch.run_as_kind,
+                run_as_user_id,
+                next_run_at,
+            },
+            now,
+        )
+        .await
+        .map_err(db_error)?;
+        Ok(JobR::of(&updated))
     }
 
     pub async fn remove(ctx: &TenantCtx, id: &str) -> Result<u64, Exception> {
         ctx.require(WRITE_JOB)?;
         let job_id = parse_uuid(id)?;
-        let result = scheduled_job::Entity::delete_many()
-            .filter(scheduled_job::Column::Id.eq(job_id))
-            .filter(scheduled_job::Column::TenantId.eq(ctx.tenant_id().as_uuid()))
-            .exec(ctx.tx())
+        let rows = repository::delete_for_tenant(ctx.tx(), ctx.tenant_id().as_uuid(), job_id)
             .await
             .map_err(db_error)?;
-        if result.rows_affected == 0 {
+        if rows == 0 {
             return Err(Exception::custom(code::JOB_NOT_FOUND, "任务不存在"));
         }
-        Ok(result.rows_affected)
+        Ok(rows)
     }
 
     /// 认领到期任务（worker 用，跨租户）。
@@ -244,12 +244,7 @@ impl Service {
         now_ms: i64,
     ) -> Result<Vec<scheduled_job::Model>, Exception> {
         let tx = storage.platform_tx().await.map_err(db_error)?;
-        let due = Jobs::find()
-            .filter(scheduled_job::Column::Enabled.eq(true))
-            .filter(scheduled_job::Column::NextRunAt.lte(now_ms))
-            .order_by_asc(scheduled_job::Column::NextRunAt)
-            .limit(CLAIM_LIMIT)
-            .all(&tx)
+        let due = repository::due(&tx, now_ms, CLAIM_LIMIT)
             .await
             .map_err(db_error)?;
 
@@ -265,32 +260,17 @@ impl Service {
                 );
             }
 
-            let updated = scheduled_job::Entity::update_many()
-                .col_expr(
-                    scheduled_job::Column::NextRunAt,
-                    sea_orm::sea_query::Expr::value(Some(next)),
-                )
-                .col_expr(
-                    scheduled_job::Column::LastRunAt,
-                    sea_orm::sea_query::Expr::value(Some(now_ms)),
-                )
-                .col_expr(
-                    scheduled_job::Column::LastStatus,
-                    sea_orm::sea_query::Expr::value(Some(LAST_STATUS_RUNNING.to_owned())),
-                )
-                .col_expr(
-                    scheduled_job::Column::UpdatedAt,
-                    sea_orm::sea_query::Expr::value::<chrono::DateTime<chrono::FixedOffset>>(
-                        Utc::now().fixed_offset(),
-                    ),
-                )
-                .filter(scheduled_job::Column::Id.eq(job.id))
-                // CAS：只有还停在原来那一格才算我们抢到
-                .filter(scheduled_job::Column::NextRunAt.eq(job.next_run_at))
-                .exec(&tx)
-                .await
-                .map_err(db_error)?;
-            if updated.rows_affected == 0 {
+            let rows = repository::claim(
+                &tx,
+                job.id,
+                job.next_run_at,
+                next,
+                now_ms,
+                LAST_STATUS_RUNNING,
+            )
+            .await
+            .map_err(db_error)?;
+            if rows == 0 {
                 continue;
             }
             claimed.push(job);
@@ -307,22 +287,14 @@ impl Service {
         task_id: Option<Uuid>,
     ) -> Result<(), Exception> {
         let tx = storage.platform_tx().await.map_err(db_error)?;
-        let active = scheduled_job::ActiveModel {
-            id: Set(id),
-            last_status: Set(Some(
-                if error.is_some() {
-                    LAST_STATUS_FAILED
-                } else {
-                    LAST_STATUS_SUCCEEDED
-                }
-                .to_owned(),
-            )),
-            last_error: Set(error.map(str::to_owned)),
-            last_task_id: Set(task_id),
-            updated_at: Set(Utc::now().fixed_offset()),
-            ..Default::default()
+        let status = if error.is_some() {
+            LAST_STATUS_FAILED
+        } else {
+            LAST_STATUS_SUCCEEDED
         };
-        active.update(&tx).await.map_err(db_error)?;
+        repository::finish(&tx, id, status, error, task_id)
+            .await
+            .map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
         Ok(())
     }

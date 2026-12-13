@@ -331,6 +331,11 @@ pub async fn list_all<C: ConnectionTrait>(
     Ok((tenants, total))
 }
 
+/// 统计租户行数（运维面汇总用，不区分状态与类型）。
+pub async fn count<C: ConnectionTrait>(conn: &C) -> Result<u64, PersistError> {
+    Ok(tenant::Entity::find().count(conn).await?)
+}
+
 /// 统计某租户的成员行数（含已停用）。
 pub async fn count_members<C: ConnectionTrait>(
     conn: &C,

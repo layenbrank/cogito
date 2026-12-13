@@ -7,7 +7,7 @@ use chrono::Utc;
 use entity::rag_index_task;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel,
-    QueryFilter, QueryOrder, QuerySelect, RuntimeErr, Set,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RuntimeErr, Set,
 };
 use uuid::Uuid;
 
@@ -48,6 +48,14 @@ pub async fn find<C: ConnectionTrait>(
     id: Uuid,
 ) -> Result<Option<rag_index_task::Model>, Error> {
     Ok(rag_index_task::Entity::find_by_id(id).one(conn).await?)
+}
+
+/// 统计在跑的索引任务数（运维面汇总用；`Running` 字面量只在本 crate 出现）。
+pub async fn count_running<C: ConnectionTrait>(conn: &C) -> Result<u64, Error> {
+    Ok(rag_index_task::Entity::find()
+        .filter(rag_index_task::Column::Status.eq(IndexState::Running.as_str()))
+        .count(conn)
+        .await?)
 }
 
 /// 查该资产当前在跑的那一行（同一资产同时只允许一个）。

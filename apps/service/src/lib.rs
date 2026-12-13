@@ -175,6 +175,7 @@ pub mod services {
     pub mod schedule {
         pub mod controller;
         pub mod module;
+        pub mod repository;
         pub mod schema;
         pub mod service;
     }
@@ -214,7 +215,9 @@ pub mod services {
     /// Backend Console 偏好：侧栏序 / 钉选 / 看板小部件 / 书签。
     pub mod console {
         pub mod controller;
+        pub mod error;
         pub mod module;
+        pub mod repository;
         pub mod schema;
         pub mod service;
     }
@@ -222,7 +225,9 @@ pub mod services {
     /// 产品状态字典：全局池、类型认领与租户覆盖。
     pub mod dict {
         pub mod controller;
+        pub mod error;
         pub mod module;
+        pub mod repository;
         pub mod schema;
         pub mod service;
     }
@@ -230,7 +235,9 @@ pub mod services {
     /// 客户端异常上报与平台运维查询（对标 Node Exception）。
     pub mod exception {
         pub mod controller;
+        pub mod error;
         pub mod module;
+        pub mod repository;
         pub mod schema;
         pub mod service;
     }

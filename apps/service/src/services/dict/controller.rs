@@ -11,10 +11,11 @@ use crate::guards::platform::PlatformScope;
 use crate::guards::session::Session;
 use crate::guards::tenant::TenantCtx;
 use crate::interceptors::envelope::Envelope;
+use crate::services::dict::error::DictError;
 use crate::services::dict::schema::{
     ClaimP, ItemAllocateP, ItemUpdateP, TenantItemP, TypeP, TypeUpdateP,
 };
-use crate::services::dict::service::{DictError, DictService};
+use crate::services::dict::service::DictService;
 use crate::utils::code::request;
 
 pub struct DictController;
