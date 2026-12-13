@@ -5,9 +5,10 @@
 //! 与契约类型留在 api 侧（`apps/service/src/services/gateway`）——它们要 HTTP 请求上下文，
 //! 而这个 crate 要能被 worker / orchestrator 原样复用。
 //!
-//! 状态：**迁入进行中**（P3b）。已迁入 `catalog` / `lookup` / `persistence` / `usage`；
-//! 出站编排（`prepare` / `assemble`）与 SSE 仍在 api 侧。
+//! 状态：**迁入进行中**（P3b）。已迁入 `admin` / `catalog` / `lookup` / `persistence` /
+//! `usage`；出站编排（`prepare` / `assemble`）与 SSE 仍在 api 侧。
 
+pub mod admin;
 pub mod catalog;
 pub mod lookup;
 pub mod persistence;
@@ -15,7 +16,8 @@ pub mod usage;
 
 pub use catalog::{AUTO_MODEL_NAME, CatalogError, ModelCapability, role_allowed};
 pub use lookup::{
-    LookupError, find_model, find_provider_name, pick_auto_model, provider_names, visible_models,
+    LookupError, find_model, find_model_by_id, find_provider_name, pick_auto_model, provider_names,
+    visible_models,
 };
 pub use persistence::{UsageInput, record_audit, record_usage};
 pub use usage::TokenUsage;

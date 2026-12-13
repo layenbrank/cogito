@@ -77,7 +77,7 @@ export const CAPABILITIES: readonly Capability[] = [
     owns: ['gateway_provider', 'gateway_model', 'gateway_usage', 'gateway_audit'],
     dependsOn: ['identity'],
     // 目录规则 / 带作用域的目录查询 / 用量解析 / 用量与审计落库已迁入；出站编排与 SSE 留在 api 侧
-    publicModules: ['catalog', 'lookup', 'persistence', 'usage'],
+    publicModules: ['admin', 'catalog', 'lookup', 'persistence', 'usage'],
     absorbs: ['src/services/gateway'],
     status: 'migrating'
   },

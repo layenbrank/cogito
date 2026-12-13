@@ -33,8 +33,8 @@ use gateway::persistence::{UsageInput, record_audit, record_usage};
 use gateway::usage::TokenUsage;
 use identity::{Principal, TenantId, UserId};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -658,9 +658,7 @@ impl GatewayService {
     /// # Errors
     /// 数据库读取失败。
     pub async fn list_providers(scope: &PlatformScope) -> Result<Vec<ProviderR>, GatewayError> {
-        let providers = gateway_provider::Entity::find()
-            .filter(gateway_provider::Column::TenantId.is_null())
-            .all(scope.tx())
+        let providers = gateway::admin::list_platform_providers(scope.tx())
             .await
             .map_err(db_err)?;
         Ok(providers.into_iter().map(provider_to_r).collect())
@@ -683,23 +681,17 @@ impl GatewayService {
             ));
         }
         let api_key_enc = encrypt_api_key(config, req.api_key.as_deref())?;
-        let now = Utc::now().fixed_offset();
-        let model = gateway_provider::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(None),
-            kind: Set(req.kind),
-            name: Set(req.name.trim().to_string()),
-            base_url: Set(req.base_url.trim().to_string()),
-            api_key_enc: Set(api_key_enc),
-            status: Set(parse_status(req.status.as_deref())?),
-            archived_at: Set(None),
-            created_at: Set(now),
-            creator: Set(Some(actor)),
-            updated_at: Set(now),
-            updater: Set(Some(actor)),
-            expires_at: Set(None),
-        }
-        .insert(scope.tx())
+        let model = gateway::admin::insert_provider(
+            scope.tx(),
+            gateway::admin::NewProvider {
+                kind: req.kind,
+                name: req.name.trim().to_string(),
+                base_url: req.base_url.trim().to_string(),
+                api_key_enc,
+                status: parse_status(req.status.as_deref())?,
+            },
+            actor,
+        )
         .await
         .map_err(db_err)?;
         Ok(provider_to_r(model))
@@ -716,40 +708,48 @@ impl GatewayService {
         id: Uuid,
         req: ProviderUpdateP,
     ) -> Result<ProviderR, GatewayError> {
-        let model = gateway_provider::Entity::find_by_id(id)
-            .filter(gateway_provider::Column::TenantId.is_null())
-            .one(scope.tx())
+        let model = gateway::admin::find_platform_provider(scope.tx(), id)
             .await
             .map_err(db_err)?
             .ok_or(GatewayError::ProviderNotFound)?;
 
-        let mut active: gateway_provider::ActiveModel = model.into();
-        if let Some(kind) = req.kind {
-            validate_kind(&kind)?;
-            active.kind = Set(kind);
+        if let Some(kind) = req.kind.as_deref() {
+            validate_kind(kind)?;
         }
-        if let Some(name) = req.name {
-            if name.trim().is_empty() {
-                return Err(GatewayError::BadParam("name 不能为空".to_string()));
-            }
-            active.name = Set(name.trim().to_string());
+        if let Some(name) = req.name.as_deref()
+            && name.trim().is_empty()
+        {
+            return Err(GatewayError::BadParam("name 不能为空".to_string()));
         }
-        if let Some(base_url) = req.base_url {
-            if base_url.trim().is_empty() {
-                return Err(GatewayError::BadParam("baseUrl 不能为空".to_string()));
-            }
-            active.base_url = Set(base_url.trim().to_string());
+        if let Some(base_url) = req.base_url.as_deref()
+            && base_url.trim().is_empty()
+        {
+            return Err(GatewayError::BadParam("baseUrl 不能为空".to_string()));
         }
-        if let Some(key) = req.api_key {
-            active.api_key_enc = Set(encrypt_api_key(config, Some(&key))?);
-        }
-        if let Some(status) = req.status {
-            active.status = Set(parse_status(Some(&status))?);
-        }
-        active.updated_at = Set(Utc::now().fixed_offset());
-        active.updater = Set(Some(actor));
+        let api_key_enc = match req.api_key {
+            Some(key) => Some(encrypt_api_key(config, Some(&key))?),
+            None => None,
+        };
+        let status = match req.status {
+            Some(status) => Some(parse_status(Some(&status))?),
+            None => None,
+        };
 
-        let updated = active.update(scope.tx()).await.map_err(db_err)?;
+        let updated = gateway::admin::save_provider(
+            scope.tx(),
+            model,
+            gateway::admin::ProviderPatch {
+                kind: req.kind,
+                name: req.name.map(|name| name.trim().to_string()),
+                base_url: req.base_url.map(|url| url.trim().to_string()),
+                api_key_enc,
+                status,
+            },
+            actor,
+            Utc::now().fixed_offset(),
+        )
+        .await
+        .map_err(db_err)?;
         Ok(provider_to_r(updated))
     }
 
@@ -758,13 +758,10 @@ impl GatewayService {
     /// # Errors
     /// 供应商不存在、数据库写入失败。
     pub async fn delete_provider(scope: &PlatformScope, id: Uuid) -> Result<(), GatewayError> {
-        let deleted = gateway_provider::Entity::delete_many()
-            .filter(gateway_provider::Column::Id.eq(id))
-            .filter(gateway_provider::Column::TenantId.is_null())
-            .exec(scope.tx())
+        let rows = gateway::admin::delete_platform_provider(scope.tx(), id)
             .await
             .map_err(db_err)?;
-        if deleted.rows_affected == 0 {
+        if rows == 0 {
             return Err(GatewayError::ProviderNotFound);
         }
         Ok(())
@@ -777,9 +774,7 @@ impl GatewayService {
     /// # Errors
     /// 数据库读取失败。
     pub async fn list_models_admin(scope: &PlatformScope) -> Result<Vec<ModelR>, GatewayError> {
-        let models = gateway_model::Entity::find()
-            .filter(gateway_model::Column::TenantId.is_null())
-            .all(scope.tx())
+        let models = gateway::admin::list_platform_models(scope.tx())
             .await
             .map_err(db_err)?;
         let names = provider_names(scope.tx()).await?;
@@ -811,26 +806,20 @@ impl GatewayService {
                 "auto 为网关保留的自动路由模型名".to_string(),
             ));
         }
-        let now = Utc::now().fixed_offset();
-        let model = gateway_model::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            provider_id: Set(provider_id),
-            tenant_id: Set(None),
-            name: Set(req.name.trim().to_string()),
-            label: Set(req.label),
-            allow_roles: Set(roles_to_json(req.allow_roles)),
-            enabled: Set(req.enabled.unwrap_or(true)),
-            daily_token_quota: Set(req.daily_token_quota.unwrap_or(0)),
-            capabilities: Set(normalize_capabilities(req.capabilities)?),
-            context_window: Set(normalize_context_window(req.context_window)),
-            archived_at: Set(None),
-            created_at: Set(now),
-            creator: Set(Some(actor)),
-            updated_at: Set(now),
-            updater: Set(Some(actor)),
-            expires_at: Set(None),
-        }
-        .insert(scope.tx())
+        let model = gateway::admin::insert_model(
+            scope.tx(),
+            gateway::admin::NewModel {
+                provider_id,
+                name: req.name.trim().to_string(),
+                label: req.label,
+                allow_roles: roles_to_json(req.allow_roles),
+                enabled: req.enabled.unwrap_or(true),
+                daily_token_quota: req.daily_token_quota.unwrap_or(0),
+                capabilities: normalize_capabilities(req.capabilities)?,
+                context_window: normalize_context_window(req.context_window),
+            },
+            actor,
+        )
         .await
         .map_err(|e| {
             if is_unique_violation(&e) {
@@ -853,42 +842,40 @@ impl GatewayService {
         id: Uuid,
         req: ModelUpdateP,
     ) -> Result<ModelR, GatewayError> {
-        let model = gateway_model::Entity::find_by_id(id)
-            .filter(gateway_model::Column::TenantId.is_null())
-            .one(scope.tx())
+        let model = gateway::admin::find_platform_model(scope.tx(), id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| GatewayError::ModelNotFound(id.to_string()))?;
 
-        let mut active: gateway_model::ActiveModel = model.into();
-        if let Some(name) = req.name {
-            if name.trim().is_empty() {
-                return Err(GatewayError::BadParam("name 不能为空".to_string()));
-            }
-            active.name = Set(name.trim().to_string());
+        if let Some(name) = req.name.as_deref()
+            && name.trim().is_empty()
+        {
+            return Err(GatewayError::BadParam("name 不能为空".to_string()));
         }
-        if let Some(label) = req.label {
-            active.label = Set(label);
-        }
-        if req.allow_roles.is_some() {
-            active.allow_roles = Set(roles_to_json(req.allow_roles));
-        }
-        if let Some(enabled) = req.enabled {
-            active.enabled = Set(enabled);
-        }
-        if let Some(quota) = req.daily_token_quota {
-            active.daily_token_quota = Set(quota);
-        }
-        if req.capabilities.is_some() {
-            active.capabilities = Set(normalize_capabilities(req.capabilities)?);
-        }
-        if let Some(window) = req.context_window {
-            active.context_window = Set(normalize_context_window(Some(window)));
-        }
-        active.updated_at = Set(Utc::now().fixed_offset());
-        active.updater = Set(Some(actor));
+        let capabilities = match req.capabilities {
+            Some(capabilities) => normalize_capabilities(Some(capabilities))?,
+            None => None,
+        };
 
-        let updated = active.update(scope.tx()).await.map_err(db_err)?;
+        let updated = gateway::admin::save_model(
+            scope.tx(),
+            model,
+            gateway::admin::ModelPatch {
+                name: req.name.map(|name| name.trim().to_string()),
+                label: req.label,
+                allow_roles: roles_to_json(req.allow_roles),
+                enabled: req.enabled,
+                daily_token_quota: req.daily_token_quota,
+                capabilities,
+                context_window: req
+                    .context_window
+                    .map(|window| normalize_context_window(Some(window)).unwrap_or(window)),
+            },
+            actor,
+            Utc::now().fixed_offset(),
+        )
+        .await
+        .map_err(db_err)?;
         let provider_name = find_provider_name(scope.tx(), updated.provider_id).await;
         Ok(model_to_r(updated, provider_name))
     }
@@ -898,13 +885,10 @@ impl GatewayService {
     /// # Errors
     /// 模型不存在、数据库写入失败。
     pub async fn delete_model(scope: &PlatformScope, id: Uuid) -> Result<(), GatewayError> {
-        let deleted = gateway_model::Entity::delete_many()
-            .filter(gateway_model::Column::Id.eq(id))
-            .filter(gateway_model::Column::TenantId.is_null())
-            .exec(scope.tx())
+        let rows = gateway::admin::delete_platform_model(scope.tx(), id)
             .await
             .map_err(db_err)?;
-        if deleted.rows_affected == 0 {
+        if rows == 0 {
             return Err(GatewayError::ModelNotFound(id.to_string()));
         }
         Ok(())
