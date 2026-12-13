@@ -217,6 +217,19 @@ interface ShowResult {
   files: ShowFile[]
 }
 
+/** 储藏里的一个文件：两侧 oid 逐文件给（`-u` 的未跟踪文件来自储藏提交的第三父） */
+interface StashFile extends ShowFile {
+  baseOid: string
+  headOid: string
+}
+
+interface StashFilesResult {
+  oid: string
+  parentOid: string | null
+  untrackedOid: string | null
+  files: StashFile[]
+}
+
 function withRevs(params: Record<string, unknown>, revs?: DiffRevs) {
   if (!revs) return params
   if (revs.oldOid !== undefined && revs.oldOid !== null) {
@@ -339,6 +352,13 @@ async function DELETE_GIT_STASH(path: string, index: number) {
   return invoke<ActionResult>(CHANNELS.WORKSPACE_GIT.STASH_DROP, { params: { path, index } })
 }
 
+/** 储藏里的文件清单（selector 形如 `stash@{0}`）；每个文件自带 diff 两侧的 oid */
+async function GET_GIT_STASH_FILES(path: string, selector: string) {
+  return invoke<StashFilesResult>(CHANNELS.WORKSPACE_GIT.STASH_FILES, {
+    params: { path, selector }
+  })
+}
+
 /** `upstream` 缺省 = 当前分支的上游（`git rebase` 无参数语义） */
 async function POST_GIT_REBASE(path: string, upstream?: string | null, isAutostash = true) {
   return invoke<ActionResult>(CHANNELS.WORKSPACE_GIT.REBASE, {
@@ -405,6 +425,7 @@ const WorkspaceGit = {
   POST_GIT_STASH,
   PUT_GIT_STASH,
   DELETE_GIT_STASH,
+  GET_GIT_STASH_FILES,
   POST_GIT_REBASE,
   POST_GIT_REBASE_CONTINUE,
   DELETE_GIT_REBASE,
@@ -432,6 +453,8 @@ export type {
   SearchResult,
   ShowFile,
   ShowResult,
+  StashFile,
+  StashFilesResult,
   ActionResult,
   UpstreamResult,
   StashEntry,

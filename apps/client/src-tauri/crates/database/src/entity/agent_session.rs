@@ -43,6 +43,15 @@ pub struct Model {
     /// 路由档位（S11 起用）：`local`（默认）/ `cloud`。
     #[sea_orm(column_name = "routeTier")]
     pub routeTier: String,
+    /// 会话来源：`main`（用户会话，默认）/ `subagent`（子代理派生）。
+    ///
+    /// 子会话有自己的 transcript 与 ACP 绑定，但那是一次派生的内部工作区，不是用户开的
+    /// 会话 —— 客户端据此把它从会话列表 / 搜索 / 任务绑定里排除，只在父对话里以卡片呈现。
+    #[sea_orm(column_name = "origin")]
+    pub origin: String,
+    /// 子会话的父会话 id（`origin = "subagent"` 时有值）；其它会话为 null。
+    #[sea_orm(column_name = "parentID")]
+    pub parentID: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}
@@ -91,6 +100,13 @@ pub struct Write {
     /// 不传就用 `local`（见 `write_one`），老前端不传也安全。
     #[serde(default)]
     pub routeTier: Option<String>,
+    /// 会话来源：只认 `subagent`，其余（不传 / 空 / 未知值）一律落 `main`
+    /// —— 来源写错会让一个用户会话从列表里消失，宁可偏保守。
+    #[serde(default)]
+    pub origin: Option<String>,
+    /// 子会话的父会话 id；普通会话不传。
+    #[serde(default)]
+    pub parentID: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

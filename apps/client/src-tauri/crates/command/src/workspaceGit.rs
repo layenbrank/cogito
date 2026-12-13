@@ -653,6 +653,14 @@ pub struct StashRefP {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StashShowP {
+    pub path: String,
+    /// `stash@{n}`（不用 index：前端拿到的就是 selector，原样传回来）
+    pub selector: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RebaseP {
     pub path: String,
     /// 变基目标；缺省 = 当前分支的上游（`git rebase` 无参数语义）
@@ -853,6 +861,109 @@ pub async fn workspaceGitStashDrop(params: StashRefP) -> CommandResult<ActionR> 
     bump_status(&cwd);
     Ok(ActionR {
         summary: format!("已删除 {selector}"),
+    })
+}
+
+/// 只认 `stash@{n}`：selector 会原样进 `rev-parse`，不让任意 rev 语法透进来
+fn validate_stash_selector(raw: &str) -> CommandResult<&str> {
+    let value = raw.trim();
+    let digits = value
+        .strip_prefix("stash@{")
+        .and_then(|item| item.strip_suffix('}'));
+    match digits {
+        Some(digits) if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) => {
+            Ok(value)
+        }
+        _ => Err(Exception::Validation("无效的储藏标识".into())),
+    }
+}
+
+/// 储藏里的一个文件：两侧 oid 逐文件给出。
+///
+/// 普通改动来自储藏提交本身（`base_oid` = 第一父）；`-u` 储藏里的未跟踪文件在
+/// 第三个父提交里（`base_oid` = 储藏提交），拿一对全局 oid 会读不到正文。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StashFileR {
+    pub path: String,
+    pub status: String,
+    pub added: Option<u32>,
+    pub deleted: Option<u32>,
+    pub base_oid: String,
+    pub head_oid: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StashFilesR {
+    /// 储藏提交本身
+    pub oid: String,
+    pub parent_oid: Option<String>,
+    /// `stash@{n}^3`（只有 `-u` 储藏才有）
+    pub untracked_oid: Option<String>,
+    pub files: Vec<StashFileR>,
+}
+
+async fn resolve_revision(cwd: &std::path::Path, rev: &str) -> Option<String> {
+    let (ok, out, _) = run_git(cwd, &["rev-parse", "--verify", "--quiet", rev])
+        .await
+        .ok()?;
+    let oid = out.trim().to_string();
+    if ok && !oid.is_empty() { Some(oid) } else { None }
+}
+
+/// 储藏里的文件清单：selector 先解析成真正的 commit，再交给 `show_commit`。
+///
+/// 返回的每个文件都带自己的 `base_oid` / `head_oid`（十六进制），前端直接拿去当
+/// `workspaceGit:diff` 的 `oldOid/newOid` —— 点某个文件就能看储藏当时的内容。
+#[tauri::command(rename = "workspaceGit:stashFiles")]
+pub async fn workspaceGitStashFiles(params: StashShowP) -> CommandResult<StashFilesR> {
+    let cwd = validate_path(&params.path)?;
+    let selector = validate_stash_selector(&params.selector)?;
+    let Some(oid) = resolve_revision(&cwd, selector).await else {
+        return Err(Exception::Internal(format!("读取 {selector} 失败")));
+    };
+    let show = show_commit(&cwd, &oid).await?;
+    let base = show.parent_oid.clone().unwrap_or_default();
+    let mut files: Vec<StashFileR> = show
+        .files
+        .into_iter()
+        .map(|file| StashFileR {
+            path: file.path,
+            status: file.status,
+            added: file.added,
+            deleted: file.deleted,
+            base_oid: base.clone(),
+            head_oid: show.oid.clone(),
+        })
+        .collect();
+
+    // `git stash -u` 把未跟踪文件放进第三个父提交：它相对储藏提交都是新增
+    let untracked_oid = resolve_revision(&cwd, &format!("{oid}^3")).await;
+    if let Some(ref untracked) = untracked_oid {
+        if let Ok(extra) = show_commit(&cwd, untracked).await {
+            let extra_base = extra.parent_oid.clone().unwrap_or_default();
+            for file in extra.files {
+                if files.iter().any(|known| known.path == file.path) {
+                    continue;
+                }
+                files.push(StashFileR {
+                    path: file.path,
+                    status: file.status,
+                    added: file.added,
+                    deleted: file.deleted,
+                    base_oid: extra_base.clone(),
+                    head_oid: untracked.clone(),
+                });
+            }
+        }
+    }
+
+    Ok(StashFilesR {
+        oid: show.oid,
+        parent_oid: show.parent_oid,
+        untracked_oid,
+        files,
     })
 }
 

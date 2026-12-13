@@ -58,6 +58,13 @@ pub fn os() -> Result<OsContext, String> {
     serde_json::from_value(data).map_err(|e| format!("解析 OsContext 失败: {e}"))
 }
 
+/// 路径是否存在。Rust 侧存在性探测的唯一入口：渲染进程不许再引 `plugin-fs`（S1/1A）。
+#[tauri::command(rename = "system:path-exists")]
+pub fn path_exists(path: String) -> bool {
+    let trimmed = path.trim();
+    !trimmed.is_empty() && std::path::Path::new(trimmed).exists()
+}
+
 /// `None` = 启动中；`Some(true/false)` = 已结束。以管道连通性为准。
 #[tauri::command(rename = "ipc:ready")]
 pub fn ipc_ready(state: tauri::State<'_, SidecarState>) -> Option<bool> {

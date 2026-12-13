@@ -28,6 +28,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         system::tools::tools_install,
         system::tools::tools_remove,
         system::command::os,
+        system::command::path_exists,
         system::command::proxy_apply,
         system::command::proxy_status,
         system::pdfium::knowledge_extract_pdf,
@@ -288,8 +289,8 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         crate::automation::command::automation_run_now,
         crate::automation::command::automation_touch_run,
         crate::automation::command::automation_finish_run,
-    crate::automation::command::automation_cancel_run,
-    crate::automation::changes::automation_collect_changes,
+        crate::automation::command::automation_cancel_run,
+        crate::automation::changes::automation_collect_changes,
         crate::automation::command::automation_patch_run,
         crate::automation::command::automation_runs,
         cogito_command::agent_workspace::agentWorkspaceToRead,
@@ -368,6 +369,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         cogito_command::workspaceGit::workspaceGitStashPush,
         cogito_command::workspaceGit::workspaceGitStashApply,
         cogito_command::workspaceGit::workspaceGitStashDrop,
+        cogito_command::workspaceGit::workspaceGitStashFiles,
         cogito_command::workspaceGit::workspaceGitRebase,
         cogito_command::workspaceGit::workspaceGitRebaseContinue,
         cogito_command::workspaceGit::workspaceGitRebaseAbort,
@@ -394,3 +396,4 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         through::command::set_rects,
     ]
 }
+

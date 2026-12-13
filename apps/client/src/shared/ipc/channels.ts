@@ -20,6 +20,7 @@ export const CHANNELS = {
   },
   SYSTEM: {
     OS: 'system:os',
+    PATH_EXISTS: 'system:path-exists',
     PROXY_APPLY: 'system:proxy-apply',
     PROXY_STATUS: 'system:proxy-status'
   },
@@ -431,6 +432,7 @@ export const CHANNELS = {
     STASH_PUSH: 'workspaceGit:stashPush',
     STASH_APPLY: 'workspaceGit:stashApply',
     STASH_DROP: 'workspaceGit:stashDrop',
+    STASH_FILES: 'workspaceGit:stashFiles',
     REBASE: 'workspaceGit:rebase',
     REBASE_CONTINUE: 'workspaceGit:rebaseContinue',
     REBASE_ABORT: 'workspaceGit:rebaseAbort',

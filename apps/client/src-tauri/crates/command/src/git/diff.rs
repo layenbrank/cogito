@@ -287,6 +287,53 @@ pub async fn plan_diff(cwd: &Path, relative: &str, revs: DiffRevs) -> CommandRes
     .map_err(|err| Exception::Internal(format!("diff 任务失败：{err}")))?
 }
 
+/// 同步读一个版本的正文：gix 的 `rev:path` 解析读空时用它兜底（blocking 上下文里调用）。
+fn read_side_via_cli(cwd: &Path, treeish: &str, relative: &str) -> Vec<u8> {
+    if treeish.is_empty() {
+        return Vec::new();
+    }
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return Vec::new();
+    };
+    let spec = format!("{treeish}:{relative}");
+    let mut command = super::cli::command(cwd, &["show", &spec]);
+    match handle.block_on(command.output()) {
+        Ok(output) if output.status.success() => output.stdout,
+        _ => Vec::new(),
+    }
+}
+
+/// 两侧都读空、但 git 说有改动 → 路径或提交多半对不上当前仓库。
+/// 先用 CLI 重读一次（gix 的 `rev:path` 与 CLI 口径并不总是一致），仍然读空才报错，
+/// 不能顺着「两侧相同」把用户引到「没有可展示的差异」。
+fn reread_or_fail(
+    cwd: &Path,
+    relative: &str,
+    revs: &DiffRevs,
+    ns_changes: u32,
+    head_bytes: &mut Vec<u8>,
+    work_bytes: &mut Vec<u8>,
+) -> CommandResult<()> {
+    let has_revs = revs.old_oid.is_some() || revs.new_oid.is_some();
+    if !has_revs || ns_changes == 0 || !head_bytes.is_empty() || !work_bytes.is_empty() {
+        return Ok(());
+    }
+    let old = revs.old_oid.as_deref().unwrap_or("");
+    let new = revs.new_oid.as_deref().unwrap_or("");
+    *head_bytes = read_side_via_cli(cwd, old, relative);
+    *work_bytes = if new.is_empty() {
+        read_worktree_bytes(cwd, relative)
+    } else {
+        read_side_via_cli(cwd, new, relative)
+    };
+    if head_bytes.is_empty() && work_bytes.is_empty() {
+        return Err(Exception::Internal(format!(
+            "读不到 {relative} 在这一对版本里的内容（路径或提交不属于当前仓库）"
+        )));
+    }
+    Ok(())
+}
+
 fn plan_diff_blocking(
     cwd: &Path,
     relative: &str,
@@ -298,7 +345,15 @@ fn plan_diff_blocking(
     let force_hunks = ns_changes >= LARGE_CHANGE_LINES;
     let repo = open_repo(cwd)?;
 
-    let (head_bytes, work_bytes) = read_sides(cwd, &repo, relative, revs)?;
+    let (mut head_bytes, mut work_bytes) = read_sides(cwd, &repo, relative, revs)?;
+    reread_or_fail(
+        cwd,
+        relative,
+        revs,
+        ns_changes,
+        &mut head_bytes,
+        &mut work_bytes,
+    )?;
     let file_bytes = (head_bytes.len() + work_bytes.len()) as u64;
 
     if looks_binary(&head_bytes) || looks_binary(&work_bytes) {
@@ -398,7 +453,15 @@ pub fn plan_diff_hunks(
     }
     let repo = open_repo(cwd)?;
 
-    let (head_bytes, work_bytes) = read_sides(cwd, &repo, &relative, revs)?;
+    let (mut head_bytes, mut work_bytes) = read_sides(cwd, &repo, &relative, revs)?;
+    if head_bytes.is_empty() && work_bytes.is_empty() {
+        let old = revs.old_oid.as_deref().unwrap_or("");
+        let new = revs.new_oid.as_deref().unwrap_or("");
+        head_bytes = read_side_via_cli(cwd, old, &relative);
+        if !new.is_empty() {
+            work_bytes = read_side_via_cli(cwd, new, &relative);
+        }
+    }
     if looks_binary(&head_bytes) || looks_binary(&work_bytes) {
         return Ok(DiffHunksR {
             hunks: Vec::new(),

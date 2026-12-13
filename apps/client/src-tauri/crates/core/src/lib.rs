@@ -56,7 +56,10 @@ pub mod agent_workspace_folder {
 #[allow(non_snake_case)]
 pub mod agent_session {
     mod service;
-    pub use service::{BindP, Binding, BoundSession, DEFAULT_ROUTE_TIER, ReadBindingP, Service};
+    pub use service::{
+        BindP, Binding, BoundSession, DEFAULT_ROUTE_TIER, ReadBindingP, SESSION_ORIGIN_MAIN,
+        SESSION_ORIGIN_SUBAGENT, Service,
+    };
 }
 
 #[allow(non_snake_case)]

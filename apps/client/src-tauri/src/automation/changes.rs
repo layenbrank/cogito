@@ -7,7 +7,8 @@
 //! 但**收集产物失败不该把一次成功的执行判成失败**。这是一个观测手段，不是前置条件。
 
 use std::path::Path;
-use std::process::Command;
+
+use cogito_command::git::run_git;
 
 /// 文件数上限：记录页只做概览，不替代 `git diff`
 const MAX_FILES: usize = 200;
@@ -23,7 +24,12 @@ fn parse_porcelain(text: &str, out: &mut Vec<String>) {
             continue;
         };
         let raw = line[start..].trim();
-        let name = raw.rsplit(" -> ").next().unwrap_or(raw).trim_matches('"').trim();
+        let name = raw
+            .rsplit(" -> ")
+            .next()
+            .unwrap_or(raw)
+            .trim_matches('"')
+            .trim();
         if name.is_empty() {
             continue;
         }
@@ -40,23 +46,22 @@ pub async fn automation_collect_changes(root: String) -> Result<Vec<String>, Str
     if !Path::new(dir).is_dir() {
         return Ok(Vec::new());
     }
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["status", "--porcelain=v1", "--untracked-files=all"])
-        .output();
-    let output = match output {
+    let output = run_git(
+        Path::new(dir),
+        &["status", "--porcelain=v1", "--untracked-files=all"],
+    )
+    .await;
+    let (success, stdout, _stderr) = match output {
         Ok(value) => value,
-        // 没有 git 可执行文件：安静地当作「拿不到产物」
+        // 没有 git / 不是仓库：安静地当作「拿不到产物」
         Err(_) => return Ok(Vec::new()),
     };
     // 非零退出 = 不是仓库 / 仓库损坏：同样只是拿不到
-    if !output.status.success() {
+    if !success {
         return Ok(Vec::new());
     }
-    let text = String::from_utf8_lossy(&output.stdout);
     let mut files = Vec::new();
-    parse_porcelain(&text, &mut files);
+    parse_porcelain(&stdout, &mut files);
     files.sort();
     files.dedup();
     Ok(files)

@@ -254,6 +254,8 @@ mod tests {
             lastSeq: Set(0),
             lastEpoch: Set(None),
             routeTier: Set(crate::agent_session::DEFAULT_ROUTE_TIER.to_string()),
+            origin: Set(crate::agent_session::SESSION_ORIGIN_MAIN.to_string()),
+            parentID: Set(None),
             createdAt: Set(1),
             updatedAt: Set(1),
         })

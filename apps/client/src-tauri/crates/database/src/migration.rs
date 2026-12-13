@@ -973,6 +973,49 @@ mod tests {
         assert_eq!(default, "0", "unread 的默认值必须是 0（已读）");
     }
 
+    /// 老库补列：`origin` / `parentID`。既有会话一律回填 `main`
+    /// —— 补列不能让历史会话突然从左栏消失，也不能把子会话的来源猜错。
+    #[tokio::test]
+    async fn agent_session_origin_is_patched_on_old_db() {
+        let db = fresh().await;
+        for column in ["origin", "parentID"] {
+            db.execute(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                format!("ALTER TABLE agent_session DROP COLUMN \"{column}\""),
+            ))
+            .await
+            .expect("drop column should succeed");
+        }
+        db.execute(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "INSERT INTO agent_session (id, title, pinned, createdAt, updatedAt) \
+             VALUES ('legacy', 't', 0, 1, 1)"
+                .to_string(),
+        ))
+        .await
+        .expect("seed legacy session");
+
+        ensure_agent_session(&db).await.expect("补列应成功");
+
+        let origin = scalar_string(
+            &db,
+            "SELECT origin AS v FROM agent_session WHERE id = 'legacy'",
+        )
+        .await;
+        assert_eq!(
+            origin, "main",
+            "老会话必须回填 main（回填成 subagent 会让它从列表里消失）"
+        );
+        let parent = scalar_string(
+            &db,
+            "SELECT COALESCE(\"parentID\", '') AS v FROM agent_session WHERE id = 'legacy'",
+        )
+        .await;
+        assert_eq!(parent, "", "老会话没有父会话");
+        // 幂等：每次启动都会跑，重复执行不能报错
+        ensure_agent_session(&db).await.expect("重复执行应幂等");
+    }
+
     /// DDL 里某张表的列名（`pragma_table_info`，按定义顺序）。
     async fn ddl_columns(db: &Connection, table: &str) -> Vec<String> {
         let rows = db

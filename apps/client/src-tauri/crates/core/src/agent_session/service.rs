@@ -14,6 +14,30 @@ use crate::exception::Exception;
 /// 默认路由档位（S11 之前只有这一个值）。
 pub const DEFAULT_ROUTE_TIER: &str = "local";
 
+/// 会话来源：用户会话（默认）。
+pub const SESSION_ORIGIN_MAIN: &str = "main";
+
+/// 会话来源：子代理派生（不进会话列表，只在父对话里以卡片呈现）。
+pub const SESSION_ORIGIN_SUBAGENT: &str = "subagent";
+
+/// 来源只认 `subagent`，其余（不传 / 空 / 未知值）一律落 `main`。
+///
+/// 偏保守是刻意的：来源写错会让一个用户会话从列表里消失，而把子会话误判成用户会话
+/// 只是多一行 —— 两种错的代价不对称。
+fn normalize_origin(value: Option<String>) -> String {
+    match value.as_deref().map(str::trim) {
+        Some(SESSION_ORIGIN_SUBAGENT) => SESSION_ORIGIN_SUBAGENT.to_string(),
+        _ => SESSION_ORIGIN_MAIN.to_string(),
+    }
+}
+
+/// 父会话 id：空白一律当「没有」，避免 UI 拿空串去切会话。
+fn normalize_parent(value: Option<String>) -> Option<String> {
+    value
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
 /// 会话 ↔ ACP 绑定（S9）：以前只活在渲染进程的 localStorage 里，现在库是唯一源。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -201,6 +225,8 @@ impl Service {
             routeTier: Set(p
                 .routeTier
                 .unwrap_or_else(|| DEFAULT_ROUTE_TIER.to_string())),
+            origin: Set(normalize_origin(p.origin)),
+            parentID: Set(normalize_parent(p.parentID)),
         };
         schema::Entity::insert(model).exec(db).await?;
         Ok(id)
@@ -451,6 +477,8 @@ mod tests {
             lastSeq: 0,
             lastEpoch: None,
             routeTier: None,
+            origin: None,
+            parentID: None,
         }
     }
 
@@ -520,6 +548,43 @@ mod tests {
         )
         .expect("反序列化应成功");
         assert!(!payload.unread, "缺字段时默认已读");
+        assert!(
+            payload.origin.is_none() && payload.parentID.is_none(),
+            "缺来源字段时交给服务端补 `main`（老前端不该写坏会话）"
+        );
+    }
+
+    /// 子会话来源：`subagent` + 父 id 原样落库（客户端靠它把子会话挡在会话列表外）。
+    #[tokio::test]
+    async fn write_keeps_subagent_origin_and_parent() {
+        let db = db().await;
+        let mut payload = write("s1");
+        payload.origin = Some("subagent".to_string());
+        payload.parentID = Some(" parent-1 ".to_string());
+        Service::toWrite(db.as_ref(), schema::WriteP::One(payload))
+            .await
+            .expect("write session");
+
+        let row = read_one(&db).await;
+        assert_eq!(row.origin, SESSION_ORIGIN_SUBAGENT);
+        assert_eq!(
+            row.parentID.as_deref(),
+            Some("parent-1"),
+            "父 id 两侧空白要 trim"
+        );
+    }
+
+    /// 未知 / 缺省的来源一律落 `main`：来源写错会让一个用户会话从列表里消失。
+    #[tokio::test]
+    async fn unknown_origin_falls_back_to_main() {
+        let db = db().await;
+        let mut payload = write("s1");
+        payload.origin = Some("SubAgent".to_string());
+        Service::toWrite(db.as_ref(), schema::WriteP::One(payload))
+            .await
+            .expect("write session");
+
+        assert_eq!(read_one(&db).await.origin, SESSION_ORIGIN_MAIN);
     }
 
     /// S9：绑定落库之后，刷新 / 重启都能恢复「会话 → ACP session」。
