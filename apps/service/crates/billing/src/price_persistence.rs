@@ -12,6 +12,50 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+/// 新建 / 改价前的**写入闸门**：同 `(租户, 型号)` 的判重必须串行。
+///
+/// 为什么需要：`ensure_no_overlap` 是「先查再写」，两条并发请求在各自事务里都读不到对方
+/// 的行（READ COMMITTED），于是两个重叠窗口都能落库，事后取价就成了未定义行为。
+/// 事务级 advisory lock 只锁这一对 `(租户, 型号)` 的 key，粒度足够细，也不会死锁
+/// （一个事务只取一把）。
+///
+/// key 用 FNV-1a 手算而不是 `DefaultHasher`：后者不保证跨版本稳定，而多副本之间必须
+/// 算出同一个 key。
+///
+/// # Errors
+/// 数据库执行失败。
+pub async fn lock_scope<C: ConnectionTrait>(
+    conn: &C,
+    tenant_id: Option<Uuid>,
+    model_id: Uuid,
+) -> Result<(), DbErr> {
+    let key = scope_lock_key(tenant_id, model_id);
+    conn.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DatabaseBackend::Postgres,
+        "SELECT pg_advisory_xact_lock($1)",
+        [key.into()],
+    ))
+    .await
+    .map(|_| ())
+}
+
+/// `(租户, 型号)` → advisory lock key。全 0 租户表示平台默认价（`tenantID IS NULL`）。
+fn scope_lock_key(tenant_id: Option<Uuid>, model_id: Uuid) -> i64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut bytes = [0u8; 32];
+    if let Some(tenant) = tenant_id {
+        bytes[..16].copy_from_slice(tenant.as_bytes());
+    }
+    bytes[16..].copy_from_slice(model_id.as_bytes());
+    let mut hash = FNV_OFFSET;
+    for byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash as i64
+}
+
 /// 新建行的全部列（口径已由调用方校验过）。
 pub struct NewPrice {
     pub tenant_id: Option<Uuid>,
@@ -173,4 +217,51 @@ pub async fn archive<C: ConnectionTrait>(conn: &C, id: Uuid, actor: Uuid) -> Res
     active.updater = Set(Some(actor));
     active.update(conn).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model() -> Uuid {
+        Uuid::parse_str("25172148-185d-4371-9162-00e2e4c6c4cd").expect("uuid")
+    }
+
+    fn tenant() -> Uuid {
+        Uuid::parse_str("1d32e869-5782-4ccd-9e8a-fae816346d52").expect("uuid")
+    }
+
+    /// 与 `scope_lock_key` 等价的参考实现：测试里独立写一遍，防止「改实现顺手改断言」。
+    fn reference_key(tenant_id: Option<Uuid>, model_id: Uuid) -> i64 {
+        let mut input: Vec<u8> = Vec::with_capacity(32);
+        input.extend_from_slice(&tenant_id.map_or([0u8; 16], |t| *t.as_bytes()));
+        input.extend_from_slice(model_id.as_bytes());
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in input {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash as i64
+    }
+
+    #[test]
+    fn scope_lock_key_is_stable_across_replicas() {
+        // 多副本必须算出同一个 key，否则 advisory lock 锁不上同一把
+        assert_eq!(scope_lock_key(None, model()), reference_key(None, model()));
+        assert_eq!(
+            scope_lock_key(Some(tenant()), model()),
+            reference_key(Some(tenant()), model())
+        );
+    }
+
+    #[test]
+    fn scope_lock_key_separates_tenants_and_models() {
+        // 不同 (租户, 型号) 不能互相排队
+        assert_ne!(
+            scope_lock_key(None, model()),
+            scope_lock_key(Some(tenant()), model())
+        );
+        let other = Uuid::parse_str("44444444-4444-4444-8444-444444444442").expect("uuid");
+        assert_ne!(scope_lock_key(None, model()), scope_lock_key(None, other));
+    }
 }

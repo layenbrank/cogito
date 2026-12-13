@@ -190,11 +190,14 @@ impl PriceService {
         {
             return Err(PriceError::AmountOutOfRange(MAX_PRICE_PER_MILLION));
         }
+        // 判重必须与落行串行：并发两条都「查不到重叠」的话，两个窗口都会写进去。
+        price_persistence::lock_scope(scope.tx(), tenant_id, model_id)
+            .await
+            .map_err(db_err)?;
         let existing = windows_of(scope, tenant_id, model_id).await?;
         draft
             .ensure_no_overlap(&existing)
             .map_err(PriceError::from)?;
-
         let row = price_persistence::insert(
             scope.tx(),
             NewPrice {
