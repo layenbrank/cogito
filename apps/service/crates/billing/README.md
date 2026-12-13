@@ -13,9 +13,11 @@
 `billing_price` 的 RLS 策略恒假：它是**平台面**目录表，只允许平台连接读写（同 `gateway_model`），
 租户连接既读不到也写不了，因此不会出现「租户自带价目」把账单口径带偏。
 
-## 对外接口
+订单状态（`PENDING` / `PAID` / `CLOSED`）与订阅状态（`ACTIVE` / `CANCELED` / `EXPIRED`）都是
+**库里的字面量**，由本 crate 的 `OrderStatus` / `SubscriptionStatus` 定义；对账 SQL 里的状态条件
+也用绑定参数传同一份字面量，不在 SQL 里硬编码。
 
-三块纯函数，都不碰数据库：
+## 对外接口
 
 - **折算**：[`amount_cents`] —— `round_half_up((输入 token × 输入单价 + 输出 token × 输出单价) / 1_000_000)`，
   全程整数（i128 中间量），只在最后四舍五入一次。舍入点是**分组**（租户 × 型号 × 价目），
@@ -23,9 +25,21 @@
 - **价目窗口**：[`Window`] 表示 `[effectiveFrom, effectiveTo)`，右端空 = 无限期；
   [`PriceDraft`] 负责「单价非负 / 币种形状 / 同租户同型号区间不重叠」的校验。
   改价 = 先给旧窗口补结束时间，再开新窗口；中间留下的空隙会被对账报成「未定价」而不是静默沿旧价。
+- **订单词汇与状态机**（[`order`] 模块）：[`OrderStatus`] 的三个字面量、哪些状态允许被核销翻转
+  （[`OrderStatus::SETTLEABLE`]）、谁能关单（[`OrderStatus::can_close`]）、订单号形状
+  （[`order_no`]：字母数字 + 32 字符内）、超时判定（[`is_expired`]，闭区间）与收款核对
+  （[`charge_matches`]：金额 + 币种，币种大小写不敏感）。
+- **订阅生命周期**（[`subscription`] 模块）：状态字面量、是否仍有效（[`in_effect`]，**开区间**）、
+  续费基数与到期（[`renewal_base`] / [`renewed_expiry`]：续费不浪费剩余时长、永久档续费仍永久）、
+  取消与接管的有效期（[`cancel_expiry`] / [`retirement`]）。
+- **档位可售性**（[`plan`] 模块）：[`sellability`]（没定价 / 缺日配额）与
+  [`self_service_allowed`]（已定价档位必须走收银台，平台管理员除外）。
 - **对账**：[`reconcile`] 把「用量折算金额」与「订单实收」放到一起，输出每租户合计、每型号明细
   与异常清单（`UNPRICED_USAGE` / `CURRENCY_MISMATCH` / `USAGE_WITHOUT_ORDER` /
   `ORDER_WITHOUT_USAGE` / `PAID_NOT_ACTIVATED` / `REMARKED`）。
+
+两条边界**故意方向相反**，不要「顺手统一」：订阅到期用 `expiresAt > now` 才算有效（到点即失效），
+订单超时用 `expiresAt <= now` 即算过期（到点即过期）。理由见 `subscription.rs` 模块注释。
 
 取价（哪条价目在用量发生时刻生效）没有在本 crate 里再实现一遍：它发生在 service 层那条聚合 SQL 的
 JOIN 条件里（`modelID` 相等 + `createdAt` 落在窗口内 + 租户专属价优先）。理由是「时间区间取价」无法在
@@ -44,4 +58,7 @@ JOIN 条件里（`modelID` 相等 + `createdAt` 落在窗口内 + 租户专属�
 ## 迁移状态
 
 - 已迁入（P7e）：`billing_price` 价目表、金额折算与用量/订单对账（迁移 + entity + 平台面端点）。
-- 待迁入（P3b）：来源为 `service/src/services/{subscription,payment}`（含渠道 testdata）；迁完后删除。
+- 已迁入（B6a）：订单词汇与状态机（`order`）、订阅生命周期（`subscription`）、档位可售性（`plan`）。
+- 待迁入（B6b）：`payment_order` / `subscription` 的读写（带作用域事务由调用方提供），
+  渠道适配（`services/payment/channel`）留在 api 侧 —— 它是出站 HTTP + 验签，不是账务口径。
+  迁完后 `src/services/{subscription,payment}` 只剩 HTTP 边界。

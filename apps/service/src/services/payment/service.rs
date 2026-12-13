@@ -17,7 +17,8 @@
 //! 事务持有者据此提交或回滚 —— 已经收到的钱和留下的账务痕迹，不能因为最终返回了错误码就一起丢掉。
 
 use authz::{Action, Permission, Resource};
-use chrono::{Duration, Utc};
+use billing::{OrderStatus, order_no};
+use chrono::Utc;
 use entity::{payment_order, tenant};
 use identity::{TenantId, UserId};
 use sea_orm::{
@@ -43,18 +44,8 @@ use crate::services::subscription::service::{
 use crate::services::tenant::schema::TenantType;
 use crate::utils::code::{auth as auth_codes, business, request, resource};
 
-/// 待支付。
-pub const PENDING: &str = "PENDING";
-/// 已支付（并已开通订阅）。
-pub const PAID: &str = "PAID";
-/// 已关闭（超时 / 主动关单）。
-pub const CLOSED: &str = "CLOSED";
-
 /// 平台结算币种（微信、支付宝当前仅支持人民币）。
 pub const CURRENCY: &str = "CNY";
-
-/// 订单号随机段长度（配合秒级时间戳，冲突概率可忽略且订单号仍在 32 字符内）。
-const ORDER_NO_RANDOM_LEN: usize = 8;
 
 /// 订单列表一次最多返回的条数（设置页只需最近几条）。
 const ORDER_LIST_MAX: u64 = 50;
@@ -279,7 +270,7 @@ impl PaymentService {
             .filter(payment_order::Column::UserId.eq(user_id))
             .filter(payment_order::Column::Plan.eq(req.plan.as_str()))
             .filter(payment_order::Column::Channel.eq(channel_code))
-            .filter(payment_order::Column::Status.eq(PENDING))
+            .filter(payment_order::Column::Status.eq(OrderStatus::Pending.as_str()))
             .filter(payment_order::Column::ArchivedAt.is_null())
             .one(ctx.tx())
             .await
@@ -295,20 +286,20 @@ impl PaymentService {
         let now = Utc::now().fixed_offset();
         let order = payment_order::ActiveModel {
             id: Set(Uuid::new_v4()),
-            order_no: Set(order_no()),
+            order_no: Set(order_no(Utc::now())),
             tenant_id: Set(tenant_id),
             user_id: Set(user_id),
             plan: Set(req.plan),
             channel: Set(channel_code.to_string()),
             amount: Set(spec.amount),
             currency: Set(CURRENCY.to_string()),
-            status: Set(PENDING.to_string()),
+            status: Set(OrderStatus::Pending.as_str().to_string()),
             duration_days: Set(spec.duration_days),
             transaction_id: Set(None),
             code_url: Set(None),
             subscription_id: Set(None),
             paid_at: Set(None),
-            expires_at: Set(now + Duration::seconds(config.pay_order_ttl_secs() as i64)),
+            expires_at: Set(billing::expiry(now, config.pay_order_ttl_secs() as i64)),
             remark: Set(None),
             archived_at: Set(None),
             created_at: Set(now),
@@ -386,17 +377,17 @@ impl PaymentService {
 
         let order = load(ctx.tx(), order_no).await?;
 
-        if order.status == PAID {
+        if status_is(&order, OrderStatus::Paid) {
             if order.subscription_id.is_some() {
                 return Ok(to_r(order, config));
             }
             // 已收款未开通：自愈补齐（写入随作用域提交）
             return Self::settle(ctx.scope(), config, redis, order, None).await;
         }
-        if order.status != PENDING {
+        if !status_is(&order, OrderStatus::Pending) {
             return Err(PaymentError::OrderClosed);
         }
-        if order.expires_at <= Utc::now().fixed_offset() {
+        if billing::is_expired(order.expires_at, Utc::now().fixed_offset()) {
             mark_closed(ctx.tx(), order, "超时未支付", None).await?;
             return Err(PaymentError::OrderExpired);
         }
@@ -433,12 +424,12 @@ impl PaymentService {
             .map_err(|_| PaymentError::Forbidden)?;
 
         let order = load(ctx.tx(), order_no).await?;
-        if order.status == PAID {
+        if status_is(&order, OrderStatus::Paid) {
             return Err(PaymentError::BadParam(
                 "订单已支付，无法关闭；如需退款请走原渠道退款流程".to_string(),
             ));
         }
-        if order.status == CLOSED {
+        if status_is(&order, OrderStatus::Closed) {
             return Ok(to_r(order, config));
         }
         let updater = ctx.principal().user_id().as_uuid();
@@ -515,7 +506,7 @@ impl PaymentService {
                 order.order_no
             )));
         }
-        if order.status == PAID && order.subscription_id.is_some() {
+        if status_is(&order, OrderStatus::Paid) && order.subscription_id.is_some() {
             return Ok(());
         }
         if !outcome.paid {
@@ -524,8 +515,15 @@ impl PaymentService {
         }
 
         // 金额 / 币种核对：不一致绝不开通，留 remark 供人工对账
-        if outcome.amount != order.amount || !outcome.currency.eq_ignore_ascii_case(&order.currency)
-        {
+        let ordered = billing::Charge {
+            amount: order.amount,
+            currency: &order.currency,
+        };
+        let paid = billing::Charge {
+            amount: outcome.amount,
+            currency: &outcome.currency,
+        };
+        if !billing::charge_matches(ordered, paid) {
             let remark = format!(
                 "金额不符：应付 {} {}，实收 {} {}",
                 order.amount, order.currency, outcome.amount, outcome.currency
@@ -535,7 +533,7 @@ impl PaymentService {
             return Err(PaymentError::AmountMismatch);
         }
 
-        if order.status == CLOSED {
+        if status_is(&order, OrderStatus::Closed) {
             tracing::warn!(
                 order_no = %order.order_no,
                 "late payment accepted for closed order; activating subscription"
@@ -602,20 +600,20 @@ impl PaymentService {
         order: payment_order::Model,
         transaction_id: Option<String>,
     ) -> Result<OrderR, PaymentError> {
-        if order.status == PAID && order.subscription_id.is_some() {
+        if status_is(&order, OrderStatus::Paid) && order.subscription_id.is_some() {
             return Ok(to_r(order, config));
         }
 
         let now = Utc::now().fixed_offset();
         let transaction = transaction_id.or_else(|| order.transaction_id.clone());
         let tx = scope.tx();
-        let order = if order.status == PAID {
+        let order = if status_is(&order, OrderStatus::Paid) {
             order
         } else {
             let result = payment_order::Entity::update_many()
                 .col_expr(
                     payment_order::Column::Status,
-                    sea_orm::sea_query::Expr::value(PAID),
+                    sea_orm::sea_query::Expr::value(OrderStatus::Paid.as_str()),
                 )
                 .col_expr(
                     payment_order::Column::PaidAt,
@@ -626,7 +624,10 @@ impl PaymentService {
                     sea_orm::sea_query::Expr::value(now),
                 )
                 .filter(payment_order::Column::Id.eq(order.id))
-                .filter(payment_order::Column::Status.is_in([PENDING, CLOSED]))
+                .filter(
+                    payment_order::Column::Status
+                        .is_in(OrderStatus::SETTLEABLE.map(|status| status.as_str())),
+                )
                 .exec(tx)
                 .await
                 .map_err(db_err)?;
@@ -661,16 +662,15 @@ impl PaymentService {
             return Ok(to_r(order, config));
         }
 
-        // 续费不浪费剩余时长：生效订阅未到期时从其到期时间续期（同一事务内读，与写入共用一个连接）
-        let base = SubscriptionService::active_subscription_in(scope.tx())
+        // 续费不浪费剩余时长：生效订阅未到期时从其到期时间续期（同一事务内读，与写入共用一个连接）。
+        // 「从哪起算」与「算到哪天」都走 `billing::subscription`，与配额判定的边界同源。
+        let now = Utc::now().fixed_offset();
+        let current = SubscriptionService::active_subscription_in(scope.tx())
             .await
             .map_err(db_err)?
-            .and_then(|active| active.expires_at)
-            .filter(|end| *end > Utc::now().fixed_offset())
-            .unwrap_or_else(|| Utc::now().fixed_offset());
-        let expires_at = order
-            .duration_days
-            .map(|days| (base + Duration::days(days as i64)).timestamp_millis());
+            .and_then(|active| active.expires_at);
+        let expires_at =
+            billing::renewed_expiry(billing::renewal_base(current, now), order.duration_days);
 
         // 订阅写入走同一个租户作用域（机器路径：验签与金额核对都已在本函数之前完成）
         let granted = SubscriptionService::grant(
@@ -703,13 +703,13 @@ impl PaymentService {
             }
         };
 
-        let late_payment = order.status == CLOSED;
+        let late_payment = status_is(&order, OrderStatus::Closed);
         let previous_remark = order.remark.clone();
         let now = Utc::now().fixed_offset();
         let mut active: payment_order::ActiveModel = order.into();
         let previous_transaction_id = active.transaction_id.take().flatten();
         let previous_paid_at = active.paid_at.take().flatten();
-        active.status = Set(PAID.to_string());
+        active.status = Set(OrderStatus::Paid.as_str().to_string());
         active.transaction_id = Set(transaction_id.or(previous_transaction_id));
         active.subscription_id = Set(subscription_id);
         active.remark = Set(if late_payment {
@@ -739,16 +739,6 @@ fn subject_of(config: &Configure, order: &payment_order::Model) -> String {
     }
 }
 
-/// 平台订单号：`P` + 秒级 UTC 时间戳 + 随机段，仅字母数字（微信 `out_trade_no` 约束）。
-fn order_no() -> String {
-    const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    let mut random = String::with_capacity(ORDER_NO_RANDOM_LEN);
-    for byte in Uuid::new_v4().as_bytes().iter().take(ORDER_NO_RANDOM_LEN) {
-        random.push(ALPHABET[(*byte as usize) % ALPHABET.len()] as char);
-    }
-    format!("P{}{}", Utc::now().format("%Y%m%d%H%M%S"), random)
-}
-
 /// 按订单号取单：不带 `tenantID` 条件，租户隔离由作用域负责。
 async fn load(
     tx: &DatabaseTransaction,
@@ -769,7 +759,7 @@ async fn close_stale(tx: &DatabaseTransaction) -> Result<(), PaymentError> {
     payment_order::Entity::update_many()
         .col_expr(
             payment_order::Column::Status,
-            sea_orm::sea_query::Expr::value(CLOSED),
+            sea_orm::sea_query::Expr::value(OrderStatus::Closed.as_str()),
         )
         .col_expr(
             payment_order::Column::Remark,
@@ -779,7 +769,7 @@ async fn close_stale(tx: &DatabaseTransaction) -> Result<(), PaymentError> {
             payment_order::Column::UpdatedAt,
             sea_orm::sea_query::Expr::value(now),
         )
-        .filter(payment_order::Column::Status.eq(PENDING))
+        .filter(payment_order::Column::Status.eq(OrderStatus::Pending.as_str()))
         .filter(payment_order::Column::ExpiresAt.lte(now))
         .filter(payment_order::Column::ArchivedAt.is_null())
         .exec(tx)
@@ -796,7 +786,7 @@ async fn mark_closed(
 ) -> Result<payment_order::Model, PaymentError> {
     let now = Utc::now().fixed_offset();
     let mut active: payment_order::ActiveModel = order.into();
-    active.status = Set(CLOSED.to_string());
+    active.status = Set(OrderStatus::Closed.as_str().to_string());
     active.remark = Set(Some(remark.to_string()));
     active.updated_at = Set(now);
     if updater.is_some() {
@@ -869,16 +859,25 @@ async fn require_personal(
 
 /// 档位不可售的原因（`None` = 可售）。
 ///
-/// 定价与配额两条硬条件：`amount <= 0` 视为未定价（不可售），缺 `gateway.plan_daily_token_quota`
-/// 会导致开通后无法计费。目录与下单共用同一判断，界面上的置灰理由和后端的拒绝理由永远一致。
+/// 判定本身在 [`billing::sellability`]（定价与配额两条硬条件），这里只把它翻成给人看的一句话：
+/// 目录的置灰理由与下单的拒绝理由是同一处判定，两边永远一致。
 fn unsellable_reason(config: &Configure, plan: &str, spec: &PayPlanConfig) -> Option<String> {
-    if spec.amount <= 0 {
-        return Some("档位未定价，暂不可购买".to_string());
+    let quota = config.gateway_plan_daily_token_quota(plan);
+    match billing::sellability(spec.amount, quota) {
+        None => None,
+        Some(billing::NotSellable::Unpriced) => Some("档位未定价，暂不可购买".to_string()),
+        Some(billing::NotSellable::MissingQuota) => {
+            Some("档位缺少日配额配置，暂不可购买".to_string())
+        }
     }
-    if config.gateway_plan_daily_token_quota(plan).is_none() {
-        return Some("档位缺少日配额配置，暂不可购买".to_string());
-    }
-    None
+}
+
+/// 订单当前状态是否等于给定状态。
+///
+/// 库里存的是字面量（契约里 `status` 也原样透出），所以比较发生在字面量层，
+/// 而不是把行解析成枚举再比 —— 解析不出来时不该有「猜一个状态」的分支。
+fn status_is(order: &payment_order::Model, status: OrderStatus) -> bool {
+    order.status == status.as_str()
 }
 
 fn db_err(err: DbErr) -> PaymentError {
@@ -892,15 +891,6 @@ fn scope_err(err: Exception) -> PaymentError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn order_no_is_alphanumeric_and_within_upstream_limit() {
-        let first = order_no();
-        assert!(first.starts_with('P'));
-        assert!(first.len() >= 6 && first.len() <= 32, "len={}", first.len());
-        assert!(first.chars().all(|ch| ch.is_ascii_alphanumeric()));
-        assert_ne!(first, order_no());
-    }
 
     #[test]
     fn amount_mismatch_maps_to_business_code() {

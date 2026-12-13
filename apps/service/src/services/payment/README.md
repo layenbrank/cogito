@@ -132,6 +132,12 @@ payment/
 价目与对账只做「取数 + 落库 + 出入口」，折算与报告装配的纯逻辑在 [`crates/billing`](../../../crates/billing/README.md) 里
 （`money` / `price` / `report`），因此重叠判定、金额公式、异常分类都能脱离数据库单测。
 
+订单与订阅的**词汇与状态机**也在那个 crate 里（B6a）：`OrderStatus` / `SubscriptionStatus` 的字面量、
+「哪些状态允许被核销翻转」「谁能关单」「订阅是否仍有效」「续费从哪天起算」「档位是否可售」。
+本目录只做两件事：把它们接到 HTTP 与数据库上，以及把原因翻成给人看的一句话
+（[`unsellable_reason`](service.rs)）。判定写在两处就会漂 —— 尤其是 `in_effect`（开区间）与
+`is_expired`（闭区间）这对方向相反的边界。
+
 新增渠道 = 实现 `Channel` 并在注册表加一项（`code` + 工厂），**不需要**改 `service.rs`；`require_ready(config, code)` 负责「未启用 / 未配置」的拒绝与原因文案。
 
 本模块的全部入口都已落在租户作用域上：带主体的路由用 [`TenantCtx`](../../guards/tenant.rs)（成员校验 + `ctx.require` 判权限），

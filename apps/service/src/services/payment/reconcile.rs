@@ -14,8 +14,8 @@
 //! 窗口一律**左闭右开** `[from, to)`，单位毫秒，与审计导出同一套约定。
 
 use billing::{
-    AppliedPrice, FailedGroup, OrderGroup, OrderRef, ReconcileInput, Reconciliation, UsageGroup,
-    reconcile,
+    AppliedPrice, FailedGroup, OrderGroup, OrderRef, OrderStatus, ReconcileInput, Reconciliation,
+    UsageGroup, reconcile,
 };
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr, Statement};
@@ -345,7 +345,7 @@ SELECT o."tenantID"                                    AS tenant_id,
        SUM(o.amount)::bigint                           AS amount,
        COUNT(*)::bigint                                AS orders
 FROM payment_order o
-WHERE o.status = 'PAID'
+WHERE o.status = $4
   AND o."archivedAt" IS NULL
   AND COALESCE(o."paidAt", o."updatedAt") >= $1
   AND COALESCE(o."paidAt", o."updatedAt") < $2
@@ -433,6 +433,8 @@ async fn query(
             filter.from().into(),
             filter.to().into(),
             filter.tenant_id.into(),
+            // 与写入侧同一个词汇：SQL 里不再硬编码 'PAID'
+            OrderStatus::Paid.as_str().into(),
         ],
     );
     tx.query_all_raw(statement)

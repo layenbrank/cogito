@@ -133,8 +133,15 @@ TenantModule 的 scope("/tenants")        # src/services/tenant/module.rs（Auth
                     │     ├── active_plan_in / active_subscription_in → payment 同事务读写
                     │     └── global_quota(config)                    → 无订阅/无租户兜底
                     ├── ensure_self_service_allowed → 已定价档位（amount > 0）禁止自助开通（500408）
+                    │     └── 判定本身在 crates/billing 的 `self_service_allowed`
+                    ├── in_effect / retirement / cancel_expiry → crates/billing 的订阅生命周期规则
                     └── 配额缓存（Redis 60s，读写失败都降级为直查数据库）
 ```
+
+生命周期口径的**唯一定义**在 [`crates/billing`](../../../crates/billing/README.md) 的
+`subscription` 模块：`in_effect`（`expiresAt > now` 才算有效）、`retirement`（旧订阅按
+`EXPIRED` 归档还是按 `CANCELED` 截断）、`renewal_base` / `renewed_expiry`（续费不浪费剩余时长）、
+`cancel_expiry`（取消不延长期限）。本文件只负责把它们接到数据库与 HTTP 上。
 
 配额解析链路（在 `gateway` 侧）：
 

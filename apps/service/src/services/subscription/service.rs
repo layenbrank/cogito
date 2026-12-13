@@ -13,6 +13,7 @@
 //! 查完即回滚归还连接，绝不跨外部调用持有。
 
 use authz::{Action, Permission, Resource};
+use billing::{Retirement, SubscriptionStatus, retirement};
 use chrono::{DateTime, FixedOffset, TimeZone, Utc};
 use entity::{subscription, tenant};
 use fred::interfaces::KeysInterface;
@@ -38,11 +39,6 @@ pub(crate) const READ_SUBSCRIPTION: Permission =
     Permission::new(Resource::Subscription, Action::Read);
 /// 开通 / 取消订阅：仅 OWNER。花钱与配额口径只由 Owner 决定，ADMIN 连自助开通也不放行。
 const MANAGE_SUBSCRIPTION: Permission = Permission::new(Resource::Subscription, Action::Manage);
-
-/// 订阅状态：生效中 / 已取消 / 已到期。
-pub const ACTIVE: &str = "ACTIVE";
-pub const CANCELED: &str = "CANCELED";
-pub const EXPIRED: &str = "EXPIRED";
 
 /// 生效档位缓存：档位极少变动，避免聊天热路径每次都查库。
 const PLAN_CACHE_TTL_SECS: i64 = 60;
@@ -210,12 +206,18 @@ impl SubscriptionService {
 
         // 读旧订阅与写新订阅在同一事务内，避免并发开通各自读到「无生效订阅」后双开
         for old in active_rows(tx).await.map_err(db_err)? {
-            // 已过期的按 EXPIRED 归档；未结束的统一截断到当前时间（新订阅即刻接管）
-            let expired = old.expires_at.is_some_and(|end| end <= now);
+            // 已过期的按 EXPIRED 归档；未结束的统一截断到当前时间（新订阅即刻接管）。
+            // 两种收尾的判定与 `in_effect` 同源，不会出现「标了 CANCELED 却已失效」的行。
+            let previous_expiry = old.expires_at;
             let mut active: subscription::ActiveModel = old.into();
-            active.status = Set(if expired { EXPIRED } else { CANCELED }.to_string());
-            if !expired {
-                active.expires_at = Set(Some(now));
+            match retirement(previous_expiry, now) {
+                Retirement::Expired => {
+                    active.status = Set(SubscriptionStatus::Expired.as_str().to_string());
+                }
+                Retirement::Truncated => {
+                    active.status = Set(SubscriptionStatus::Canceled.as_str().to_string());
+                    active.expires_at = Set(Some(now));
+                }
             }
             active.updated_at = Set(now);
             active.updater = Set(Some(actor.as_uuid()));
@@ -226,7 +228,7 @@ impl SubscriptionService {
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant_id.as_uuid()),
             plan: Set(req.plan),
-            status: Set(ACTIVE.to_string()),
+            status: Set(SubscriptionStatus::Active.as_str().to_string()),
             expires_at: Set(expires_at),
             archived_at: Set(None),
             created_at: Set(now),
@@ -291,12 +293,9 @@ impl SubscriptionService {
             .map_err(Exception::from)?;
 
         let now = Utc::now().fixed_offset();
-        let expires_at = match model.expires_at {
-            Some(end) if end < now => end,
-            _ => now,
-        };
+        let expires_at = billing::cancel_expiry(model.expires_at, now);
         let mut active: subscription::ActiveModel = model.into();
-        active.status = Set(CANCELED.to_string());
+        active.status = Set(SubscriptionStatus::Canceled.as_str().to_string());
         active.expires_at = Set(Some(expires_at));
         active.updated_at = Set(now);
         active.updater = Set(Some(ctx.principal().user_id().as_uuid()));
@@ -522,7 +521,7 @@ pub async fn cache_invalidate(redis: &RedisPool, tenant_id: Uuid) {
 /// 不带 `tenantID` 条件：作用域（`app.tenant_id` + 行级策略）已经把可见行限定在当前租户。
 async fn active_rows(tx: &DatabaseTransaction) -> Result<Vec<subscription::Model>, DbErr> {
     subscription::Entity::find()
-        .filter(subscription::Column::Status.eq(ACTIVE))
+        .filter(subscription::Column::Status.eq(SubscriptionStatus::Active.as_str()))
         .filter(subscription::Column::ArchivedAt.is_null())
         .order_by_desc(subscription::Column::CreatedAt)
         .all(tx)
@@ -543,9 +542,9 @@ async fn query_active_plan(tx: &DatabaseTransaction) -> Result<Option<String>, D
 async fn expire_stale(tx: &DatabaseTransaction) -> Result<(), DbErr> {
     let now = Utc::now().fixed_offset();
     for row in active_rows(tx).await? {
-        if row.expires_at.is_some_and(|end| end <= now) {
+        if retirement(row.expires_at, now) == Retirement::Expired {
             let mut active: subscription::ActiveModel = row.into();
-            active.status = Set(EXPIRED.to_string());
+            active.status = Set(SubscriptionStatus::Expired.as_str().to_string());
             active.updated_at = Set(now);
             active.update(tx).await?;
         }
@@ -553,12 +552,9 @@ async fn expire_stale(tx: &DatabaseTransaction) -> Result<(), DbErr> {
     Ok(())
 }
 
-/// 是否仍有效：未到期（`expiresAt` 为空表示永久）。订阅创建即生效，因此无「未开始」状态。
+/// 是否仍有效：判定在 [`billing::in_effect`]（到点即失效，永久订阅恒有效）。
 fn in_effect(row: &subscription::Model, now: DateTime<FixedOffset>) -> bool {
-    match row.expires_at {
-        Some(end) => end > now,
-        None => true,
-    }
+    billing::in_effect(row.expires_at, now)
 }
 
 /// 自助开通守卫：已定价（`amount > 0`）的档位只能由支付回调开通。
@@ -572,9 +568,12 @@ fn ensure_self_service_allowed(
     if platform_admin {
         return Ok(());
     }
-    match config.pay_plan(plan) {
-        Some(spec) if spec.amount > 0 => Err(SubscriptionError::PlanRequiresPayment),
-        _ => Ok(()),
+    // 判定在 crate 里（`amount <= 0` 才算可自助）；配置里删掉定价即恢复自助开通，不需要改代码
+    let amount = config.pay_plan(plan).map(|spec| spec.amount).unwrap_or(0);
+    if billing::self_service_allowed(amount, platform_admin) {
+        Ok(())
+    } else {
+        Err(SubscriptionError::PlanRequiresPayment)
     }
 }
 

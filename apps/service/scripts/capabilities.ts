@@ -62,10 +62,11 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'billing',
     title: '订阅与计费',
     owns: ['subscription', 'payment_order', 'billing_price'],
-    dependsOn: ['identity'],
+    // 词汇与口径不依赖身份（身份由调用方解析成 Uuid 传进来）；模块都是私有的，只从根部再导出
+    dependsOn: [],
     publicModules: [],
     absorbs: ['src/services/subscription', 'src/services/payment'],
-    status: 'pending'
+    status: 'migrating'
   },
   {
     name: 'gateway',

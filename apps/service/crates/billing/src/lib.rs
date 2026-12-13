@@ -28,13 +28,24 @@
 //! ```
 
 mod money;
+mod order;
+mod plan;
 mod price;
 mod report;
+mod subscription;
 
 pub use money::{MoneyError, amount_cents};
+pub use order::{
+    Charge, ORDER_NO_RANDOM_LEN, OrderStatus, charge_matches, expiry, is_expired, order_no,
+};
+pub use plan::{NotSellable, self_service_allowed, sellability};
 pub use price::{PriceDraft, PriceError, Window};
 pub use report::{
     AppliedPrice, ExceptionKind, FailedGroup, ModelReconciliation, OrderGroup, OrderRef,
     ReconcileError, ReconcileException, ReconcileInput, Reconciliation, TenantReconciliation,
     Totals, UsageGroup, reconcile,
+};
+pub use subscription::{
+    Retirement, SubscriptionStatus, cancel_expiry, in_effect, renewal_base, renewed_expiry,
+    retirement,
 };

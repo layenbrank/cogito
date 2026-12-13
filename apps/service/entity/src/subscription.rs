@@ -11,7 +11,7 @@ pub struct Model {
     /// 档位名，对应 `gateway.plan_daily_token_quota` 的 key
     #[sea_orm(column_type = "Text")]
     pub plan: String,
-    /// ACTIVE / CANCELED
+    /// 状态：`ACTIVE` / `CANCELED`（被新订阅接管或主动取消）/ `EXPIRED`（自然到期）
     #[sea_orm(column_type = "Text")]
     pub status: String,
     /// 到期时间；NULL = 永久有效（生效时间 = `createdAt`）
