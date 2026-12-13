@@ -44,6 +44,7 @@
     "cogito_agent_spawn",
     "cogito_agent_wait",
     "cogito_agent_result",
+    "cogito_agent_cancel",
     "cogito_code_symbols",
     "cogito_code_outline",
     "cogito_code_refs",

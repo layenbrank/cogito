@@ -25,8 +25,9 @@ use super::{Effect, ToolSpec};
 pub const SPAWN: &str = "cogito_agent_spawn";
 pub const WAIT: &str = "cogito_agent_wait";
 pub const RESULT: &str = "cogito_agent_result";
+pub const CANCEL: &str = "cogito_agent_cancel";
 
-const NAMES: [&str; 3] = [SPAWN, WAIT, RESULT];
+const NAMES: [&str; 4] = [SPAWN, WAIT, RESULT, CANCEL];
 
 /// 同时最多几个子任务（含排队中）。
 pub const MAX_CONCURRENT: usize = 2;
@@ -34,6 +35,19 @@ pub const MAX_CONCURRENT: usize = 2;
 pub const MAX_DEPTH: i64 = 2;
 /// 摘要上限（字节）。超了截断并加省略号。
 pub const SUMMARY_LIMIT: usize = 2048;
+
+/// 摘要被截断时给父 agent 的提示。
+///
+/// 两个取结果的工具（`wait` / `result`）必须回**同一句**：只在 `wait` 里说、`result` 里
+/// 不说，用 `result` 取结果的路径就会把半截摘要当全部内容。
+#[must_use]
+pub const fn summary_hint(truncated: bool) -> Option<&'static str> {
+    if truncated {
+        Some("摘要已截到 2KB：完整产物让子任务写进文件，再用 jobID 对应的会话取文件路径")
+    } else {
+        None
+    }
+}
 /// `wait` 默认等多久：太短会让模型以为失败，太长会卡住它自己的回合。
 pub const DEFAULT_WAIT_MS: u64 = 30_000;
 pub const MAX_WAIT_MS: u64 = 120_000;
@@ -243,6 +257,36 @@ impl Board {
         Ok(job)
     }
 
+    /// 父会话主动中止一个还没收尾的子任务。
+    ///
+    /// 终态任务不受影响（幂等）：重复取消只回现状。真正的「停掉子会话」由渲染进程做
+    /// （本板子只管台账）；这一步先把状态钉成 `Cancelled`，之后子任务再怎么报结果都不会
+    /// 把 `cancelled` 盖成 `done`。
+    pub fn cancel(&self, job_id: &str, reason: Option<&str>) -> Result<Job, String> {
+        let mut inner = lock(self);
+        let Some(job) = inner.jobs.get(job_id) else {
+            return Err(format!("未知子任务：{job_id}"));
+        };
+        if !job.status.is_active() {
+            return Ok(job.clone());
+        }
+        let timestamp = now_ms();
+        let reason = reason
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .map(|reason| truncate_summary(reason, SUMMARY_LIMIT));
+        let updated = if let Some(job) = inner.jobs.get_mut(job_id) {
+            job.status = Status::Cancelled;
+            job.summary = None;
+            job.error = reason.or_else(|| Some("父会话取消了该子任务".to_string()));
+            job.updated_at = timestamp;
+            job.clone()
+        } else {
+            return Err(format!("未知子任务：{job_id}"));
+        };
+        Ok(updated)
+    }
+
     /// 渲染进程回填结果。幂等：已经收尾的任务再报一次只返回现状，不覆盖终态。
     pub fn settle(&self, report: Report) -> Result<Job, String> {
         let mut inner = lock(self);
@@ -411,6 +455,23 @@ pub fn specs() -> Vec<ToolSpec> {
                 "type": "object",
                 "properties": {
                     "jobID": { "type": "string", "description": "cogito_agent_spawn 返回的 jobID" }
+                },
+                "required": ["jobID"]
+            }),
+        ),
+        super::describe(
+            CANCEL,
+            "中止一个还没收尾的子任务。父会话不取消就只能等它跑完（wait 超时只是「还没完」）。\
+             取消后 status 变 cancelled，子会话会收到终止信号；已完成/已失败的任务不受影响（幂等）。",
+            Effect::Write,
+            json!({
+                "type": "object",
+                "properties": {
+                    "jobID": { "type": "string", "description": "cogito_agent_spawn 返回的 jobID" },
+                    "reason": {
+                        "type": "string",
+                        "description": "可选：写进任务记录的取消原因（给用户看的）"
+                    }
                 },
                 "required": ["jobID"]
             }),
@@ -657,6 +718,45 @@ mod tests {
         assert_eq!(second.summary.as_deref(), Some("第一次"));
     }
 
+    /// 父会话取消：终态钉成 `Cancelled`，之后子任务报「成功」也不能翻案。
+    #[test]
+    fn parent_cancel_wins_over_late_report() {
+        let board = fresh();
+        let job = board.spawn(request("长任务", None)).expect("spawn");
+        let cancelled = board.cancel(&job.id, Some("用户改主意了")).expect("cancel");
+        assert_eq!(cancelled.status, Status::Cancelled);
+        assert_eq!(cancelled.error.as_deref(), Some("用户改主意了"));
+
+        let settled = board
+            .settle(Report {
+                job_id: job.id.clone(),
+                ok: true,
+                summary: Some("我跑完了".to_string()),
+                error: None,
+                session_id: None,
+                cancelled: false,
+            })
+            .expect("settle");
+        assert_eq!(settled.status, Status::Cancelled, "终态不被覆盖");
+        assert_eq!(settled.summary, None, "取消后不该再挂摘要");
+    }
+
+    /// 重复取消幂等；未收尾的判定只按台账状态，不假装成功。
+    #[test]
+    fn cancel_is_idempotent_and_reports_unknown_jobs() {
+        let board = fresh();
+        let job = board.spawn(request("任务", None)).expect("spawn");
+        let first = board.cancel(&job.id, None).expect("cancel");
+        let second = board.cancel(&job.id, None).expect("再 cancel");
+        assert_eq!(first.status, second.status);
+        assert_eq!(
+            second.error.as_deref(),
+            Some("父会话取消了该子任务"),
+            "没给原因时要有可读默认"
+        );
+        assert!(board.cancel("nope", None).is_err());
+    }
+
     #[test]
     fn cancelled_report_marks_job_cancelled() {
         let board = fresh();
@@ -702,7 +802,7 @@ mod tests {
     #[test]
     fn specs_are_object_schemas_with_required_fields() {
         let specs = specs();
-        assert_eq!(specs.len(), 3);
+        assert_eq!(specs.len(), 4);
         for spec in &specs {
             assert_eq!(spec.input_schema["type"], "object", "{}", spec.name);
         }
@@ -712,5 +812,21 @@ mod tests {
         let wait = &specs[1];
         assert_eq!(wait.input_schema["required"][0], "jobID");
         assert!(specs[2].input_schema["properties"].get("jobID").is_some());
+        let cancel = &specs[3];
+        assert_eq!(cancel.name, CANCEL, "取消排在取结果之后");
+        assert_eq!(cancel.effect, Effect::Write, "取消会改台账");
+        assert_eq!(cancel.input_schema["required"][0], "jobID");
+    }
+
+    /// 截断提示只有一句，两个取结果的工具必须拿到同一份。
+    #[test]
+    fn summary_hint_is_shared_by_wait_and_result() {
+        assert_eq!(summary_hint(false), None);
+        let hint = summary_hint(true).expect("截断必须有提示");
+        assert!(hint.contains("2KB"), "{hint}");
+        assert!(
+            hint.contains("写进文件"),
+            "要指向「产物写文件」这条正解：{hint}"
+        );
     }
 }

@@ -26,6 +26,7 @@ use cogito_core::tools::terminal as terminal_catalog;
 /// 子任务派发事件（渲染进程接活）：与 `shared/ipc/channels.ts` 的
 /// `EVENTS.AGENT_SUBAGENT_SPAWN` 同名字符串。
 const SUBAGENT_EVENT: &str = "agent://subagent-spawn";
+const SUBAGENT_CANCEL_EVENT: &str = "agent://subagent-cancel";
 
 /// 网络列表默认 / 上限：比 read 宽，因为单条很短
 const DEFAULT_NETWORK_LIMIT: usize = 200;
@@ -69,11 +70,12 @@ pub async fn call(
         browser_catalog::DEVICE => device(app, arguments).await,
         terminal_catalog::RUN => terminal_run(app, arguments, session).await,
         terminal_catalog::READ => terminal_read(app, arguments, session),
-        terminal_catalog::WRITE => terminal_write(app, arguments, session),
+        terminal_catalog::WRITE => terminal_write(app, arguments, session).await,
         terminal_catalog::LIST => terminal_list(app),
         agents_catalog::SPAWN => agent_spawn(app, arguments, session).await,
         agents_catalog::WAIT => agent_wait(arguments).await,
         agents_catalog::RESULT => agent_result(arguments),
+        agents_catalog::CANCEL => agent_cancel(app, arguments).await,
         goal_catalog::GET => goal_get(app, session).await,
         goal_catalog::UPDATE => goal_update(app, arguments, session).await,
         tasks_catalog::TODO_WRITE => todo_write(app, arguments, session).await,
@@ -270,12 +272,20 @@ async fn open(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
     .map_err(|error| format!("打开浏览器视图失败：{error}"))??;
 
     let reused = before.contains(&tab.label);
-    Ok(json!({
+    let mut value = json!({
         "label": tab.label,
         "url": tab.url,
         "title": tab.title,
         "reused": reused
-    }))
+    });
+    // 复用标签会立刻导航，新文档的标题要等 on_page_load 之后才有：
+    // 空串是「还没读到」，不是「这个页面没有标题」。
+    if tab.title.is_empty()
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("titlePending".into(), json!(true));
+    }
+    Ok(value)
 }
 
 async fn read(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
@@ -427,12 +437,13 @@ async fn network_list(app: &AppHandle, arguments: &Value) -> Result<Value, Strin
         .map(|value| value as usize)
         .unwrap_or(DEFAULT_NETWORK_LIMIT)
         .clamp(1, MAX_NETWORK_LIMIT);
-    // `pending` 是派生字段：状态码与大小都还没回填，说明请求还在路上。
-    // 不标出来的话，「status: null」会被读成「请求失败了」。
+    // `pending` 是派生字段：状态码、大小、失败原因都没回填，说明请求还在路上。
+    // 不标出来的话，「status: null」会被读成「请求失败了」；被拦截掐断的请求另有
+    // `error`（如 net::ERR_BLOCKED_BY_CLIENT），不算 pending。
     let requests: Vec<Value> = network::list(&label, filter, limit)
         .into_iter()
         .map(|entry| {
-            let pending = entry.status.is_none() && entry.size.is_none();
+            let pending = entry.is_pending();
             let mut value = serde_json::to_value(&entry).unwrap_or(Value::Null);
             if let Some(object) = value.as_object_mut() {
                 object.insert("pending".into(), json!(pending));
@@ -534,7 +545,7 @@ fn terminal_read(
     Ok(decorate_terminal_output(value, false, None))
 }
 
-fn terminal_write(
+async fn terminal_write(
     app: &AppHandle,
     arguments: &Value,
     session: Option<&str>,
@@ -552,9 +563,53 @@ fn terminal_write(
         },
     };
     let state = app.state::<TerminalHub>();
-    crate::utils::terminal::write_session(state.inner(), &id, data.as_bytes())?;
-    Ok(json!({ "id": id, "bytes": data.len() }))
+    // 只写不等是「交互输入」的语义；但 agent 拿它跑命令时，回执里只有字节数，命令报错
+    // 看起来和成功一样。`quietMs` 让它在写完后把这段输出与 isRunning 一起回。
+    let quiet_ms = arguments.get("quietMs").and_then(Value::as_u64);
+    match quiet_ms {
+        Some(quiet_ms) => {
+            let timeout_ms = arguments
+                .get("timeoutMs")
+                .and_then(Value::as_u64)
+                .unwrap_or(30_000);
+            let (output, is_running, elapsed_ms) = crate::utils::terminal::write_and_wait(
+                state.inner(),
+                &id,
+                data.as_bytes(),
+                quiet_ms,
+                timeout_ms,
+            )
+            .await?;
+            Ok(json!({
+                "id": id,
+                "bytes": data.len(),
+                "output": format!("[terminal id={id}]\n{output}"),
+                "isRunning": is_running,
+                "elapsedMs": elapsed_ms,
+                "hint": if is_running {
+                    TERMINAL_STILL_RUNNING_HINT
+                } else {
+                    TERMINAL_OUTPUT_HINT
+                }
+            }))
+        }
+        None => {
+            crate::utils::terminal::write_session(state.inner(), &id, data.as_bytes())?;
+            Ok(json!({
+                "id": id,
+                "bytes": data.len(),
+                "hint": TERMINAL_WRITE_ONLY_HINT
+            }))
+        }
+    }
 }
+
+/// 写了但没等：回执里没有任何「命令成功了吗」的信号，必须说清楚。
+const TERMINAL_WRITE_ONLY_HINT: &str = "写入只代表文本进了终端，**不代表命令成功**：要结果用 cogito_terminal_read 续读，\
+     或直接给 quietMs 让它写完把输出读回来（跑命令优先用 cogito_terminal_run）";
+const TERMINAL_OUTPUT_HINT: &str = "quietMs 内已安静，输出即这段命令的结果";
+const TERMINAL_STILL_RUNNING_HINT: &str =
+    "仍在输出（未安静）：用 cogito_terminal_read 续读，别当成已完成";
 
 /// 设备模拟：`preset` 或 `width + height (+ dpr/mobile/userAgent)`，`off=true` 复原。
 ///
@@ -576,7 +631,21 @@ async fn device(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
         state.set_device(&label, None);
         lifecycle::broadcast(app, state.inner());
         let readback = emulate::readback(app, &label).await.unwrap_or_default();
-        return Ok(json!({ "tab": label, "device": Value::Null, "readback": readback }));
+        let mut value = json!({ "tab": label, "device": Value::Null, "readback": readback });
+        // dpr 是「系统显示缩放 × 页面缩放」，清掉模拟后仍可能不是 1（Windows 300% → 3）。
+        // 不说明的话很容易被读成「模拟没退干净」，进而重试 off。
+        if readback
+            .get("dpr")
+            .and_then(Value::as_f64)
+            .is_some_and(|dpr| (dpr - 1.0).abs() > 0.01)
+            && let Some(object) = value.as_object_mut()
+        {
+            object.insert(
+                "hint".into(),
+                json!("readback.dpr 跟随系统显示缩放（如 300% → 3），不等于模拟残留；判断是否退出看 innerWidth / userAgent / pointerCoarse"),
+            );
+        }
+        return Ok(value);
     }
 
     let device = match text_arg(arguments, "preset") {
@@ -671,13 +740,25 @@ async fn intercept_rules(app: &AppHandle, arguments: &Value) -> Result<Value, St
         })?;
     let status = intercept::set_rules(app, &label, rules).await?;
     // paused / matched 是「真的拦到了没有」的证据：`patterns: []` 那个 bug 时代它们恒为 0
-    Ok(json!({
+    let mut value = json!({
         "tab": label,
         "active": status.rules > 0,
         "count": status.rules,
         "paused": status.paused,
         "matched": status.matched
-    }))
+    });
+    // 规则生效但 0 命中时，最常见的两个原因是 pattern 写成了 glob、或还没发相关请求。
+    // 把这句直接放在回执里，比等模型自己去翻文档快一轮。
+    if status.rules > 0
+        && status.matched == 0
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert(
+            "hint".into(),
+            json!("pattern 按 URL 子串匹配（* 不是通配符）；matched 随命中累计，恒为 0 说明 pattern 写错或还没发出匹配的请求"),
+        );
+    }
+    Ok(value)
 }
 
 /// 子任务（S10）：登记 + 派给渲染进程，立刻返回 jobID。
@@ -722,6 +803,31 @@ async fn agent_spawn(
     }))
 }
 
+/// 取消一个还没收尾的子任务。
+///
+/// 台账先钉成 `cancelled`（之后子任务再报结果也翻不了案），再通知渲染进程把那个子会话
+/// 停掉——顺序反过来会出现「会话已停、台账还在 running」的空等。
+async fn agent_cancel(app: &AppHandle, arguments: &Value) -> Result<Value, String> {
+    let job_id = text_arg(arguments, "jobID")
+        .ok_or_else(|| "cancel: 缺少 jobID".to_string())?
+        .to_string();
+    let reason = text_arg(arguments, "reason");
+    let job = agents_catalog::shared().cancel(&job_id, reason)?;
+    if let Some(session_id) = job.session_id.as_deref() {
+        // 子会话可能还没起来（queued）或已经不在了：发不出去不算失败，台账已取消
+        let _ = app.emit(
+            SUBAGENT_CANCEL_EVENT,
+            json!({ "jobID": job.id, "sessionID": session_id }),
+        );
+    }
+    Ok(json!({
+        "jobID": job.id,
+        "status": job.status,
+        "error": job.error,
+        "hint": "已取消；子会话会在下一次工具回调前中止。若它其实已经收尾，本次不做任何改动"
+    }))
+}
+
 /// 等子任务收尾。轮询足够：状态机在 core 里是同步的，这里只负责「等」与超时。
 async fn agent_wait(arguments: &Value) -> Result<Value, String> {
     let job_id = text_arg(arguments, "jobID")
@@ -756,11 +862,7 @@ async fn agent_wait(arguments: &Value) -> Result<Value, String> {
                 "sessionID": job.session_id,
                 "summary": job.summary,
                 "summaryTruncated": job.summary_truncated,
-                "summaryHint": if job.summary_truncated {
-                    Some("摘要已截到 2KB：完整产物让子任务写进文件，再用 jobID 对应的会话取文件路径")
-                } else {
-                    None
-                },
+                "summaryHint": agents_catalog::summary_hint(job.summary_truncated),
                 "error": job.error
             }));
         }
@@ -770,7 +872,7 @@ async fn agent_wait(arguments: &Value) -> Result<Value, String> {
                 "status": job.status,
                 "timedOut": true,
                 "waitedMs": started.elapsed().as_millis() as u64,
-                "hint": "还没收尾：再 wait 一次，或先做别的"
+                "hint": "还没收尾：再 wait 一次，或先做别的。若它在等用户的工具审批（子任务写盘会走父会话档位），卡片在子任务视图里——不要重试 spawn，提醒用户点一下"
             }));
         }
         tokio::time::sleep(std::time::Duration::from_millis(80)).await;
@@ -800,6 +902,7 @@ fn agent_result(arguments: &Value) -> Result<Value, String> {
         "sessionID": job.session_id,
         "summary": job.summary,
         "summaryTruncated": job.summary_truncated,
+        "summaryHint": agents_catalog::summary_hint(job.summary_truncated),
         "error": job.error
     }))
 }

@@ -877,18 +877,42 @@ pub async fn terminal_run(
         },
     );
 
-    let started = Instant::now();
     let (start_cursor, _) = progress(state.inner(), &session_id)?;
     write_command(state.inner(), &session_id, &trimmed).await?;
 
     let quiet = Duration::from_millis(quiet_ms.unwrap_or(DEFAULT_QUIET_MS).clamp(50, 10_000));
     let timeout =
         Duration::from_millis(timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).clamp(500, 600_000));
+    let (output, is_running, elapsed_ms) =
+        wait_for_quiet(state.inner(), &session_id, start_cursor, quiet, timeout).await?;
+
+    Ok(TerminalRun {
+        id: session_id,
+        cwd: cwd_text,
+        command: trimmed,
+        output,
+        is_running,
+        elapsed_ms,
+    })
+}
+
+/// 等这段输出「安静下来」：`start_cursor` 之后有新输出、且最近一次写入超过 `quiet` 即结束。
+///
+/// 返回（这段时间的新输出, 是否仍在跑, 耗时毫秒）。`terminal:run` 与 `terminal:write`
+/// 的 `quietMs` 共用它：两处各写一遍循环，迟早在「会话退出也算结束」这类边界上分叉。
+pub async fn wait_for_quiet(
+    hub: &TerminalHub,
+    id: &str,
+    start_cursor: u64,
+    quiet: std::time::Duration,
+    timeout: std::time::Duration,
+) -> Result<(String, bool, u64), String> {
+    let started = Instant::now();
     let mut is_running = true;
     loop {
         tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
         // 会话已退出（命令把 shell 结束了）也当结束处理，把已有输出交回去
-        let Ok((cursor, last_output)) = progress(state.inner(), &session_id) else {
+        let Ok((cursor, last_output)) = progress(hub, id) else {
             is_running = false;
             break;
         };
@@ -900,16 +924,27 @@ pub async fn terminal_run(
             break;
         }
     }
+    let output = read_since(hub, id, start_cursor)?;
+    Ok((output, is_running, started.elapsed().as_millis() as u64))
+}
 
-    let output = read_since(state.inner(), &session_id, start_cursor)?;
-    Ok(TerminalRun {
-        id: session_id,
-        cwd: cwd_text,
-        command: trimmed,
-        output,
-        is_running,
-        elapsed_ms: started.elapsed().as_millis() as u64,
-    })
+/// 向会话写入一段文本并**等结果**：agent 的 `cogito_terminal_write` 带 `quietMs` 时走这里。
+///
+/// 只写不等是「交互输入」的语义（密码提示、确认），但 agent 拿它跑命令时回执里只有
+/// 字节数，命令报错看起来和成功一样。带了 `quietMs` 就把这段时间的输出与
+/// `isRunning` 一起回，模型不必再猜。
+pub async fn write_and_wait(
+    hub: &TerminalHub,
+    id: &str,
+    data: &[u8],
+    quiet_ms: u64,
+    timeout_ms: u64,
+) -> Result<(String, bool, u64), String> {
+    let (start_cursor, _) = progress(hub, id)?;
+    write_session(hub, id, data)?;
+    let quiet = Duration::from_millis(quiet_ms.clamp(50, 10_000));
+    let timeout = Duration::from_millis(timeout_ms.clamp(500, 600_000));
+    wait_for_quiet(hub, id, start_cursor, quiet, timeout).await
 }
 
 /// 读会话最近的输出（`terminal:run` 超时后的续读入口）。

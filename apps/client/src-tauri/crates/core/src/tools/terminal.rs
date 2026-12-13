@@ -61,7 +61,8 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             WRITE,
-            "向嵌入式终端会话写入文本（不自动加回车时可自行在 data 末尾加 \\r）。用于 isRunning 后台会话的交互输入（密码提示、确认），不要用来开新命令——开命令用 cogito_terminal_run。",
+            "向嵌入式终端会话写入文本（不自动加回车时可自行在 data 末尾加 \\r）。用于 isRunning 后台会话的交互输入（密码提示、确认），不要用来开新命令——开命令用 cogito_terminal_run。\
+             默认只回字节数：**写入不代表命令成功**。要确认结果就带 quietMs（写完后等这段输出安静下来，把输出与 isRunning 一起回）。",
             Effect::Write,
             json!({
                 "type": "object",
@@ -69,7 +70,9 @@ pub fn specs() -> Vec<ToolSpec> {
                     "id": { "type": "string", "description": "终端会话 id（**不是 sessionId**）；省略时用 cwd 派生" },
                     "cwd": { "type": "string", "description": "配合 id 省略时使用" },
                     "scope": { "type": "string", "description": "可选：与 cogito_terminal_run 相同的线程标识" },
-                    "data": { "type": "string", "description": "要写入 PTY 的原始文本" }
+                    "data": { "type": "string", "description": "要写入 PTY 的原始文本" },
+                    "quietMs": { "type": "integer", "minimum": 50, "description": "可选：写完等这么久没新输出即认为这段结束，并回读输出（不带则立即返回，只有字节数）" },
+                    "timeoutMs": { "type": "integer", "minimum": 500, "description": "可选：配合 quietMs 的等待上限，默认 30000" }
                 },
                 "required": ["data"]
             }),

@@ -252,7 +252,9 @@ function isGitTool(name: string): boolean {
  */
 function isSubagentTool(name: string): boolean {
   const lower = name.toLowerCase()
-  return lower === 'subagent' || lower.includes('agent_spawn')
+  // 四个子任务工具渲染成同一族卡片（派发/等待/取结果/取消）：它们说的是同一个 job，
+  // 分成「交接卡 / 通用写卡」两套会让用户以为取消是另一件事。
+  return lower === 'subagent' || lower.startsWith('cogito_agent_')
 }
 
 export {

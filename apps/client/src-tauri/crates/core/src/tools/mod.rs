@@ -202,6 +202,7 @@ mod tests {
             workspace::WRITE,
             workspace::PATCH,
             agents::SPAWN,
+            agents::CANCEL,
             goal::UPDATE,
         ];
         // 可能触及受保护路径的写工具：前端要按参数再判一次

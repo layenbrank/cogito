@@ -22,6 +22,7 @@ import { z } from 'zod'
 
 import { POST_AGENT_SUBAGENT_RESULT, POST_AGENT_SUBAGENT_STARTED } from '@/apis/agent-runtime'
 import {
+  abortBackgroundTurn,
   ensureBackgroundTurn,
   followBackgroundTurn
 } from '@/features/agent/acp/background-turn'
@@ -32,13 +33,13 @@ import {
 } from '@/features/agent/port/session'
 import { parseAcpStreamEvent, type AcpStreamContext } from '@/features/agent/acp/stream'
 import { isWriteTool } from '@/features/agent/approval'
-import { findEffectiveApprovalMode } from '@/features/agent/effective-approval'
+import { findEffectiveApprovalMode } from '@/features/agent/approval'
 import { readGoalRun } from '@/features/agent/goal-run'
 import {
   clearSubagentApprovals,
   waitForSubagentApproval
-} from '@/features/agent/subagent-approvals'
-import { buildPromptContext } from '@/features/agent/model/prompt-context'
+} from '@/features/agent/approval'
+import { buildPromptContext } from '@/features/agent/context/prompt-context'
 import { buildSystemPrompt } from '@/features/agent/model/prompt-project'
 import { EVENTS } from '@/shared/ipc/channels'
 import { useAgentStore } from '@/features/agent/history'
@@ -68,6 +69,14 @@ export const SubagentSpawnSchema = z.object({
 })
 
 export type SubagentSpawn = z.infer<typeof SubagentSpawnSchema>
+
+/** 父会话取消子任务的事件载荷（Rust 侧台账已钉成 `cancelled`）。 */
+export const SubagentCancelSchema = z.object({
+  jobID: z.string().min(1),
+  sessionID: z.string().min(1).nullable().optional()
+})
+
+export type SubagentCancel = z.infer<typeof SubagentCancelSchema>
 
 export interface SubagentReport {
   jobId: string
@@ -228,7 +237,7 @@ async function runSubagentTurn(input: {
     if (verdict === 'deny' || !event.toolCallId) return false
     return waitForSubagentApproval(
       {
-        toolCallId: event.toolCallId,
+        toolCallID: event.toolCallId,
         threadID,
         jobID: job.jobID,
         jobTitle: job.title.trim() || threadTitle(job),
@@ -391,6 +400,57 @@ export async function handleSpawn(
 export async function watchSubagents(
   ports: SubagentPorts = defaultPorts
 ): Promise<UnlistenFn> {
-  return listen(EVENTS.AGENT_SUBAGENT_SPAWN, function (event) {    void handleSpawn(event.payload, ports)
-  })
+  const [unlistenSpawn, unlistenCancel] = await Promise.all([
+    listen(EVENTS.AGENT_SUBAGENT_SPAWN, function (event) {
+      void handleSpawn(event.payload, ports)
+    }),
+    listen(EVENTS.AGENT_SUBAGENT_CANCEL, function (event) {
+      void handleCancel(event.payload)
+    })
+  ])
+  return function () {
+    unlistenSpawn()
+    unlistenCancel()
+  }
+}
+
+/**
+ * 父会话取消了子任务：把那个子会话的后台回合中止掉。
+ *
+ * 台账在 Rust 侧已经钉成 `cancelled`，所以这里**只是让活真的停下来**：
+ * - 中止后台回合（`abortBackgroundTurn`）→ `runTurn` 收到 abort、抛错、走 catch；
+ * - 收掉还挂在父会话里的审批卡（否则是一堆死票据）；
+ * - 回填一次 `cancelled` 让任务板与 UI 收尾（Rust 侧对终态是幂等的）。
+ *
+ * 一起做的原因：只标记不中止，用户会看到「已取消」但机器还在跑；只中止不回填，
+ * 下一步就变成等一个永远是 running 的 job。
+ */
+export function handleCancel(
+  payload: unknown,
+  ports: SubagentPorts = defaultPorts
+): boolean {
+  const parsed = SubagentCancelSchema.safeParse(payload)
+  if (!parsed.success) {
+    console.warn('[agent/subagent] 取消事件不合法，忽略:', parsed.error.message)
+    return false
+  }
+  const { jobID, sessionID } = parsed.data
+  if (sessionID) {
+    clearSubagentApprovals(sessionID)
+    void abortBackgroundTurn(sessionID).catch(function (error: unknown) {
+      console.warn('[agent/subagent] 中止子会话失败:', sessionID, error)
+    })
+  }
+  void ports
+    .report({
+      jobId: jobID,
+      ok: false,
+      error: '父会话取消了该子任务',
+      sessionId: sessionID ?? undefined,
+      cancelled: true
+    })
+    .catch(function (error: unknown) {
+      console.warn('[agent/subagent] 回填取消失败:', error)
+    })
+  return true
 }

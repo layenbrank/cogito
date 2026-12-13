@@ -565,7 +565,9 @@ export const EVENTS = {
   /** agent 会话闲置过久被 Rust 回收：前端把 tab 标成已退出 */
   TERMINAL_IDLE_CLOSED: 'terminal://idle-closed',
   /** 子任务派发（S10）：Rust 任务板已登记，渲染进程接到事件才真的开跑 */
-  AGENT_SUBAGENT_SPAWN: 'agent://subagent-spawn'
+  AGENT_SUBAGENT_SPAWN: 'agent://subagent-spawn',
+  /** 父会话取消子任务：Rust 已把状态钉成 cancelled，渲染进程据此中止那个子会话 */
+  AGENT_SUBAGENT_CANCEL: 'agent://subagent-cancel'
 } as const
 
 /** corex-daemon 经 ipc:invoke 的模块名 */

@@ -16,6 +16,7 @@ vi.mock('@tauri-apps/api/event', function () {
 
 import {
   decideSubagentApproval,
+  handleCancel,
   handleSpawn,
   MAX_DEPTH,
   SubagentSpawnSchema,
@@ -170,5 +171,49 @@ describe('子会话的工具审批档（父会话决定它自己在不在场）'
         parentApproval: 'ask'
       })
     ).toBe('ask')
+  })
+})
+
+describe('父会话取消子任务', function () {
+  it('合法事件：回填 cancelled，带上 sessionID', async function () {
+    const fake = ports()
+    expect(handleCancel({ jobID: 'job-1', sessionID: 'child-1' }, fake)).toBe(true)
+    await Promise.resolve()
+    expect(fake.report).toHaveBeenCalledWith({
+      jobId: 'job-1',
+      ok: false,
+      error: '父会话取消了该子任务',
+      sessionId: 'child-1',
+      cancelled: true
+    })
+  })
+
+  it('还没有子会话（queued 阶段取消）：只回填，不回填 sessionID', async function () {
+    const fake = ports()
+    expect(handleCancel({ jobID: 'job-2' }, fake)).toBe(true)
+    await Promise.resolve()
+    expect(fake.report).toHaveBeenCalledWith({
+      jobId: 'job-2',
+      ok: false,
+      error: '父会话取消了该子任务',
+      sessionId: undefined,
+      cancelled: true
+    })
+  })
+
+  it('非法事件不接活（缺 jobID），也不回填', function () {
+    const fake = ports()
+    expect(handleCancel({ sessionID: 'child-1' }, fake)).toBe(false)
+    expect(fake.report).not.toHaveBeenCalled()
+  })
+
+  it('回填失败不抛出去（任务板终态兜底）', async function () {
+    const fake = ports({
+      report: vi.fn(async function () {
+        throw new Error('板子挂了')
+      })
+    })
+    expect(handleCancel({ jobID: 'job-1', sessionID: 'child-1' }, fake)).toBe(true)
+    await Promise.resolve()
   })
 })
