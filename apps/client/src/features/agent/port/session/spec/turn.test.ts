@@ -76,9 +76,9 @@ vi.mock('@tauri-apps/api/path', function () {
   }
 })
 
-vi.mock('@tauri-apps/plugin-fs', function () {
+vi.mock('@/apis/system', function () {
   return {
-    exists: vi.fn(async function () {
+    PATH_EXISTS: vi.fn(async function () {
       return true
     })
   }

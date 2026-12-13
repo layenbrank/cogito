@@ -10,7 +10,7 @@
  * 落库时回落到「当下」的 `activeWorkspaceID` —— 用户在 A 工作区按下快捷键、
  * 中途点到 B，这条会话就挂到 B 去了（而且事后看不出是谁改的）。
  */
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 
 import {
   forgetNextThreadWorkspace,

@@ -82,8 +82,9 @@ import { PlanRunFinish } from '@/views/agent/chat/components/plan-run-finish'
 import { PlanRecorder } from '@/views/agent/chat/components/plan-recorder'
 import { PlanFileSync } from '@/views/agent/chat/components/plan-file-sync'
 import { PlanScheduleCard } from '@/views/agent/chat/components/plan-schedule-card'
-import { PromptLibraryManager } from '@/views/agent/chat/components/prompt-library-manager'
 import { SubagentApprovalSurface } from '@/views/agent/chat/components/subagent-approval-surface'
+import { SubagentSessionBanner } from '@/views/agent/chat/components/subagent-session-banner'
+import { useSessionThreadID } from '@/views/agent/chat/components/use-session-thread-id'
 import { ActivityGroup } from '@/features/agent/present/activity-group'
 import { ActivityStep } from '@/features/agent/present/activity-step'
 import { AgentActivityTurn } from '@/features/agent/present/activity-turn'
@@ -95,6 +96,7 @@ import { findAssistantActions } from '@/views/agent/chat/message-actions'
 import { subscribeAsideBrowser } from '@/views/agent/chat/components/open-aside-browser'
 import { subscribeAsideTerminal } from '@/features/agent/present/open-aside-terminal'
 import { openAsideTasks, subscribeAsideTasks } from '@/views/agent/chat/components/open-aside-tasks'
+import { subscribeAsidePrompts } from '@/views/agent/chat/components/open-aside-prompts'
 import { subscribeAsideReview } from '@/views/agent/chat/components/open-aside-review'
 import { subscribeAsideContext } from '@/views/agent/chat/components/open-aside-context'
 import { AgentRuntimeProvider } from '@/views/agent/chat/runtime'
@@ -110,7 +112,8 @@ import {
 import type { ScenarioKey } from '@/features/agent/model/scenarios'
 import { findLatestPlan } from '@/features/agent/plan'
 import { readPlan, subscribePlanStore } from '@/features/agent/plan-store'
-import { useAgentStore } from '@/stores/agent.ts'
+import { useAgentStore } from '@/features/agent/history'
+import { isSubagentSession } from '@/features/agent/session-list'
 import { useProviderStore } from '@/stores/provider'
 import styles from '@/views/agent/chat/chat.module.scss'
 
@@ -262,6 +265,20 @@ function AgentChatLayout() {
   )
 
   /**
+   * 当前看的是不是子代理派生的会话。
+   *
+   * 子会话不进左栏，打开它等于「查看别人的一轮」：输入框退化成只读，
+   * 否则用户会以为能在里面继续对话（那一轮实际由父会话的派发驱动）。
+   */
+  const sessionThreadID = useSessionThreadID()
+  const isSubagentThread = useAgentStore(function (state) {
+    const session = state.sessions.find(function (item) {
+      return item.id === sessionThreadID
+    })
+    return isSubagentSession(session)
+  })
+
+  /**
    * `<Thread>` 元素本身 memo 住。
    * 依赖只放真正会变的两项：触发器快照与粘贴回调。
    */
@@ -269,6 +286,7 @@ function AgentChatLayout() {
     function () {
       return (
         <Thread
+          readOnly={isSubagentThread}
           components={{
             Welcome: ThreadWelcome,
             ToolFallback: ActivityStep,
@@ -277,10 +295,11 @@ function AgentChatLayout() {
             ReasoningGroup: AgentProcessGroup,
             ProcessFooter: MessageTimingStats,
             RunSummary: AgentRunSummary,
-            ComposerStart: ComposerActions,
+            // 只读视图里不留「能改这一轮」的入口：附件 / 模型 / 审批档都属于父会话
+            ComposerStart: isSubagentThread ? undefined : ComposerActions,
             ComposerAttach: null,
-            ComposerEnd: ComposerEnd,
-            ComposerFooter: ComposerFooter,
+            ComposerEnd: isSubagentThread ? undefined : ComposerEnd,
+            ComposerFooter: isSubagentThread ? undefined : ComposerFooter,
             ComposerQueue: ComposerQueue,
             ComposerTriggers: composerTriggers,
             ComposerTriggerList: ComposerTriggerList,
@@ -290,7 +309,7 @@ function AgentChatLayout() {
         />
       )
     },
-    [composerTriggers, handleComposerFiles]
+    [composerTriggers, handleComposerFiles, isSubagentThread]
   )
 
   useCommands([
@@ -469,6 +488,15 @@ function AgentChatLayout() {
   useEffect(
     function () {
       return subscribeAsideTasks(function () {
+        openAside()
+      })
+    },
+    [openAside]
+  )
+
+  useEffect(
+    function () {
+      return subscribeAsidePrompts(function () {
         openAside()
       })
     },
@@ -699,6 +727,7 @@ function AgentChatLayout() {
             resizable={!isAsideMaximized}
             collapsedSize={0}>
             <div className={clsx(styles.workbench, styles.thread)}>
+              <SubagentSessionBanner />
               <AgentHead />
               <main className={styles.threadMain}>
                 {threadElement}
@@ -708,7 +737,6 @@ function AgentChatLayout() {
                 <PlanRecorder />
                 <PlanFileSync />
                 <PlanScheduleCard />
-                <PromptLibraryManager />
                 <SubagentApprovalSurface />
                 <PlanAutoOpen
                   isAsideOpen={isAsideOpen}

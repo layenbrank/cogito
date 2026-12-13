@@ -57,7 +57,7 @@ import {
   listUserEntries,
   type GoosePermissions
 } from '@/shared/ipc/goose-permissions'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 
 const PERMISSION_OPTIONS: Array<{ value: ToolPermissionLevel; label: string }> = [
   { value: 'always_allow', label: '总是允许' },

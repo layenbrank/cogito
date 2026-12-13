@@ -10,7 +10,7 @@ import dayjs from 'dayjs'
 import { v4 as UUIDV4 } from 'uuid'
 
 import { removeGoal, removePlan } from '@/features/agent/plan-store'
-import { useAgentStore, type Message, type Session } from '@/stores/agent'
+import { useAgentStore, type Message, type Session } from '@/features/agent/history'
 
 function toThread(session: Session): ChatThread {
   return {
@@ -83,7 +83,10 @@ function buildHistoryPort(): ChatHistoryPort {
         workspaceID,
         createdAt: now,
         unread: false,
-        updatedAt: now
+        updatedAt: now,
+        // 用户开的会话：显式写 `main`，不靠服务端默认值兜（子会话同理走 `subagent`）
+        origin: 'main',
+        parentID: null
       }
       await useAgentStore.getState().toWriteSession([session])
       return toThread(session)

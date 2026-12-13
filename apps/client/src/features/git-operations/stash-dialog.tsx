@@ -23,8 +23,8 @@ interface StashDialogProps {
 
 function StashDialog(props: StashDialogProps) {
   const [message, updateMessage] = useState('')
-  // 默认带上未跟踪文件：多数「先放一边」的场景里，新建但没 git add 的文件也算要一起收走的
-  const [isIncludeUntracked, updateIncludeUntracked] = useState(true)
+  // 默认与 `git stash` 一致（只收已跟踪的改动）；要带上新文件再开开关
+  const [isIncludeUntracked, updateIncludeUntracked] = useState(false)
   const [submitting, updateSubmitting] = useState(false)
 
   async function submit() {

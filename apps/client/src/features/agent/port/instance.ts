@@ -9,7 +9,7 @@ import type { ChatTarget } from '@cogito/chat/ports'
 
 import { buildHistoryPort } from '@/features/agent/port/history'
 import { buildModelPort } from '@/features/agent/port/model'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 
 const historyPort = buildHistoryPort()
 const chatModelPort = buildModelPort()

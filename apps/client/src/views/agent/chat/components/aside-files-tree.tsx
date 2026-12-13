@@ -1,9 +1,9 @@
 /**
  * 右栏文件树。
  *
- * 与代码窗资源管理器共用 `views/workspace/overlay` 那棵 `FileTreeItem`：同样的折叠动画、
- * 图标、缩进、加载骨架；差别只在这棵树是「浏览 + 引用」—— 点文件交给右栏预览（Monaco），
- * 不接新建 / 重命名 / 删除。
+ * 共用 `views/workspace/overlay` 那棵 `FileTreeItem`：同一套图标、缩进与展开动画
+ * （代码窗资源管理器现在是虚拟化的扁平行，不走这棵递归树）；差别是这棵树只「浏览 + 引用」——
+ * 点文件交给右栏预览（Monaco），不接新建 / 重命名 / 删除。
  *
  * 约定：
  * - 节点的 `key` 就是**根内相对路径**，同时写成 `data-aside-path` / `data-aside-kind`，
@@ -144,7 +144,8 @@ function AsideFilesTree(props: AsideFilesTreeProps) {
   const handleFetch = useCallback(
     function (node: FileTreeNode): Promise<void> {
       if (node.children) return Promise.resolve()
-      // 展开时先给骨架：慢盘 / 大目录下不至于看起来「点了没反应」
+      // 展开时只把文件夹行的 chevron 换成 spinner（读盘期间 `isLoading`），
+      // 不再插三行骨架：骨架一闪一没，展开动画反而跟着跳
       updateNodes(function (origin) {
         return patchFileTreeNode(origin, node.key, { isLoading: true })
       })

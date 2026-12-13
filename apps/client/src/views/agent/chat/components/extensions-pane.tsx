@@ -26,7 +26,7 @@ import {
   findExtensionName,
   type ExtensionEntry
 } from '@/features/agent/model/extension'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 
 function ExtensionsPane(props: { active: boolean; onManage: () => void }) {
   const [entries, updateEntries] = useState<ExtensionEntry[]>([])

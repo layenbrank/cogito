@@ -26,6 +26,7 @@ import { useEffect, useRef } from 'react'
 import { GET_AGENT_COMPOSER_QUEUE, PUT_AGENT_COMPOSER_QUEUE } from '@/apis/agent-runtime'
 
 import { readRunTerminal } from '@/features/agent/acp/run-terminal'
+import { createQueueRegistry } from '@/features/agent/runtime'
 
 const QUEUE_DEBOUNCE_MS = 300
 
@@ -73,16 +74,20 @@ interface ReplaceItem {
 const EMPTY_PENDING: readonly RestoredQueueItem[] = []
 
 /** 会话级的「待发送」条目（会话已结束、或回灌时不在运行） */
-const pendingBySession = new Map<string, RestoredQueueItem[]>()
+const queueRegistry = createQueueRegistry()
+const pendingBySession = queueRegistry.pendingBySession
 /** 已经完成 reconcile 的会话：在此之前不允许落库，否则会用空队列把库里的行清掉 */
-const readySessions = new Set<string>()
+const readySessions = queueRegistry.readySessions
 /** 已经回灌过的会话：同一个会话只回灌一次，重挂载不再读库（否则会把旧行再灌一遍） */
-const reconciledSessions = new Set<string>()
-const inflightReconcile = new Map<string, Promise<void>>()
-const listeners = new Set<() => void>()
+const reconciledSessions = queueRegistry.reconciledSessions
+const inflightReconcile = queueRegistry.inflightReconcile
+/** 同会话的补发锁：一条发出去、线程进入运行之前，别再发第二条 */
+const pumpArmed = queueRegistry.pumpArmed
+/** 正在补发的会话：附件挂载是异步的，别让同一会话的两条补发挤进来的 */
+const pumpingSessions = queueRegistry.pumpingSessions
 
 function notify(): void {
-  for (const listener of listeners) listener()
+  queueRegistry.notify()
 }
 
 async function readComposerQueue(sessionID: string): Promise<ComposerQueueRow[]> {
@@ -272,14 +277,8 @@ function readPendingQueue(sessionID: string | null): readonly RestoredQueueItem[
 }
 
 function subscribePendingQueue(listener: () => void): () => void {
-  listeners.add(listener)
-  return function () {
-    listeners.delete(listener)
-  }
+  return queueRegistry.subscribe(listener)
 }
-
-/** 同会话的补发锁：一条发出去、线程进入运行之前，别再发第二条 */
-const pumpArmed = new Map<string, boolean>()
 
 /** 线程真的跑起来了：下一件「待发送」现在可以放行 */
 function markThreadRunning(sessionID: string): void {
@@ -384,9 +383,6 @@ async function sendPendingItem(
  * 用户看到承诺、等不到消息。现在每轮结束发一条，发完线程重新进入运行；
  * 下一轮结束时再发下一条，队列就这样自己走完（`markThreadRunning` 负责放行）。
  */
-/** 正在补发的会话：附件挂载是异步的，别让同一会话的两条补发挤进来的 */
-const pumpingSessions = new Set<string>()
-
 async function pumpPendingQueue(aui: AssistantClient, sessionID: string): Promise<boolean> {
   if (aui.thread.getState().isRunning) return false
   if (pumpArmed.get(sessionID) === false) return false
@@ -440,12 +436,7 @@ function movePendingItem(sessionID: string, id: string, direction: -1 | 1): bool
 
 /** 测试/切会话用：忘掉内存态（不动数据库） */
 function resetComposerQueueState(): void {
-  pendingBySession.clear()
-  readySessions.clear()
-  reconciledSessions.clear()
-  inflightReconcile.clear()
-  pumpArmed.clear()
-  notify()
+  queueRegistry.reset()
 }
 
 /**
@@ -490,6 +481,7 @@ export {
   queueItemAttachments,
   pumpPendingQueue,
   queueAttachmentLabel,
+  queueRegistry,
   readComposerQueue,
   readPendingQueue,
   reconcileComposerQueue,

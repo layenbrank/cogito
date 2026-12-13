@@ -22,7 +22,7 @@ import { readAgentMode, subscribeAgentMode } from '@/features/agent/mode'
 import { useGoalRecord } from '@/features/agent/plan-store'
 import { useActiveWorkspace } from '@/features/agent/workspace/active.ts'
 import { checkoutNow, useWorkspaceGitSnapshot } from '@/features/agent/workspace/git.ts'
-import { useAgentStore } from '@/stores/agent.ts'
+import { useAgentStore } from '@/features/agent/history'
 import { useContextUsageSnapshot } from '@/views/agent/chat/components/use-context-usage.ts'
 import {
   buildFolderLabels,

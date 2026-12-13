@@ -36,7 +36,7 @@ import { Icon } from '@iconify/react/offline'
 import { useEffect, useMemo, useRef } from 'react'
 
 import { useActiveWorkspace } from '@/features/agent/workspace/active.ts'
-import { openPromptManager, usePrompts } from '@/features/prompts'
+import { usePrompts } from '@/features/prompts'
 import {
   findOwningRoot,
   splitFolderScope,
@@ -57,6 +57,7 @@ import { findFileIcon, findFolderIcon } from '@/views/workspace/overlay/file-ico
 import { cn } from 'cn'
 
 import styles from './composer-triggers.module.scss'
+import { openAsidePrompts } from './open-aside-prompts'
 
 const SEARCH_LIMIT = 40
 
@@ -602,11 +603,16 @@ function ComposerTriggerList(props: ComposerTriggerListProps) {
                   <button
                     type="button"
                     className="text-foreground/70 hover:text-foreground rounded px-1 py-0.5 font-medium transition-colors"
+                    title="在右栏「提示词」里新建、编辑模板"
                     onMouseDown={function (event) {
                       event.preventDefault()
                     }}
-                    onClick={openPromptManager}>
-                    管理提示词
+                    onClick={function () {
+                      // 编辑器还留着 `::`：面板先收起来，别和右栏抢视线
+                      trigger.close()
+                      openAsidePrompts()
+                    }}>
+                    管理
                   </button>
                 </div>
               }

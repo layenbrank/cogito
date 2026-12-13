@@ -7,7 +7,9 @@
  * - 渲染进程负责**跑**：ACP 连接在渲染侧，只有这儿能起会话、发 prompt、收流式更新。
  *
  * 收到 `agent://subagent-spawn` 之后做三件事：
- * 1) 用**父会话**的 provider / workspace 开一个可见的新会话（左栏能看到，跑完能点进去看）；
+ * 1) 用**父会话**的 provider / workspace 开一个**子会话**（`origin: 'subagent'` + `parentID`）：
+ *    它有独立 transcript、能从父对话的子任务卡片点进去看，但**不进会话列表** ——
+ *    它只是一次派生的内部工作区，不是用户开的会话（对齐 VS Code / Codex / Claude Code / Cursor）；
  * 2) 走后台回合泵跑一轮，工具审批**一律拒绝** —— 子任务不提权（没人盯着它点「同意」）；
  * 3) 把摘要回填给任务板（Rust 再截 2KB，这里不重复截）。
  *
@@ -39,7 +41,7 @@ import {
 import { buildPromptContext } from '@/features/agent/model/prompt-context'
 import { buildSystemPrompt } from '@/features/agent/model/prompt-project'
 import { EVENTS } from '@/shared/ipc/channels'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 import { useProviderStore } from '@/stores/provider'
 
 /** 与 Rust `agents::MAX_DEPTH` 对齐：渲染侧再挡一次（第二道闸）。 */
@@ -142,7 +144,7 @@ export function decideSubagentApproval(input: {
   return 'ask'
 }
 
-/** 新会话挂在父会话的工作区下：左栏归拢一致，跑完用户能直接点进去看 */
+/** 子会话挂在父会话的工作区下（归属一致、不单独出现在列表里）；跑完用户能从父卡片点进去看 */
 async function createSubagentSession(job: SubagentSpawn): Promise<string> {
   const store = useAgentStore.getState()
   const parent = job.parentSession
@@ -161,7 +163,11 @@ async function createSubagentSession(job: SubagentSpawn): Promise<string> {
       workspaceID: parent?.workspaceID ?? store.activeWorkspaceID,
       createdAt: now,
       updatedAt: now,
-      unread: false
+      unread: false,
+      // 子会话：有独立 transcript，但不进会话列表 —— 入口是父对话里的子任务卡片
+      // （对齐 VS Code / Codex / Claude Code / Cursor，见 docs/decisions/agent-subagent-boundary.md）
+      origin: 'subagent',
+      parentID: job.parentSession ?? null
     }
   ])
   return id
@@ -290,7 +296,7 @@ async function runSubagentTurn(input: {
     return content
   } catch (error) {
     // 一条事件都没收到 = 这一轮压根没起来（provider 不对 / 起会话失败）：
-    // 留着就是个空壳会话，跑一批子任务就在左栏攒一堆。跑到一半失败的保留现场，
+    // 留着就是个空壳，跑一批子任务就在库里攒一堆无用行。跑到一半失败的保留现场，
     // 点进去能看到它做到哪一步 —— 那是有排查价值的，不能一起删。
     if (!started) await discardEmptySession(threadID)
     throw error
@@ -300,7 +306,7 @@ async function runSubagentTurn(input: {
   }
 }
 
-/** 起不来的子会话直接回收：它没有任何内容，留着只会污染左栏 */
+/** 起不来的子会话直接回收：它没有任何内容，留着只会攒无用行 */
 async function discardEmptySession(threadID: string): Promise<void> {
   try {
     await useAgentStore.getState().toRemoveSession([threadID])

@@ -17,6 +17,14 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
+      // 基线（2026-12 实测：stmts 45.35 / branch 40.8 / funcs 43.22 / lines 47.5）
+      // 取整后略低于基线，只升不降；批次完成后按实际值上调。
+      thresholds: {
+        statements: 44,
+        branches: 39,
+        functions: 42,
+        lines: 46
+      },
       exclude: [
         'node_modules/',
         'dist/',

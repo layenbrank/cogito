@@ -24,6 +24,8 @@ import {
 } from '@/apis/agent-turn'
 
 import { markRunTerminal } from '@/features/agent/acp/run-terminal'
+import { createTurnRegistry } from '@/features/agent/runtime'
+import type { TurnFinishedHook, TurnPersister } from '@/features/agent/runtime'
 
 type TurnListener = (event: ChatStreamEvent | null) => void
 
@@ -52,7 +54,9 @@ interface BackgroundTurn {
   appendFlight: Promise<void>
 }
 
-const turns = new Map<string, BackgroundTurn>()
+const turnRegistry = createTurnRegistry()
+
+const turns = turnRegistry.turns
 
 /** 回合结束后短暂保留，方便 remount 的 `resume` 接到缓冲 */
 const TURN_RETENTION_MS = 60_000
@@ -136,12 +140,9 @@ if (typeof window !== 'undefined') {
   syncRunningTurnsFromRust()
 }
 
-type TurnPersister = (turn: BackgroundTurn) => void | Promise<void>
-let persister: TurnPersister | null = null
-
 /** 无 UI 订阅终态时补写历史（由 `port/thread-history` 登记） */
 function bindBackgroundTurnPersister(next: TurnPersister | null) {
-  persister = next
+  turnRegistry.bindPersister(next)
 }
 
 /**
@@ -149,24 +150,12 @@ function bindBackgroundTurnPersister(next: TurnPersister | null) {
  *
  * 目标推进靠它续跑 —— 用户在别的会话时，原线程仍然要一轮接一轮往下推。
  */
-type TurnFinishedHook = (turn: BackgroundTurn) => void | Promise<void>
-const finishedHooks = new Set<TurnFinishedHook>()
-
 function onBackgroundTurnFinished(hook: TurnFinishedHook): () => void {
-  finishedHooks.add(hook)
-  return function () {
-    finishedHooks.delete(hook)
-  }
+  return turnRegistry.subscribeFinished(hook)
 }
 
-async function notifyTurnFinished(turn: BackgroundTurn): Promise<void> {
-  for (const hook of [...finishedHooks]) {
-    try {
-      await hook(turn)
-    } catch (error) {
-      console.warn('[acp/background-turn] 回合结束钩子异常:', error)
-    }
-  }
+function notifyTurnFinished(turn: BackgroundTurn): Promise<void> {
+  return turnRegistry.notifyFinished(turn)
 }
 
 function isDetachAbort(signal: AbortSignal): boolean {
@@ -428,7 +417,7 @@ function spawnBackgroundPump(
     listeners: new Set(),
     deliveredTerminal: false,
     start,
-    persister,
+    persister: turnRegistry.getPersister(),
     pendingAppend: [],
     appendScheduled: false,
     appendFlight: Promise.resolve()
@@ -680,7 +669,7 @@ function findBackgroundTurn(threadID: string): BackgroundTurn | null {
 
 /** 测试 / 清理：丢掉全部登记（不 abort goose；调用方需自行 cancel） */
 function clearBackgroundTurns() {
-  turns.clear()
+  turnRegistry.clear()
 }
 
 /** goose 重置等：中止所有内存态后台泵（并行等待 done） */
@@ -712,6 +701,7 @@ export {
   onBackgroundTurnFinished,
   pushTurnEvent,
   readRunningTurns,
-  syncRunningTurnsFromRust
+  syncRunningTurnsFromRust,
+  turnRegistry
 }
 export type { BackgroundTurn }

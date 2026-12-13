@@ -37,7 +37,7 @@ import {
   type ExtensionEntry,
   type SessionExtensionEntry
 } from '@/features/agent/model/extension'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 import { ExtensionForm } from './extension-form'
 
 type ActionOutcome = { ok: true } | { ok: false }

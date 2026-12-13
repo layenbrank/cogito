@@ -10,7 +10,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from '@tauri
 
 import { readGoalRun } from '@/features/agent/goal-run'
 import { readAgentModeThread } from '@/features/agent/mode'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 
 let permission: boolean | null = null
 

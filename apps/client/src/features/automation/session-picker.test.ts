@@ -13,7 +13,7 @@ const mock = vi.hoisted(function () {
   }
 })
 
-vi.mock('@/stores/agent', function () {
+vi.mock('@/features/agent/history', function () {
   return {
     useAgentStore: {
       getState: function () {

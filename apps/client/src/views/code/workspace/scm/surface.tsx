@@ -19,8 +19,10 @@ import { toast } from 'sonner'
 
 import { useCodeGitStore, type GitOutcome } from '@/stores/code-git'
 import { useCodeStore } from '@/stores/code'
+import { WorkspaceGit } from '@/apis/workspace-git'
 import { GitOperationsMenu } from '@/features/git-operations/menu.tsx'
 import { OperationBanner } from '@/features/git-operations/operation-banner.tsx'
+import { StashesSection } from '@/features/git-operations/stashes-section.tsx'
 import { WorktreeDialog } from '@/features/git-operations/worktree-dialog.tsx'
 import { groupEntries } from '@/views/code/lib/git-status.ts'
 import { joinPath } from '@/views/code/lib/path.ts'
@@ -86,9 +88,6 @@ function ScmSurface() {
   const error = useCodeGitStore(function (state) {
     return state.error
   })
-  const branch = useCodeGitStore(function (state) {
-    return state.branch
-  })
   const branches = useCodeGitStore(function (state) {
     return state.branches
   })
@@ -147,7 +146,7 @@ function ScmSurface() {
   function onOpenDiff(relative: string) {
     if (!repoRoot) return
     // 与 VS Code 一致：SCM 点击打开「工作区」差异标签，可与编辑标签并存
-    useCodeStore.getState().toOpenDiffTab({ path: joinPath(repoRoot, relative) })
+    useCodeStore.getState().toOpenDiffTab({ path: joinPath(repoRoot, relative), relative })
   }
 
   function onOpenFile(relative: string) {
@@ -240,19 +239,8 @@ function ScmSurface() {
               }}
             />
             <GitOperationsMenu
-              stashes={stashes}
               operation={operation}
-              branch={branch}
-              branches={branches}
-              onStashPush={function (options) {
-                return useCodeGitStore.getState().toStashPush(options)
-              }}
-              onStashApply={function (index, isPop) {
-                return useCodeGitStore.getState().toStashApply(index, isPop)
-              }}
-              onStashDrop={function (index) {
-                return useCodeGitStore.getState().toStashDrop(index)
-              }}
+              isBusy={isLoading}
               onRebase={function (upstream) {
                 return useCodeGitStore.getState().toRebase(upstream)
               }}
@@ -362,6 +350,35 @@ function ScmSurface() {
                     onDiscard={onDiscard}
                   />
                 )}
+                <StashesSection
+                  stashes={stashes}
+                  isBusy={isLoading}
+                  onStashPush={function (options) {
+                    return useCodeGitStore.getState().toStashPush(options)
+                  }}
+                  onStashApply={function (index, isPop) {
+                    return useCodeGitStore.getState().toStashApply(index, isPop)
+                  }}
+                  onStashDrop={function (index) {
+                    return useCodeGitStore.getState().toStashDrop(index)
+                  }}
+                  onLoadFiles={function (selector) {
+                    if (!repoRoot) {
+                      return Promise.reject(new Error('没有打开的仓库'))
+                    }
+                    return WorkspaceGit.GET_GIT_STASH_FILES(repoRoot, selector)
+                  }}
+                  onOpenFile={function (target) {
+                    if (!repoRoot) return
+                    useCodeStore.getState().toOpenDiffTab({
+                      path: joinPath(repoRoot, target.relative),
+                      baseOid: target.baseOid,
+                      headOid: target.headOid,
+                      titleHint: target.headOid.slice(0, 7),
+                      relative: target.relative
+                    })
+                  }}
+                />
               </div>
             </SplitterPane>
             <SplitterHandle withHandle />

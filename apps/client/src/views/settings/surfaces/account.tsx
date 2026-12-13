@@ -106,6 +106,25 @@ function parseBirthday(value: string): string | null {
   return parsed.format('YYYY-MM-DD')
 }
 
+/**
+ * URL 能不能真的当成图片读出来。
+ *
+ * 「上传成功」只说明库里有了这行资产：字节可能在服务端丢了（CAS 目录没持久化），
+ * 那时 `<img>` 拿到的是一段 JSON 错误体，界面只会静静地退回首字母 —— 看起来就像头像丢了。
+ */
+function isImageLoadable(url: string): Promise<boolean> {
+  return new Promise(function (resolve) {
+    const probe = new Image()
+    probe.onload = function () {
+      resolve(true)
+    }
+    probe.onerror = function () {
+      resolve(false)
+    }
+    probe.src = url
+  })
+}
+
 function AccountSurface() {
   const user = useSessionStore(function (state) {
     return state.user
@@ -130,9 +149,11 @@ function AccountSurface() {
   const [previewFile, updatePreviewFile] = useState<File | null>(null)
   const [previewUrl, updatePreviewUrl] = useState<string | null>(null)
   const [draftUser, updateDraftUser] = useState(user)
+  /** 加载失败的那个地址：只对这一个地址退回首字母，换地址就重新试 */
+  const [brokenAvatarUrl, updateBrokenAvatarUrl] = useState<string | null>(null)
 
-  // user 变了（外部刷新资料）就重建草稿：渲染期按引用变化调整，不用 effect
-  if (user !== draftUser) {
+  // 只在**换账号**时重建草稿：改头像也会换 user 引用，那次不该冲掉用户正在编辑的资料
+  if (user?.id !== draftUser?.id) {
     updateDraftUser(user)
     updateDraft(findDraft(user))
   }
@@ -178,8 +199,15 @@ function AccountSurface() {
         mime: file.type || 'image/png',
         bytes
       })
-      await toUpdateProfile({ avatar: assetId })
+      const saved = await toUpdateProfile({ avatar: assetId })
       clearPreview()
+      // 上传成功 ≠ 能读：绑定完再验一次，读不出来就当场说清楚，别让用户以为已经换好了
+      if (saved.avatarUrl && !(await isImageLoadable(saved.avatarUrl))) {
+        updateBrokenAvatarUrl(saved.avatarUrl)
+        toast.error('头像已保存，但服务端文件读取失败（内容缺失）。请重新上传一次')
+        return
+      }
+      updateBrokenAvatarUrl(null)
       toast.success('头像已更新')
     } catch (error) {
       clearPreview()
@@ -199,13 +227,16 @@ function AccountSurface() {
       const email = parseEmail(draft.email)
       const phone = parsePhone(draft.phone)
       const birthday = parseBirthday(draft.birthday)
-      await toUpdateProfile({
+      const saved = await toUpdateProfile({
         username,
         email,
         phone,
         gender: draft.gender === GENDER_UNSET ? null : draft.gender || null,
         birthday
       })
+      // 用服务端回来的值重建草稿：清空字段要真的看到它变空，而不是被旧值填回去
+      updateDraftUser(saved)
+      updateDraft(findDraft(saved))
       toast.success('资料已保存')
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error)
@@ -229,16 +260,20 @@ function AccountSurface() {
 
   const initial = user.username.slice(0, 1).toUpperCase()
   const displayAvatarUrl = previewUrl ?? user.avatarUrl
+  const isAvatarBroken = Boolean(displayAvatarUrl) && brokenAvatarUrl === displayAvatarUrl
 
   return (
     <div className={SURFACE_STACK}>
       <SettingsSection title="头像">
         <div className="flex flex-wrap items-center gap-3 py-1">
           <Avatar size="lg">
-            {displayAvatarUrl ? (
+            {displayAvatarUrl && !isAvatarBroken ? (
               <AvatarImage
                 src={displayAvatarUrl}
                 alt={user.username}
+                onLoadingStatusChange={function (status) {
+                  if (status === 'error') updateBrokenAvatarUrl(displayAvatarUrl)
+                }}
               />
             ) : null}
             <AvatarFallback className="text-sm font-semibold text-primary">
@@ -272,7 +307,13 @@ function AccountSurface() {
               />
               {isUploading ? '上传中…' : '更换头像'}
             </Button>
-            <p className="text-xs text-muted-foreground">≤5MB · PNG/JPEG/WebP/GIF</p>
+            {isAvatarBroken ? (
+              <p className="text-xs text-destructive">
+                头像文件在服务端已丢失（内容缺失），重新上传即可
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">≤5MB · PNG/JPEG/WebP/GIF</p>
+            )}
           </div>
         </div>
       </SettingsSection>

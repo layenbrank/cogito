@@ -6,7 +6,7 @@ import {
   useAgentStore,
   type Workspace,
   type WorkspaceFolder
-} from '@/stores/agent.ts'
+} from '@/features/agent/history'
 
 interface SaveWorkspaceInput {
   isEdit: boolean

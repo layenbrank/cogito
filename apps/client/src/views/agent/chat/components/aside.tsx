@@ -22,6 +22,7 @@ import { toast } from 'sonner'
 import { subscribeAsideBrowser } from '@/views/agent/chat/components/open-aside-browser'
 import { subscribeAsideTerminal } from '@/features/agent/present/open-aside-terminal'
 import { subscribeAsideTasks } from '@/views/agent/chat/components/open-aside-tasks'
+import { subscribeAsidePrompts } from '@/views/agent/chat/components/open-aside-prompts'
 import { subscribeAsideReview } from '@/views/agent/chat/components/open-aside-review'
 import { useBrowserStore } from '@/features/browser/store'
 import { normalizeToolPath } from '@/features/agent/tool-paths'
@@ -46,6 +47,7 @@ import { AsidePlan } from './aside-plan'
 import { AsideReview } from './aside-review'
 import { AsideTasks } from './aside-tasks'
 import { AsideSkills } from './aside-skills'
+import { AsidePrompts } from './aside-prompts'
 import { AsideKnowledge } from './aside-knowledge'
 import { AsideExtensions } from './aside-extensions'
 import { TerminalSurface } from '@/features/terminal'
@@ -67,6 +69,7 @@ type AsideMode =
   | 'files'
   | 'knowledge'
   | 'skills'
+  | 'prompts'
   | 'review'
   | 'history'
   | 'browser'
@@ -96,6 +99,7 @@ const ASIDE_TABS: ReadonlyArray<{
   { id: 'files', icon: 'lucide:folder-tree', label: '文件', hint: '浏览工作区文件树并预览' },
   { id: 'knowledge', icon: 'lucide:library', label: '空间', hint: '浏览空间文档并引用到对话' },
   { id: 'skills', icon: 'lucide:wrench', label: '技能', hint: '按工作区所有文件夹识别的技能' },
+  { id: 'prompts', icon: 'lucide:book-marked', label: '提示词', hint: '提示词库：新建、编辑模板与变量' },
   { id: 'review', icon: 'lucide:git-compare', label: '审阅', hint: '本地/远端改动、暂存与提交' },
   { id: 'history', icon: 'lucide:history', label: '历史', hint: '查看提交历史与每次改动' },
   { id: 'browser', icon: 'lucide:globe', label: '浏览器', hint: '内嵌浏览器，agent 可读取并操作' },
@@ -368,6 +372,17 @@ function AgentAside(props: AsideProps) {
     []
   )
 
+  // 「管理提示词」在输入区的触发器面板里：面板一关就整棵卸载，切页签由这里接
+  useEffect(
+    function () {
+      return subscribeAsidePrompts(function () {
+        updateFocus(null)
+        updateMode('prompts')
+      })
+    },
+    []
+  )
+
   useEffect(
     function () {
       return subscribeAsideBrowser(function (detail) {
@@ -499,6 +514,8 @@ function AgentAside(props: AsideProps) {
         {mode === 'knowledge' ? <AsideKnowledge aui={aui} /> : null}
 
         {mode === 'skills' ? <AsideSkills aui={aui} /> : null}
+
+        {mode === 'prompts' ? <AsidePrompts /> : null}
 
         {mode === 'extensions' ? <AsideExtensions /> : null}
 

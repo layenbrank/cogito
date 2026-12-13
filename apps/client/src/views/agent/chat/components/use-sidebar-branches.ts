@@ -11,8 +11,9 @@ import {
 import { useRunningThreads } from '@/features/agent/acp/run-state'
 import { UNGROUPED_WORKSPACE } from '@/features/agent/model/workspace'
 import { DRAFT_THREAD_PREFIX } from '@/features/agent/port/session-key'
+import { isSubagentSession } from '@/features/agent/session-list'
 import { markSessionUnread } from '@/features/agent/session-unread'
-import { useAgentStore, type Session } from '@/stores/agent.ts'
+import { useAgentStore, type Session } from '@/features/agent/history'
 
 /**
  * 侧栏会话条目：标识 / 草稿 / 归属来自 assistant-ui 的线程列表（`threadIds` + `threadItems`），
@@ -111,26 +112,30 @@ function useSidebarBranches() {
       // 一次建索引：数组形态下逐个 `.find()` 是 O(会话数²)
       const itemIndex = buildThreadItemIndex(threadItems)
 
-      return threadIds.map(function (id, index) {
+      return threadIds.flatMap(function (id, index) {
         const item = findIndexedThreadItem(itemIndex, id)
         const stored = storedByID.get(item?.remoteId ?? id)
         const custom = item?.custom
-        return {
-          id,
-          title: item?.title ?? '新对话',
-          pinned: custom?.pinned === true,
-          draft: isDraftThread(id, item),
-          workspaceID: toWorkspaceID(custom, stored),
-          // 列表项的时间可能停在启动那一刻；库里那一行才是活的，取较新者
-          updatedAt: latestTime(
-            item?.lastMessageAt ? item.lastMessageAt.getTime() : 0,
-            stored?.updatedAt
-          ),
-          // 草稿之间按列表顺序（最新插入的在前），不拿随机 UUID 兜底
-          order: index,
-          isRunning: runningThreadIDs.has(id) || runningThreadIDs.has(item?.remoteId ?? id),
-          unread: stored?.unread === true
-        }
+        // 子代理会话不进左栏：入口在父对话的子任务卡片上（见 `session-list.ts`）
+        if (isSubagentSession(stored)) return []
+        return [
+          {
+            id,
+            title: item?.title ?? '新对话',
+            pinned: custom?.pinned === true,
+            draft: isDraftThread(id, item),
+            workspaceID: toWorkspaceID(custom, stored),
+            // 列表项的时间可能停在启动那一刻；库里那一行才是活的，取较新者
+            updatedAt: latestTime(
+              item?.lastMessageAt ? item.lastMessageAt.getTime() : 0,
+              stored?.updatedAt
+            ),
+            // 草稿之间按列表顺序（最新插入的在前），不拿随机 UUID 兜底
+            order: index,
+            isRunning: runningThreadIDs.has(id) || runningThreadIDs.has(item?.remoteId ?? id),
+            unread: stored?.unread === true
+          }
+        ]
       })
     },
     [threadIds, threadItems, storedSessions, runningThreadIDs]
@@ -186,6 +191,8 @@ function useSidebarBranches() {
         if (runningThreadIDs.has(id) || id === activeSessionID) continue
         const stored = storedByID.get(id)
         if (!stored || stored.unread) continue
+        // 子代理会话不显示未读：它不在列表里，标了也没人能看到
+        if (isSubagentSession(stored)) continue
         markSessionUnread(id, true)
       }
     },

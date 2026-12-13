@@ -150,7 +150,8 @@ function useGitSearch() {
       path: joinPath(repoRoot, relative),
       baseOid: parentOid ?? '',
       headOid: selectedOid,
-      titleHint: selectedOid.slice(0, 7)
+      titleHint: selectedOid.slice(0, 7),
+      relative
     })
   }
 

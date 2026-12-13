@@ -8,7 +8,8 @@
 import { create } from 'zustand'
 
 import { THREAD_PREFIX } from '@/features/automation/events'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
+import { isListedSession } from '@/features/agent/session-list'
 
 /** 可选对话（列表项按最近活动倒序，最多 30 条） */
 interface PickableSession {
@@ -45,6 +46,7 @@ async function listPickableSessions(workspaceID?: string | null): Promise<Pickab
   for (const workspace of state.workspaces) workspaceTitles.set(workspace.id, workspace.title)
   const scope = workspaceID?.trim() ?? ''
   return state.sessions
+    .filter(isListedSession)
     .filter(function (item) {
       return !item.id.startsWith(THREAD_PREFIX)
     })

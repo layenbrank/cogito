@@ -21,7 +21,16 @@ import { Textarea } from '@cogito/design/components/textarea'
 import { cn } from 'cn'
 import { useState } from 'react'
 
-import type { DiffRevs, ShowFile, StatusEntry, UpstreamResult } from '@/apis/workspace-git'
+import type {
+  DiffRevs,
+  ShowFile,
+  StashEntry,
+  StashFilesResult,
+  StatusEntry,
+  UpstreamResult
+} from '@/apis/workspace-git'
+import type { GitOpOutcome } from '@/features/git-operations/types.ts'
+import { StashesSection, type StashFileTarget } from '@/features/git-operations/stashes-section.tsx'
 import { AgentLoading } from '@/views/agent/chat/components/agent-loading'
 import { Changes, type GroupKind } from '@/views/code/workspace/scm/changes.tsx'
 import { CommitBar } from '@/views/code/workspace/scm/commit-bar.tsx'
@@ -45,6 +54,17 @@ interface AsideReviewListProps {
   isPending: boolean
   error: string | null
   rows: ReviewRows
+  /** 储藏：列表就放在改动下面（VS Code 的 Stashes 视图口径），不再藏进「⋯」菜单 */
+  stashes: readonly StashEntry[]
+  onStashPush: (options: {
+    message?: string
+    isIncludeUntracked?: boolean
+  }) => Promise<GitOpOutcome>
+  onStashApply: (index: number, isPop: boolean) => Promise<GitOpOutcome>
+  onStashDrop: (index: number) => Promise<GitOpOutcome>
+  /** 展开储藏时读它的文件清单；点文件交给 `onStashOpenFile` 开 diff */
+  onStashLoadFiles: (selector: string) => Promise<StashFilesResult>
+  onStashOpenFile: (target: StashFileTarget) => void
   onSelect: (selection: ReviewSelection) => void
   onOpenFile: (relative: string) => void
   onStage: (paths: string[]) => void
@@ -381,6 +401,18 @@ function AsideReviewList(props: AsideReviewListProps) {
             props.onSelect({ relative })
           }}
         />
+
+        {props.isRepo ? (
+          <StashesSection
+            stashes={props.stashes}
+            isBusy={props.isPending}
+            onStashPush={props.onStashPush}
+            onStashApply={props.onStashApply}
+            onStashDrop={props.onStashDrop}
+            onLoadFiles={props.onStashLoadFiles}
+            onOpenFile={props.onStashOpenFile}
+          />
+        ) : null}
 
         {!props.isPending &&
         !props.error &&

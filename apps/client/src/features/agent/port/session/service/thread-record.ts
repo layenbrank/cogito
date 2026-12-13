@@ -2,7 +2,6 @@
  * 一个 UI 会话在内存里的登记：游标、ACP session、正在跑的那一轮，以及工作目录。
  */
 import { homeDir } from '@tauri-apps/api/path'
-import { exists } from '@tauri-apps/plugin-fs'
 import { AGENTD_ROUTES } from '@cogito/agent-runtime/agentd/runs'
 
 import { pickWorkspaceCwd } from '@/features/agent/acp/workspace-cwd'
@@ -10,13 +9,23 @@ import { clearSentSystemText, forgetSentSystemText } from '@/features/agent/sent
 import { callAgentd, callAgentdJson } from '@/features/agent/port/agentd-rpc'
 import { findThreadBinding, findWorkspaceFolders } from '@/features/agent/port/session/repository'
 import type { ThreadSession } from '@/features/agent/port/session/schema'
+import { createSessionRuntime } from '@/features/agent/runtime'
+import { PATH_EXISTS } from '@/apis/system'
 import { reportCaught } from '@/utils/exception-report'
 
-const sessionByThread = new Map<string, ThreadSession>()
+const runtime = createSessionRuntime({
+  cancelThread: function (threadID) {
+    requestThreadCancel(threadID)
+  },
+  clearSentSystemText,
+  forgetSentSystemText
+})
+
+const sessionByThread = runtime.sessions
 
 /** 每个 thread 的事件流序号（恢复订阅时用来续读） */
 
-const seqByThread = new Map<string, number>()
+const seqByThread = runtime.seqs
 
 // ── 会话登记 ────────────────────────────────────────────────────────────────
 
@@ -82,26 +91,13 @@ function requestThreadCancel(threadID: string, runID?: string | null): void {
 }
 
 function clearThreadSessions(): void {
-  for (const thread of sessionByThread.values()) {
-    thread.run?.controller.abort()
-    // 停全部也要告诉 agentd，否则被切走的会话会在后台继续跑完
-    requestThreadCancel(thread.threadID)
-  }
-  sessionByThread.clear()
-  seqByThread.clear()
-  clearSentSystemText()
+  runtime.clear()
 }
 
 function closeThreadSession(threadID: string): void {
   const key = threadID.trim()
-  const record = sessionByThread.get(key)
-  if (!record) return
-  record.run?.controller.abort()
-  sessionByThread.delete(key)
-  seqByThread.delete(key)
-  forgetSentSystemText(key)
-  // 没有活跃轮时 agentd 返回 200；网络失败也不该抛给调用方
-  requestThreadCancel(key)
+  if (!runtime.has(key)) return
+  runtime.forget(key)
 }
 
 /** 幂等建线程：`thread_id` 就是本地会话 id，agentd 重启后仍能对上 checkpoint。 */
@@ -158,7 +154,7 @@ async function findWorkspaceCwd(
 
 async function probeWorkspacePath(path: string): Promise<boolean | null> {
   try {
-    return await exists(path)
+    return await PATH_EXISTS(path)
   } catch (error) {
     console.warn('[agent/session] 探测工作区目录失败，按「无法判断」处理:', path, error)
     return null

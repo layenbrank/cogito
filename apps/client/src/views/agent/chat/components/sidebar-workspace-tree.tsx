@@ -19,7 +19,7 @@ import dayjs from 'dayjs'
 import styles from './sidebar.module.scss'
 import { UNGROUPED_WORKSPACE, findWorkspaceIcon } from '@/features/agent/model/workspace'
 import type { SidebarSession } from './use-sidebar-branches.ts'
-import { useAgentStore } from '@/stores/agent.ts'
+import { useAgentStore } from '@/features/agent/history'
 
 interface WorkspaceBranch {
   id: string

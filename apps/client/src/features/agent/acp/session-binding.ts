@@ -22,6 +22,7 @@ import {
   GET_AGENT_SESSION_ACP_BINDINGS,
   POST_AGENT_SESSION_ACP_BINDING
 } from '@/apis/agent-session'
+import { createBindingRegistry } from '@/features/agent/runtime'
 
 export const SessionBindingSchema = z.object({
   acpSessionId: z.string(),
@@ -44,7 +45,7 @@ const BoundSessionSchema = SessionBindingSchema.extend({
 })
 
 /** threadID → 绑定。只由本模块写，调用方只读。 */
-const cache = new Map<string, SessionBinding>()
+const bindingRegistry = createBindingRegistry()
 
 function key(threadID: string): string {
   return threadID.trim()
@@ -54,7 +55,7 @@ function key(threadID: string): string {
 export function recallBinding(threadID: string): SessionBinding | null {
   const id = key(threadID)
   if (!id) return null
-  return cache.get(id) ?? null
+  return bindingRegistry.recall(id)
 }
 
 /**
@@ -67,7 +68,7 @@ export async function GET_ACP_BINDINGS(): Promise<number> {
     const raw = await GET_AGENT_SESSION_ACP_BINDINGS()
     const rows = z.array(BoundSessionSchema).parse(raw ?? [])
     for (const row of rows) {
-      cache.set(row.sessionId, {
+      bindingRegistry.remember(row.sessionId, {
         acpSessionId: row.acpSessionId,
         cwd: row.cwd,
         lastSeq: row.lastSeq,
@@ -104,7 +105,7 @@ export async function POST_ACP_BINDING(
   try {
     const raw = await POST_AGENT_SESSION_ACP_BINDING({ sessionId: id, ...input })
     const binding = SessionBindingSchema.parse(raw)
-    cache.set(id, binding)
+    bindingRegistry.remember(id, binding)
     return binding
   } catch (error) {
     console.warn('[acp/session-binding] 绑定失败（不影响本轮对话）:', error)
@@ -116,13 +117,13 @@ export async function POST_ACP_BINDING(
 export async function GET_ACP_BINDING(threadID: string): Promise<SessionBinding | null> {
   const id = key(threadID)
   if (!id) return null
-  const cached = cache.get(id)
+  const cached = bindingRegistry.recall(id)
   if (cached) return cached
   try {
     const raw = await GET_AGENT_SESSION_ACP_BINDING(id)
     if (raw === null || raw === undefined) return null
     const binding = SessionBindingSchema.parse(raw)
-    cache.set(id, binding)
+    bindingRegistry.remember(id, binding)
     return binding
   } catch (error) {
     console.warn('[acp/session-binding] 读绑定失败，按「没绑过」处理:', error)
@@ -141,7 +142,7 @@ export async function GET_ACP_BINDING(threadID: string): Promise<SessionBinding 
 export async function DELETE_ACP_BINDING(threadID: string): Promise<boolean> {
   const id = key(threadID)
   if (!id) return false
-  const hadCache = cache.delete(id)
+  const hadCache = bindingRegistry.forget(id)
   try {
     const cleared = await DELETE_AGENT_SESSION_ACP_BINDING(id)
     return cleared === true || hadCache
@@ -153,5 +154,5 @@ export async function DELETE_ACP_BINDING(threadID: string): Promise<boolean> {
 
 /** 仅测试用：清空缓存。 */
 export function __resetBindingCache(): void {
-  cache.clear()
+  bindingRegistry.clear()
 }

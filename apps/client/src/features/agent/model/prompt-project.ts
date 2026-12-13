@@ -13,7 +13,7 @@
  * containment 校验），**不引 plugin-fs** —— 门禁里 plugin-fs 的引用面只许缩小。
  */
 import { WorkspaceFiles } from '@/apis/workspace-files'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 
 import {
   PROJECT_MAX_BYTES,

@@ -29,7 +29,7 @@ import {
 import { GET_SECURITY_AUDIT, GET_SECURITY_COST } from '@/apis/security'
 import { describeAudit } from '@/shared/ipc/audit'
 import { describeCost } from '@/shared/ipc/cost'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 
 const LEVELS: Array<{ value: DiagnosticsLevel; label: string; hint: string }> = [
   { value: 'summary', label: '生成摘要', hint: '系统信息 + 扩展清单' },

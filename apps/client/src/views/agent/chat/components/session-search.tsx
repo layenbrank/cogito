@@ -17,7 +17,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { compareSessions } from './session-order.ts'
 import styles from './session-search.module.scss'
-import { useAgentStore, type Session, type Workspace } from '@/stores/agent.ts'
+import { useAgentStore, type Session, type Workspace } from '@/features/agent/history'
+import { isListedSession } from '@/features/agent/session-list'
 
 interface SessionSearchHit {
   session: Session
@@ -101,6 +102,7 @@ function SessionSearchSurface(props: Pick<SessionSearchProps, 'onClose' | 'onSel
       const lower = keyword.trim().toLowerCase()
       // 只匹配标题：以前 placeholder 写着「或会话内容」，但这里从来没读过消息正文
       const filtered = sessions
+        .filter(isListedSession)
         .filter(function (session) {
           if (!lower) return true
           return session.title.toLowerCase().includes(lower)

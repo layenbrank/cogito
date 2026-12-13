@@ -37,7 +37,7 @@ import { listPickableSessions, type PickableSession } from '@/features/automatio
 import { parseModels } from '@/features/agent/model/providers'
 import { listPlanFiles, type PlanFileEntry } from '@/features/agent/plan-file'
 import { DICT_TYPE } from '@/shared/ipc/specs/dict'
-import { useAgentStore } from '@/stores/agent.ts'
+import { useAgentStore } from '@/features/agent/history'
 import { useAutomationStore } from '@/stores/automation'
 import { useDictStore } from '@/stores/dict'
 import { useSpacesStore } from '@/stores/spaces'

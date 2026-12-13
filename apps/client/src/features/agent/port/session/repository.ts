@@ -9,7 +9,7 @@ import {
   type SessionBinding
 } from '@/features/agent/acp/session-binding'
 import { findPref } from '@/features/persist'
-import { useAgentStore, type Usage, type WorkspaceFolder } from '@/stores/agent'
+import { useAgentStore, type Usage, type WorkspaceFolder } from '@/features/agent/history'
 
 function findThreadBinding(threadID: string): SessionBinding | null {
   return recallBinding(threadID)

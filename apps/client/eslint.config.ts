@@ -226,6 +226,54 @@ export default defineConfig(
     }
   },
   {
+    // service 层是业务层：不做 IO、不碰 UI 运行时。存量违规在 B2/B3 清掉，
+    // 先以 warn 进 IDE；真正的门禁是 `scripts/check/layers.ts`（只减不增）。
+    name: 'client/agent-service-boundaries',
+    files: ['src/features/agent/**/service/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'warn',
+        {
+          patterns: [
+            {
+              group: [
+                '@tauri-apps/api',
+                '@tauri-apps/api/*',
+                '@tauri-apps/plugin-*',
+                '@/views',
+                '@/views/*'
+              ],
+              message:
+                'service 层不做 IO / 不碰视图：Tauri 调用放 repository，展示放 views（批次 B2/B3）。'
+            },
+            {
+              group: ['react', 'react-dom', 'zustand'],
+              message: 'service 层不得依赖 UI 运行时；状态容器放 store / runtime。'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    // 端口层只做适配，不允许反向引用页面。
+    name: 'client/agent-port-no-views',
+    files: ['src/features/agent/port/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@/views', '@/views/*', '@/views/**'],
+              message: 'port 层不得引用 views。'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
     // 测试代码里的 async generator / mock 常无真实异步等待（async 只是为了产出
     // AsyncGenerator）：require-await 只对业务代码有意义，在这里关掉而不是到处 disable。
     name: 'client/tests',

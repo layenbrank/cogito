@@ -37,6 +37,7 @@ function useCodeWorkspaceEffects(input: {
         path?: string
         baseOid?: string
         headOid?: string
+        relative?: string
       }
     | undefined
   isDiffOpen: boolean
@@ -312,7 +313,10 @@ function useCodeWorkspaceEffects(input: {
         }
         return
       }
-      const relative = findRelativePath(workspaceRoot, activeTab.path!)
+      // git 的路径永远相对「仓库根」：多根时 workspaceRoot 未必是仓库根，
+      // 拿它反推会得到文件名，读树两侧都空，差异就假报「内容相同」。
+      const repoRoot = useCodeGitStore.getState().repoRoot ?? workspaceRoot
+      const relative = activeTab.relative ?? findRelativePath(repoRoot, activeTab.path!)
       const revs =
         typeof activeTab.headOid === 'string' && activeTab.headOid.length > 0
           ? {

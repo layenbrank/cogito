@@ -52,6 +52,7 @@ const ASSISTANT_LABELS_ZH: AssistantLabelsOverride = {
   composerPlaceholderContinue: '继续这个任务…',
   composerPlaceholderRunning: 'Enter 入队 · Ctrl+Enter 立即转向',
   composerDisabledHint: '本轮运行中，暂时不能输入',
+  composerReadOnlyHint: '只读视图 · 子任务会话由父对话派发，这里只看不改',
   promptLibrarySearch: '搜索提示词',
   promptLibraryList: '已保存的提示词',
   promptLibraryEmpty: '还没有保存提示词',

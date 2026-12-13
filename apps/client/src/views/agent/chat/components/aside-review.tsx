@@ -142,19 +142,9 @@ function AsideReview(props: AsideReviewProps) {
         }}
         trailing={
           <GitOperationsMenu
-            stashes={snapshot.state.stashes}
             operation={snapshot.state.operation}
-            branch={snapshot.branch}
-            branches={snapshot.branches?.branches ?? []}
-            onStashPush={function (options) {
-              return stashPushNow(rootPath, options)
-            }}
-            onStashApply={function (index, isPop) {
-              return stashApplyNow(rootPath, index, isPop)
-            }}
-            onStashDrop={function (index) {
-              return stashDropNow(rootPath, index)
-            }}
+            hasUpstream={snapshot.upstream?.hasUpstream ?? false}
+            isBusy={snapshot.isPending}
             onRebase={function (upstream) {
               return rebaseNow(rootPath, upstream)
             }}
@@ -188,6 +178,25 @@ function AsideReview(props: AsideReviewProps) {
           isPending={snapshot.isPending}
           error={snapshot.error}
           rows={rows}
+          stashes={snapshot.state.stashes}
+          onStashPush={function (options) {
+            return stashPushNow(rootPath, options)
+          }}
+          onStashApply={function (index, isPop) {
+            return stashApplyNow(rootPath, index, isPop)
+          }}
+          onStashDrop={function (index) {
+            return stashDropNow(rootPath, index)
+          }}
+          onStashLoadFiles={function (selector) {
+            return WorkspaceGit.GET_GIT_STASH_FILES(rootPath, selector)
+          }}
+          onStashOpenFile={function (target) {
+            updateSelection({
+              relative: target.relative,
+              revs: { oldOid: target.baseOid, newOid: target.headOid }
+            })
+          }}
           onSelect={function (next) {
             updateSelection(next)
           }}

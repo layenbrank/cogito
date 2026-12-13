@@ -60,14 +60,13 @@ function AsideDiffHeader(props: {
       <Button
         type="button"
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         aria-label="返回变更列表"
         title="返回变更列表"
-        className="size-7"
         onClick={props.onBack}>
         <Icon
           icon="lucide:chevron-left"
-          className="size-3.5"
+          className="size-4"
         />
       </Button>
       <Icon

@@ -29,7 +29,8 @@ import { takeNextThreadWorkspace } from '@/features/agent/port/draft-workspace'
 import { chatModelPort, findHostOptions, historyPort } from '@/features/agent/port/instance'
 import { buildThreadHistoryAdapter } from '@/features/agent/port/thread-history'
 import { subscribeAutomationLife } from '@/features/automation/events'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
+import { isSubagentSession } from '@/features/agent/session-list'
 import { AgentElicitationDataUI } from '@/views/agent/chat/components/elicitation-data-ui'
 import { parseWebSources } from '@/features/agent/present/parse-tool-result'
 import { AgentPlanDataUI } from '@/views/agent/chat/components/plan-data-ui'
@@ -258,6 +259,9 @@ function RestoreRunningThread() {
     return state.threads.threadItems
   })
   const runningIDs = useRunningThreads()
+  const storedSessions = useAgentStore(function (state) {
+    return state.sessions
+  })
   const restored = useRef(false)
   /**
    * 挂载时 assistant-ui 会先播一个**草稿**主线程 —— `mainThreadId` 从第一帧起就非空，
@@ -286,13 +290,18 @@ function RestoreRunningThread() {
       restored.current = true
       const items = threadItems as RunningThreadItem[]
       const runningItem = items.find(function (item) {
-        return Boolean(item.remoteId && runningIDs.has(item.remoteId))
+        if (!item.remoteId || !runningIDs.has(item.remoteId)) return false
+        // 子代理会话不进列表，也不该在启动时抢焦点：用户看不到它，切过去只会一脸懵
+        const stored = storedSessions.find(function (session) {
+          return session.id === item.remoteId
+        })
+        return !isSubagentSession(stored)
       })
       if (runningItem?.id) {
         aui.threads.switchToThread(runningItem.id)
       }
     },
-    [threadItems, isDraftThread, runningIDs, aui]
+    [threadItems, isDraftThread, runningIDs, aui, storedSessions]
   )
 
   return null

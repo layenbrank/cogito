@@ -45,7 +45,7 @@ import { toast } from 'sonner'
 import { describeSchedule } from '@/features/automation/describe-schedule'
 import type { Automation } from '@/shared/ipc/specs/automation'
 import { DICT_TYPE } from '@/shared/ipc/specs/dict'
-import { useAgentStore } from '@/stores/agent.ts'
+import { useAgentStore } from '@/features/agent/history'
 import { useAutomationStore } from '@/stores/automation'
 import { useDictStore } from '@/stores/dict'
 import { useSpacesStore } from '@/stores/spaces'
@@ -557,9 +557,11 @@ function AsideTasks() {
                       {findOwnerHint(group.owner)}
                     </span>
                   </div>
-                  {/* 网格：窄栏 1 列、拉宽后 2–3 列（auto-fill）；列宽 14–18rem 封顶 ——
-                      320px 以上再宽也不拉成一条，空历史卡片维持在接近 16:9 的横牌比例 */}
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,18rem))] gap-2">
+                  {/* 网格：窄栏 1 列、拉宽后 auto-fit 多列，列宽由可用宽度均分。
+                      早先 18rem 封顶，右栏一最大化就只剩三分之一宽的空场，卡片反而显得又窄又高；
+                      auto-fit（而不是 auto-fill）让只有一张卡时也铺满这一行，比例始终是横牌。
+                      最小 15rem 保证 232px 的窄栏里不会挤出两列 */}
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-2.5">
                     {group.items.map(renderCard)}
                   </div>
                 </section>

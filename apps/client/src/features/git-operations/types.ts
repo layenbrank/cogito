@@ -11,18 +11,4 @@ interface GitOpOutcome {
   message: string
 }
 
-interface GitOpHandlers {
-  onStashPush: (options: {
-    message?: string
-    isIncludeUntracked?: boolean
-  }) => Promise<GitOpOutcome>
-  /** `isPop` = true 弹出（应用后丢弃），false 只应用 */
-  onStashApply: (index: number, isPop: boolean) => Promise<GitOpOutcome>
-  onStashDrop: (index: number) => Promise<GitOpOutcome>
-  /** `upstream` 缺省 = 当前分支的上游 */
-  onRebase: (upstream?: string | null) => Promise<GitOpOutcome>
-  onRebaseContinue: () => Promise<GitOpOutcome>
-  onRebaseAbort: () => Promise<GitOpOutcome>
-}
-
-export type { GitOpHandlers, GitOpOutcome }
+export type { GitOpOutcome }

@@ -53,6 +53,8 @@ interface CodeTab {
   baseOid?: string
   /** 提交 diff：目标提交 oid */
   headOid?: string
+  /** 仓库根相对路径：打开时就带上，读差异不必再从绝对路径反推 */
+  relative?: string
 }
 
 interface CursorPosition {
@@ -161,6 +163,8 @@ interface CodeState {
     baseOid?: string
     headOid?: string
     titleHint?: string
+    /** 仓库根相对路径；不给则用仓库根从 path 反推 */
+    relative?: string
   }): void
   /** 打开/激活提交搜索标签（GitLens Commits 式独立页，全局单例） */
   toOpenCommitsTab: () => void
@@ -441,7 +445,8 @@ const useCodeStore = create<CodeState>()(
                   isDirty: false,
                   kind: 'diff',
                   baseOid,
-                  headOid
+                  headOid,
+                  relative: params.relative
                 })
                 state.activeTabId = id
                 state.languageId = language

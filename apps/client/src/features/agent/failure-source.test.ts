@@ -20,9 +20,9 @@ describe('classifyToolFailure', () => {
   })
 
   it('模型 / 网关错误不会被当成工具错误', () => {
-    expect(classifyToolFailure('provider 未配置')).toBe('model')
-    expect(classifyToolFailure('Upstream 429 rate limit exceeded')).toBe('model')
-    expect(classifyToolFailure('context window exceeded')).toBe('model')
+    expect(classifyToolFailure('provider 未配置')).toBe('provider')
+    expect(classifyToolFailure('Upstream 429 rate limit exceeded')).toBe('provider')
+    expect(classifyToolFailure('context window exceeded')).toBe('provider')
   })
 
   it('工具自身报错（文件系统错误码不算授权拒绝）', () => {
@@ -39,7 +39,7 @@ describe('classifyToolFailure', () => {
 
 describe('describeToolFailure', () => {
   it('每一类都有可读标签与下一步', () => {
-    for (const source of ['permission', 'connection', 'model', 'tool', 'unknown'] as const) {
+    for (const source of ['permission', 'connection', 'provider', 'tool', 'unknown'] as const) {
       const copy = describeToolFailure(source)
       expect(copy.label.length).toBeGreaterThan(0)
       expect(copy.hint.length).toBeGreaterThan(0)

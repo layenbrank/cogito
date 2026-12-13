@@ -8,7 +8,7 @@
 import { useEffect } from 'react'
 
 import { findUsageTotals, formatTokens } from '@/features/agent/model/usage'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 
 type Usage = MagneticTile.Agent.Usage
 

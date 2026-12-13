@@ -14,7 +14,7 @@ import { formatTabTitle } from '@/features/browser/address'
 import { useBrowserStore } from '@/features/browser/store'
 import { useTerminalStore } from '@/stores/terminal'
 import { useCorexStore } from '@/stores/corex'
-import { useAgentStore } from '@/stores/agent'
+import { useAgentStore } from '@/features/agent/history'
 
 import { buildCapabilitySummary } from './capabilities'
 import type { PromptContext } from './prompts'

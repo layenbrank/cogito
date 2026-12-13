@@ -68,7 +68,7 @@ import {
   toRetryExhausted,
   type RunFailure
 } from '@/features/automation/run-outcome'
-import { useAgentStore } from '@/stores/agent.ts'
+import { useAgentStore } from '@/features/agent/history'
 import { useProviderStore } from '@/stores/provider'
 import type { ThinkingLevel } from '@/features/persist'
 import { reportCaught } from '@/utils/exception-report'

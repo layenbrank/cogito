@@ -100,7 +100,7 @@ function GroupHeader(props: { icon: string; label: string; count: number; tone: 
       <span>{props.label}</span>
       <span
         className={clsx(
-          'ms-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1.5 text-xs tabular-nums',
+          'ms-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs tabular-nums',
           props.tone === 'local'
             ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
             : 'bg-muted text-muted-foreground'
@@ -337,12 +337,12 @@ function AsideHistory() {
             </span>
             <span className="text-muted-foreground mt-1 flex items-center gap-1.5 text-xs">
               {commit.isHead ? (
-                <span className="bg-primary/10 text-primary rounded px-1 text-xs leading-4">
+                <span className="bg-primary/10 text-primary rounded-md px-1.5 py-0.5 text-xs leading-none">
                   HEAD
                 </span>
               ) : null}
               {entry.isLocal ? (
-                <span className="shrink-0 rounded bg-amber-500/15 px-1 text-xs leading-4 font-medium text-amber-700 dark:text-amber-300">
+                <span className="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs leading-none font-medium text-amber-700 dark:text-amber-300">
                   本地
                 </span>
               ) : null}
@@ -421,7 +421,7 @@ function AsideHistory() {
       <div className="border-border flex shrink-0 flex-col border-b">
         <WorkspaceFolderChips />
 
-        <div className="flex items-center gap-1.5 px-2 py-1.5">
+        <div className="flex items-center gap-2 px-2.5 py-2">
           {/* 左侧：分支（可切） */}
           <div className="flex min-w-0 flex-1 items-center justify-start overflow-hidden">
             <BranchSwitcherView
@@ -431,21 +431,21 @@ function AsideHistory() {
               ahead={snapshot.ahead}
               behind={snapshot.behind}
               isBusy={snapshot.isPending}
-              size="sm"
+              size="md"
               tone="header"
-              className="max-w-full"
+              className="h-8 max-w-full"
               onCheckout={function (name, fromRemote) {
                 void checkoutNow(rootPath, name, fromRemote)
               }}
             />
           </div>
           {/* 右侧：搜索 / 刷新 */}
-          <div className="relative shrink-0">
+          <div className="relative w-1/2 max-w-64 min-w-28 shrink-0">
             <Input
               value={query}
               placeholder="搜索提交…"
               aria-label="搜索提交"
-              className="h-6 w-32 pe-6 ps-6 text-xs"
+              className="h-8 w-full pe-7 ps-7 text-sm"
               onChange={function (event) {
                 updateQuery(event.target.value)
               }}
@@ -453,7 +453,7 @@ function AsideHistory() {
             <Icon
               icon={isPending ? 'lucide:loader-circle' : 'lucide:search'}
               className={clsx(
-                'text-muted-foreground pointer-events-none absolute start-1.5 top-1/2 size-3.5 -translate-y-1/2',
+                'text-muted-foreground pointer-events-none absolute start-2 top-1/2 size-4 -translate-y-1/2',
                 isPending && 'animate-spin'
               )}
             />
@@ -461,13 +461,14 @@ function AsideHistory() {
               <button
                 type="button"
                 aria-label="清空搜索"
-                className="text-muted-foreground hover:text-foreground absolute end-1 top-1/2 -translate-y-1/2"
+                title="清空搜索"
+                className="text-muted-foreground hover:bg-muted hover:text-foreground absolute end-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md transition-colors"
                 onClick={function () {
                   updateQuery('')
                 }}>
                 <Icon
                   icon="lucide:x"
-                  className="size-3"
+                  className="size-3.5"
                 />
               </button>
             ) : null}
@@ -475,31 +476,31 @@ function AsideHistory() {
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label="刷新提交历史"
             title="刷新：清掉 Git 指纹缓存后重读当前文件夹（与审阅同一个刷新）"
-            className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+            className="text-muted-foreground hover:text-foreground shrink-0"
             disabled={isPending}
             onClick={function () {
               void refreshNow(rootPath)
             }}>
             <Icon
               icon="lucide:refresh-cw"
-              className="size-3.5"
+              className="size-4"
             />
           </Button>
         </div>
 
         {/* 范围 + 远端状态：一行说清「这些提交在哪儿」 */}
-        <div className="flex items-center gap-1.5 px-2 pb-1.5">
-          <div className="bg-muted/55 flex items-center gap-0.5 rounded-lg p-0.5">
+        <div className="flex items-center gap-2 px-2.5 pb-2">
+          <div className="bg-muted/55 flex shrink-0 items-center gap-0.5 rounded-lg p-0.5">
             <button
               type="button"
               onClick={function () {
                 updateScope('all')
               }}
               className={clsx(
-                'rounded-md px-2 py-0.5 text-xs transition-colors',
+                'h-7 rounded-md px-2.5 text-xs font-medium transition-colors',
                 scope === 'all'
                   ? 'bg-background text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground'
@@ -513,7 +514,7 @@ function AsideHistory() {
                 updateScope('local')
               }}
               className={clsx(
-                'rounded-md px-2 py-0.5 text-xs transition-colors',
+                'h-7 rounded-md px-2.5 text-xs font-medium transition-colors',
                 scope === 'local'
                   ? 'bg-background text-amber-700 shadow-xs dark:text-amber-300'
                   : 'text-muted-foreground hover:text-foreground'

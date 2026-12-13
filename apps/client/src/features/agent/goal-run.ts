@@ -30,6 +30,7 @@ import {
   subscribePlanStore
 } from '@/features/agent/plan-store'
 import type { AgentMode, ApprovalMode } from '@/features/persist'
+import { createGoalRegistry } from '@/features/agent/runtime'
 
 /** 最大轮数（含首轮）：够长任务收敛，又不至于无限烧 token */
 const DEFAULT_BUDGET = 6
@@ -45,7 +46,7 @@ const GOAL_BUDGET_OPTIONS = [3, 6, 12] as const
  * 与 `GoalRun`（正在跑的那一轮的预算快照）分开，改默认值不会打断进行中的推进。
  */
 const BUDGET_KEY = 'cogito:agent:goal-budget'
-const budgetListeners = new Set<() => void>()
+const goalRegistry = createGoalRegistry()
 
 function readNextGoalBudget(): number {
   try {
@@ -66,14 +67,11 @@ function writeNextGoalBudget(budget: number): void {
   } catch (error) {
     console.warn('[agent/goal] 写轮次预算失败:', error)
   }
-  for (const listener of Array.from(budgetListeners)) listener()
+  goalRegistry.notifyBudget()
 }
 
 function subscribeGoalBudget(listener: () => void): () => void {
-  budgetListeners.add(listener)
-  return function () {
-    budgetListeners.delete(listener)
-  }
+  return goalRegistry.subscribeBudget(listener)
 }
 
 interface GoalProgress {
@@ -117,12 +115,10 @@ function subscribeGoalRun(listener: () => void): () => void {
  * 目标档案在 `plan-store` 里是不可变替换（`saveGoal` 建新对象再 `goals.set`），
  * 所以以记录为缓存键既稳定又自带失效。
  */
-const runCache = new WeakMap<GoalRecord, GoalRun>()
-
 function toGoalRun(threadID: string): GoalRun | null {
   const record = readGoal(threadID)
   if (!record) return null
-  const cached = runCache.get(record)
+  const cached = goalRegistry.getRun(record)
   if (cached) return cached
   const run: GoalRun = {
     threadID: record.sessionID,
@@ -135,7 +131,7 @@ function toGoalRun(threadID: string): GoalRun | null {
         : null,
     status: record.status
   }
-  runCache.set(record, run)
+  goalRegistry.setRun(record, run)
   return run
 }
 
@@ -210,10 +206,8 @@ function renewGoalTurn(threadID: string, runID: string, ttl = TURN_LEASE_MS): bo
 }
 
 /** 每线程的推进代数：回调带着它进来，过期回调（切线程 / 重复结束）直接丢弃 */
-const advanceGenerations = new Map<string, number>()
-
 function readGoalGeneration(threadID: string): number {
-  return advanceGenerations.get(threadID.trim()) ?? 0
+  return goalRegistry.readGeneration(threadID.trim())
 }
 
 /** 推进原因：只有 `continue` 会开下一轮，其余一律收敛到终态 */
@@ -253,7 +247,7 @@ function advanceGoal(
   if (generation !== readGoalGeneration(id)) return { kind: 'ignored' }
   if (!isTurnLeaseLive(record)) return { kind: 'ignored' }
 
-  advanceGenerations.set(id, generation + 1)
+  goalRegistry.writeGeneration(id, generation + 1)
   saveGoal({ sessionID: id, leaseRunID: null, leaseUntil: null })
 
   if (reason === 'done') {
@@ -307,18 +301,16 @@ bindGoalRecovery(recoverInterruptedGoals)
 /**
  * 本轮归属 prompt：热路径用内存，同时落库到 `expectedPrompt`，刷新后仍可判插话 / Resume。
  */
-const expectedPromptCache = new Map<string, string>()
-
 function rememberGoalPrompt(threadID: string, prompt: string): void {
   const id = threadID.trim()
   const text = prompt.trim()
-  expectedPromptCache.set(id, text)
+  goalRegistry.setPrompt(id, text)
   saveGoal({ sessionID: id, expectedPrompt: text })
 }
 
 function forgetGoalPrompt(threadID: string): void {
   const id = threadID.trim()
-  expectedPromptCache.delete(id)
+  goalRegistry.forgetPrompt(id)
   const record = readGoal(id)
   if (record?.expectedPrompt) {
     saveGoal({ sessionID: id, expectedPrompt: null })
@@ -327,11 +319,11 @@ function forgetGoalPrompt(threadID: string): void {
 
 function readGoalPrompt(threadID: string): string | null {
   const id = threadID.trim()
-  const cached = expectedPromptCache.get(id)
+  const cached = goalRegistry.getPrompt(id)
   if (cached) return cached
   const fromStore = readGoal(id)?.expectedPrompt?.trim()
   if (fromStore) {
-    expectedPromptCache.set(id, fromStore)
+    goalRegistry.setPrompt(id, fromStore)
     return fromStore
   }
   return null
@@ -427,9 +419,9 @@ function startGoalRun(
     expectedPrompt: prompt?.trim() || null
   })
   if (prompt) {
-    expectedPromptCache.set(id, prompt.trim())
+    goalRegistry.setPrompt(id, prompt.trim())
   } else {
-    expectedPromptCache.delete(id)
+    goalRegistry.forgetPrompt(id)
   }
   return before !== null
 }
@@ -778,6 +770,7 @@ export {
   finishGoalRun,
   forgetGoalPrompt,
   GOAL_BUDGET_OPTIONS,
+  goalRegistry,
   isAbortedRun,
   isUserInterjection,
   parseGoalProgress,

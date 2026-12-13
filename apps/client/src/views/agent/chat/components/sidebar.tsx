@@ -22,7 +22,7 @@ import { useSidebarBranches, type SidebarSession } from './use-sidebar-branches.
 import { leaveNewThread, startNewThread } from '@/features/agent/new-thread'
 import { historyPort } from '@/features/agent/port/instance'
 import { type ScenarioKey } from '@/features/agent/model/scenarios'
-import { useAgentStore } from '@/stores/agent.ts'
+import { useAgentStore } from '@/features/agent/history'
 import { useSessionStore } from '@/stores/session'
 
 interface SidebarProps {
