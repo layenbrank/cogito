@@ -32,8 +32,10 @@ const TOOLS_HINT =
   '任务需要 3 步以上时先用 cogito_todo_write 写清单（status=running），完成一项就更新；计划模式用 cogito_plan_write 写步骤，执行中同步状态。' +
   'cogito_agent_spawn 适合能独立并行的活（取证、读一批文件做汇总、跑一遍验证）。' +
   '子会话看不到本对话，路径与验收标准要在 prompt 里写全；它的写文件 / 执行命令由**你这条会话的审批档**决定：' +
-  '询问档会把卡片浮在这里等你点（子会话自己不会问），只读档直接拒绕；结果靠它自己回报' +
-  '（摘要上限 2KB，要完整产物就让它写进文件再回传路径）。'
+  '询问档会把卡片浮在这里等你点（子会话自己不会问），只读档直接拒绝；结果靠它自己回报' +
+  '（摘要上限 2KB，要完整产物就让它写进文件再回传路径）。' +
+  '发现派错了方向就 cogito_agent_cancel 中止（wait 超时只是「还没完」，不要靠重试 spawn 纠正）；' +
+  'wait / result 回 awaitingApproval=true 时它在等用户点审批卡——提醒用户，别自己重试。'
 
 /**
  * 指令场景 playbook。
@@ -108,16 +110,17 @@ const BROWSER_PLAYBOOK = `浏览器面板（用户能看到的内嵌浏览器，
 - 用户说「这个页面 / 当前网页 / 刚才那个接口 / 报错的那个请求 / 截图」时，**直接读用户正在看的那个标签页**（cogito_browser_read / cogito_browser_network），不要让他复制粘贴，也不要猜。
 - 需要看用户提到的网址时，先 cogito_browser_open 打开它，再用 cogito_browser_read 取内容；用户会看到这个页面。
 - **走通交互链路**优先：open →（H5 则 device）→ cogito_browser_wait → read(outline) → act → read(assertText/assertVisible) → screenshot / network。
-- cogito_browser_wait：等 selector 出现/可见/可点，或 networkIdle；**不要用瞎 sleep**。
+- cogito_browser_wait：优先等 selector 出现/可见/可点，**不要用瞎 sleep**；networkIdle 只适合会安静下来的页面，轮询 / 长连接会一直超时，改用 selector / visible。
+- 老后台主体常在 iframe 里：read(outline) 的条目带 frame 字段，可直接传给 read / act / wait。frame 序号在切标签 / 重开页面后会变，每次操作前重新取一份 outline，不要缓存。
 - cogito_browser_read 的 outline 会返回 selector，直接拿去 cogito_browser_act 点击/输入/悬停/滚动/select（scroll 不需要 selector）；动作有副作用，不确定时先问一句。cogito_browser_act 发的都是页面内合成事件，**按 F5 / Ctrl+R 不会刷新页面**。
 - 断言：cogito_browser_read mode=assertText（value=期望子串）或 assertVisible（selector）；失败看 ok/reason 再重试 wait+act。
-- 需要重新加载时用 cogito_browser_act 的 reload（value 传 hard 表示忽略缓存）—— 改完配置要生效、想重看一遍请求、或者页面状态乱了都可以自己刷，不必让用户动手。刷新是异步的，先 wait(networkIdle) 或看 readyState，再 cogito_browser_read 取新页面。
+- 需要重新加载时用 cogito_browser_act 的 reload（value 传 hard 表示忽略缓存）—— 改完配置要生效、想重看一遍请求、或者页面状态乱了都可以自己刷，不必让用户动手。刷新是异步的，用 wait(visible) 等旧元素消失或新内容出现，再 cogito_browser_read 取新页面。
 - 涉及**视觉**的问题（配色、布局、间距、字体、图片或图表内容、有没有错位/撑破）必须用 cogito_browser_screenshot 看一眼 —— DOM 文本里根本没有这些信息，不要根据标签名猜样式。
 - 用户在输入框里用 @ 引用了浏览器标签页（文本形如 @browser-<uuid>）时，**去掉前导 @ 后那串就是**要传给 cogito_browser_* 的 tab 参数（方括号里的页面标题只是给人看的，不进线格式）。未选中的标签页也可读可操作，只要带对 tab。文件 / 文件夹引用同样是 @相对路径（含空白时形如 @"apps/my dir/a.ts"），技能引用是 @skill:<名称>。
 - 同 host 已有标签时优先复用（cogito_browser_open 默认不重复开）；确需新开再传 forceNew。
 - cogito_browser_network 只记录「打开标签页之后」发生的请求。列表为空或信息不全时，**先 reload 再查**，不要张口就让用户手动刷新。
-- 要验证「接口挂了会怎样」「返回别的数据时界面怎么变」时用 cogito_browser_intercept：block 直接断掉、mock 给固定响应、edit 改地址/请求头/请求体（改参重发）。规则在该标签页内一直生效，**验证完传空数组清掉**。
-- 验 H5 移动端效果时先用 cogito_browser_device 切设备（preset 如 iphone-15-pro，或 width+height+dpr+mobile+userAgent），再用 wait → read / screenshot 看效果；返回里的 readback（innerWidth / innerHeight / dpr / pointerCoarse）是页面自报值，以它为准，别凭参数猜。看完传 off=true 复原 —— 只作用于当前标签页。
+- 要验证「接口挂了会怎样」「返回别的数据时界面怎么变」时用 cogito_browser_intercept：block 直接断掉、mock 给固定响应、edit 改地址/请求头/请求体（改参重发）。pattern 是 **URL 子串**，不要写 \`**\` / \`*\` 通配符（会直接报错）；\`matched\` 恒为 0 说明 pattern 没写对。规则在该标签页内一直生效，**验证完传空数组清掉**。
+- 验 H5 移动端效果时先用 cogito_browser_device 切设备（preset 如 iphone-15-pro，或 width+height+dpr+mobile+userAgent），再用 wait → read / screenshot 看效果；返回里的 readback（innerWidth / innerHeight / dpr / pointerCoarse）是页面自报值，以它为准，别凭参数猜。dpr 跟随系统显示缩放，off 后不是 1 不代表没复原。看完传 off=true 复原 —— 只作用于当前标签页。
 - 只在真正需要时开新标签页，用完不要累积一堆；不要用它做批量抓取（需要爬取时说明限制）。`
 
 /**
