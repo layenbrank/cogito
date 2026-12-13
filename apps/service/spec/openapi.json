@@ -1885,6 +1885,7 @@
             "type": "integer"
           },
           "data": {
+            "description": "可选的附加载荷。",
             "type": [
               "object",
               "null"
@@ -4924,6 +4925,7 @@
             ]
           },
           "email": {
+            "description": "三层语义（四个可清空字段一致）：**缺省 = 不改；`null` = 清空；字符串 = 改成它**。\n用 `Option<String>` 收会把 `null` 折成「没传」，于是「删掉邮箱/性别/生日」永远存不下来：\n服务端不写、返回旧值、界面又把输入框填回去。",
             "example": "admin@example.com",
             "type": [
               "string",
@@ -4945,7 +4947,7 @@
             ]
           },
           "username": {
-            "description": "用户名（唯一；2–12 个字符）",
+            "description": "用户名（唯一；2–12 个字符）。缺省 = 不改。",
             "example": "admin",
             "type": [
               "string",
@@ -7686,6 +7688,7 @@
             ]
           },
           "avatar": {
+            "description": "缺省 = 不改；`null` = 清空；字符串 = 改成它（`double_option` 才让 `null` 不被折成「没传」）。",
             "example": "550e8400-e29b-41d4-a716-446655440000",
             "type": [
               "string",

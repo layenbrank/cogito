@@ -24,3 +24,8 @@ config.local.yaml
 .git/
 .gitignore
 .dockerignore
+
+# 工具链钉的是**本机与 CI** 的 channel（1.98，见 rust-toolchain.toml）；镜像的基础镜像是
+# rust:1.98-bookworm，自己就带同一 minor 的工具链。把这个文件带进构建上下文会让 rustup
+# 在构建期按 channel 名再下一份（实测多下 5 个组件），既慢又给构建加了网络依赖。
+rust-toolchain.toml

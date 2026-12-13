@@ -1,0 +1,14 @@
+# 工具链单一真相：本机、CI（service-ci.yaml）钉同一个 minor。
+#
+# 为什么钉：edition 2024 + 严格 lint 下，`stable` 每次漂移都可能改变 rustfmt 结果或新增 clippy
+# 告警，于是「CI 绿、本机红」或「镜像里编不过」都只是时间问题。
+#
+# 三处关系（改工具链 = 同时改这三处，否则一定会漂）：
+# - 本机 / CI：`channel = "1.98"`（此处）与 service-ci.yaml 的 `toolchain: 1.98`
+# - 镜像：`docker/cogito/Dockerfile` 的基础镜像是 `rust:1.98-bookworm`，自带同一 minor；
+#   本文件**不进镜像**（见 .dockerignore），免得 rustup 在构建期按 channel 名再下一份。
+[toolchain]
+channel = "1.98"
+# 两个门禁工具必须随工具链一起装：CI 只准备环境，不额外安装
+components = ["rustfmt", "clippy"]
+profile = "minimal"

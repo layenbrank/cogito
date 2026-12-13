@@ -40,7 +40,11 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          # 与 apps/service/rust-toolchain.toml 和 docker/cogito/Dockerfile 的 1.98 对齐
+          toolchain: 1.98
+          components: rustfmt, clippy
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -69,8 +73,16 @@ jobs:
       - name: Architecture hygiene
         run: pnpm run arch
 
+      # use 分组（std / 外部 / crate）由 pnpm imports 维护；组内顺序归 cargo fmt（reorder_imports）
+      - name: Check import grouping
+        run: pnpm imports:check
+
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+      # 硬门禁：存量已清零（Exception 瘦身后 result_large_err 归零，其余机械项一并修掉）
+      - name: Cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run unit tests
         run: cargo test --workspace --lib
@@ -130,7 +142,11 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          # 与 apps/service/rust-toolchain.toml 和 docker/cogito/Dockerfile 的 1.98 对齐
+          toolchain: 1.98
+          components: rustfmt, clippy
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -205,7 +221,11 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          # 与 apps/service/rust-toolchain.toml 和 docker/cogito/Dockerfile 的 1.98 对齐
+          toolchain: 1.98
+          components: rustfmt, clippy
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2

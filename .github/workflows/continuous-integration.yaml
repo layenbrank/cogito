@@ -46,12 +46,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Repo checks (layers / cargo config / agent junk / security)
+        run: pnpm check
+
       - name: Lint
         run: pnpm lint
 
       - name: Type check
         run: |
-          pnpm turbo run type-check --continue --filter=@cogito/extension || true
+          pnpm turbo run type-check --continue --filter=@cogito/extension
           pnpm turbo run type-check --continue --filter=@cogito/client
           pnpm check:scripts
           pnpm command distribution check
@@ -59,7 +62,7 @@ jobs:
       - name: Unit tests
         run: |
           pnpm --filter @cogito/client run unit
-          pnpm turbo run unit --continue --filter=!@cogito/client || true
+          pnpm turbo run unit --continue --filter=!@cogito/client
 
       # client = Tauri 桌面包；studio = Electron Forge 打包（需 sidecar bootstrap）。
       # service = Rust 核心，走独立 Cogito CI（会中和 Windows 向 .cargo/config）。
@@ -91,7 +94,7 @@ jobs:
 
   client-rust-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -99,6 +102,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -134,6 +139,15 @@ jobs:
           for name in pdfium.dll pandoc.exe ffmpeg.exe ffprobe.exe; do
             printf 'ci-placeholder\n' > "binaries/${name}"
           done
+
+      # clippy 先只报不拦（B0），存量清完后在模块化批次收紧为 -D warnings
+      - name: Cargo clippy
+        working-directory: apps/client/src-tauri
+        run: cargo clippy --locked --all-targets -- -W clippy::all
+
+      - name: Cargo test (lib)
+        working-directory: apps/client/src-tauri
+        run: cargo test --locked --lib
 
       - name: Cargo check
         working-directory: apps/client/src-tauri
