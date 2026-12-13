@@ -6,6 +6,7 @@
   - `apps/client/src-tauri/crates/core/src/tools/workspace.rs`（路径规范化、越界报错、`cwd` 收敛）
   - `apps/client/src-tauri/crates/core/src/tools/code.rs`（同一套路径规范化）
   - `apps/client/src-tauri/src/bridge/app_tools.rs`（`summaryTruncated` 透出）
+  - `apps/client/src-tauri/src/bridge/{command.rs,service/tools.rs}`（取消、等审批标记、终端写入回读）
   - `apps/client/src/features/agent/acp/subagent.ts`（provider 继承、空壳会话回收、审批策略、`origin/parentID`）
   - `apps/client/src/features/agent/model/{prompts,prompt-context}.ts`（能力边界与白名单进提示）
   - `apps/client/src/features/agent/session-list.ts`（会话列表口径：子会话不进列表）
@@ -88,8 +89,9 @@
 ### 2.5 结果：截断要可观察
 
 摘要上限 2KB（保护父会话上下文）。但只把文本剪短而不作声，父 agent 会拿半截摘要
-当完整结论。`settle` 现在记 `summaryTruncated`，`wait` / `result` 回执带出来并附一句
-「完整产物让它写进文件再回传路径」。
+当完整结论。`settle` 现在记 `summaryTruncated`，`wait` / `result` **共用**
+`agents::summary_hint(bool)` 回执同一句「完整产物让它写进文件再回传路径」——
+先前只有 `wait` 带提示，用 `result` 取结果的路径会把半截当全部。
 
 ### 2.6 子会话不进会话列表（2026-12-11）
 
@@ -114,9 +116,35 @@
 - 不在 `findThreads()` 里过滤：`switchToThread` 依赖线程在 `threadIds` 里，藏在视图层
   既能做到「列表里没有」，又不用给子会话另写一套只读渲染。
 
+### 2.7 取消与「在等审批」必须可判定（2026-12-14）
+
+两个只在真机对照里才暴露出来的缺口：
+
+**取消。** 任务板一直有 `Status::Cancelled`，但只允许子任务**自报**，父会话没有出口，
+于是「派出去的长任务发现写错了也不能收」——只能等它跑完。现在补
+`cogito_agent_cancel(jobID, reason?)`：台账先钉成 `cancelled`（之后子任务再报「成功」
+也翻不了案，`parent_cancel_wins_over_late_report` 钉住），再发
+`agent://subagent-cancel` → 渲染进程 `abortBackgroundTurn` 停掉子会话 + 收掉挂着的
+审批卡 + 回填一次 `cancelled`。顺序不能反：先停会话会出现「会话已停、台账还在 running」。
+
+**在等审批。** `wait` 只等 30–120 秒，而审批等待是 5 分钟，两者长短不一致本身没问题，
+问题在于**状态看不出区别**：`running` 既可能是真在跑，也可能是卡在一张没人点的卡上。
+于是渲染进程在挂卡/收卡时调 `agent:subagentApproval` 打标记，`wait` / `result` 回执带
+`awaitingApproval`，超时提示直接换成「提醒用户在子任务视图里点掉那张卡，不要重试 spawn」。
+
+`terminal_write` 也顺手补上同类「可判定性」：回执原本只有 `{id, bytes}`，命令报错与成功
+长得一样（`del /q` 在 pwsh 里报错、回执却说写了 14 字节）。现在不带 `quietMs` 时回执附
+「写入不代表成功」的 hint；带 `quietMs` 时等这段输出安静下来，把 `output` / `isRunning`
+一起回（等待循环与 `terminal_run` 共用 `wait_for_termination` 的同一份实现）。
+
+仍未做：审批卡要不要**上浮到父会话**、要不要标「哪个子任务要写哪个文件」。这是产品选择
+（继承 / 上浮 / 禁止），且落在客户端视图区，等口径定了再做。
+
 ## 3. 已知欠账（未在本次实现）
+
 1. ~~父会话代审批~~ **已实现（2026-12-10 第二轮）**：见 2.1。剩下的扩项是「允许并记住」
    （一次授权覆盖后续同类调用），需要把 grant 记在父会话上，属于策略层的一部分。
+   **审批卡落哪个视图、要不要带「某子任务要写某文件」的来源**也仍未定（见 2.7 末段）。
 2. **delegate 的 resume**：当前失败即终态，任务板在进程重启后清空（`wait` 的 hint 已如实
    说明）；没有「接着上次跑」的语义，测不了也不该假装有。
 3. **结构化结果**：要求子任务「只输出 JSON」只是引导。程序化消费必须做「从文本抽 JSON」
@@ -132,6 +160,9 @@
 - `cargo test -p cogito-core --lib` 全绿，含新增
   `canonical_paths_lose_the_verbatim_prefix`、`outside_cwd_lists_available_roots`、
   `attach_session_caps_nesting_before_settle`、`attach_session_rejects_unknown_job_and_empty_session`、
+  `parent_cancel_wins_over_late_report`、`cancel_is_idempotent_and_reports_unknown_jobs`、
+  `summary_hint_is_shared_by_wait_and_result`、`awaiting_approval_is_settable_and_cleared_on_settle`、
+  `awaiting_approval_is_cleared_by_cancel`、
   `summaryTruncated` 断言与 `spawn_request_rejects_relative_cwd`；
 - `cargo check -p cogito --lib` 通过；
 - client `pnpm type-check` 通过；`vitest run src/features/agent` 全绿，含
