@@ -27,6 +27,7 @@
 | 文件 | `aside-files.tsx` | `workspaceFiles:*` + `useActiveWorkspace` | 预览 / 引用 / 审阅 |
 | **知识库** | `aside-knowledge.tsx` → `knowledge-browser.tsx` | `knowledge:listSpaces` / `knowledge:listDocs` | 引用文档 |
 | **技能** | `aside-skills.tsx` | `workspaceSkills:list` | 引用 `SKILL.md` |
+| **提示词** | `aside-prompts.tsx` | `features/prompts`（Tauri Store `prompts.json`） | 新建 / 编辑模板与变量 |
 | 审阅 | `aside-review.tsx` | `workspaceGit:*` | 逐块采纳 / 丢弃 |
 | 历史 | `aside-history.tsx` | `workspaceGit:*` | 看提交与改动 |
 | 浏览器 | `aside-browser.tsx` | 内嵌 webview | 给 agent 读/操作 |
@@ -38,6 +39,11 @@
 全在这块面板里切；打开入口统一走 `agent:open-aside-tasks` 事件（命令面板 `AGENT_OPEN_TASKS`、左栏「任务」按钮同一条）。
 `tasks` 与 `browser` / `terminal` 一样在 `EMBEDDED_HIDDEN_TABS` 里，嵌套壳不显示。
 输入区的 popover 与右栏页签是**同一份实现**，只是宿主不同（`active` 控制何时去读 IPC）。
+
+提示词库以前是弹窗（`::` 面板底部「管理提示词」）：对话框把正文挤在一小块里，还盖住输入框。
+2026-12-10 搬进右栏「提示词」，入口改成 `::` 面板底部的「在右栏管理」（事件 `agent:open-aside-prompts`，
+与「任务」同一条路子：`AgentChat` 负责展开右栏、`AgentAside` 负责切页签）。
+分工照旧：**插入只在输入框的 `::`**，右栏只管模板本身的增删改 —— 同一件事不开第二个入口。
 
 ## 口径：技能按「工作区多文件夹」识别
 
@@ -56,6 +62,18 @@ const reference = toAgentPath(skill.path, primaryRootPath)         // 引用路�
   去主文件夹里找，必然找不到。
 - 多文件夹时列表右侧标出技能所属文件夹名，同名技能能分得清。
 - 同一口径也用在下拉里：`@` 是「多根搜文件」、`/` 是「多根取技能」，两者都按 `folderPaths`。
+
+### 版式：卡片列表（2026-12-11）
+
+以前是一排 `variant="ghost"` 的按钮行：图标 + 名称 + 一行被截断的说明，挤在一起分不出节奏，
+说明也几乎读不完。现在与「提示词」「任务」同一套语言：
+
+- 抬头 `AsideHead`（标题 / 计数 / 重新扫描）→ 搜索框（带放大镜，默认高度）→ 卡片列表 → 页脚计数。
+- 一张卡 = 28px 圆角图标块 + 名称 + `多文件夹` 徽标 + **两行**说明（`line-clamp-2`）；
+  整卡 `rounded-xl border bg-card shadow-xs`，hover 才亮边框、图标块转主色。
+- 卡片右侧的 `paperclip` 默认透明、hover 浮现，说明「点一下 = 引用到对话」；页脚也留了这行字。
+- 「重新扫描」按钮：新写了 SKILL.md 不想切页签时直接重扫（`reloadKey` 触发同一个 effect）。
+- 空态走 `AsideEmpty`（图标块 + 标题 + 一句话说明），不再是一行灰色小字。
 
 ## 口径：知识库文档 = 磁盘上的 Markdown
 
@@ -110,9 +128,20 @@ await attachWorkspaceFile(aui, reference)   // 与文件树、@ 的同一条引�
 ## 右栏·文件页签改成文件树 + Ctrl/Cmd+F 的归属（2026-11-09）
 
 - 文件页签不再是「一层层往里点的扁平列表」（点目录=进去、要一路再点回来）：改用**可展开的文件树**，
-  复用代码窗资源管理器那套 `views/workspace/overlay/file-tree*.tsx`（折叠动画、图标、缩进、加载骨架同一份），
+  复用 `views/workspace/overlay/file-tree*.tsx` 那套 `FileTreeItem`（图标、缩进、展开动画同一份），
   树本身在 `aside-files-tree.tsx`：目录展开才读盘（`WorkspaceFiles.GET_WORKSPACE_DIR`），`revision` 变化只重读
   「根 + 已展开目录」，展开态与当前文件都保留；换根（多文件夹工作区）才清展开态。
+- 展开 / 收起是 200ms 的 `grid-template-rows: 0fr ↔ 1fr` 过渡（抽屉式推开，chevron 同步转）。
+  曲线用 `cubic-bezier(0.45, 0, 0.25, 1)`：早先的 easeOutQuint 在前 16% 时间就推完 58% 高度，
+  看着像「先弹开、剩下慢慢挪」，也就是「打开时闪一下」；这条曲线 8% / 25% / 50% 时间
+  只走 1% / 17% / 73%，起手不抢跑。
+  子行是按需读盘的，面板要等数据回来才挂载；而 React 的 effect 常常在同一帧、甚至首帧绘制前就跑，
+  直接把状态翻到 `1fr` 会让浏览器第一次算样式时就是 1fr —— `transition` 没有起点，内容整块弹出。
+  所以翻状态前先读一次 `offsetHeight`，强制把 `0fr` 算实再翻（不依赖 `@starting-style`，老 WebView2 也有动画）；
+  收起时子树先留在 DOM 里播完动画再卸载。
+  读盘期间不插骨架行，图标也**延迟 150ms** 才从 chevron 换成 spinner ——
+  本地 IPC 常常 <50ms，立刻换会在一次点击里闪三次图标。目录行数超过 60（`node_modules` 这类）
+  直接瞬时切换，不给主线程逐帧重排的机会（阈值在 `file-tree-directory-item.tsx`）。
 - 行上仍挂 `data-aside-path` / `data-aside-kind`（`FileTreeItem` / `FileRow` 的 `emitAsidePath`），
   右栏右键菜单（添加到对话 / 复制路径）行为不变；搜索框常驻树顶，输入即切到封顶的扁平命中列表，清空回到树。
 - 从工具卡 / 来源打开文件（`initialRelative`）时，先把**祖先目录**展开并读出来，再高亮 + 滚到那一行 ——

@@ -93,6 +93,43 @@ unstage / discard 成功后同样 bump，所以「代码窗切分支 → 审阅�
 右栏内联差异统一走 `AsideDiff`，标题按口径显示（`HEAD ↔ 暂存区` / `暂存区 ↔ 工作区` /
 `origin/main ↔ HEAD` 等）；大重写仍走 hunks 分页。
 
+## 储藏：列表在面板里，不在「⋯」菜单里（2026-12-10）
+
+VS Code 的 Source Control 把储藏当成一个独立视图（Stashes）：列表直接可见，标题栏「+」直接
+`git stash`，只有「包含未跟踪 / 自定义说明」才多问一步。照这个口径重做：
+
+- `features/git-operations/stashes-section.tsx`：表头（折叠 + 计数 + 「+」+「⋯」）。「+」= `git stash`
+  （不含未跟踪，与 VS Code 的 `Git: Stash` 一致），「⋯」里是「储藏（包含未跟踪）」与
+  「储藏（自定义说明…）」；每条储藏自己的「⋯」直接给「应用（保留）/ 弹出（应用并删除）/ 删除」。
+  以前是二级菜单里塞前 10 条，条目一多就看不全。
+- **点一条储藏就地展开它的文件清单**（状态字母 + 文件名 + 增删行数），点文件开 diff —— 与 VS Code
+  的 `View Stash` / 点开储藏节点一致。`workspaceGit:stashFiles` 解析 selector（只认 `stash@{n}`）
+  成提交，再复用 `show_commit`；**每个文件自带 `baseOid` / `headOid`**，因为它必须是逐文件给的：
+  - 普通改动：`base` = 储藏提交的第一父，`head` = 储藏提交；
+  - `git stash -u` 收进去的未跟踪文件不在储藏提交的树里，而在第三父 `stash@{n}^3`（base 就是储藏提交），
+    用一对全局 oid 去读只会两侧都空，页面就会假报「内容相同」。
+  前端把这两个十六进制 oid 当 `oldOid/newOid` 交给现有 diff 通道（审阅面板开右栏内联 diff，
+  代码窗开 diff 标签）。
+- 差异标签的 `relative` 由打开方直接带过去（`toOpenDiffTab({ relative })`），不再从
+  `workspaceRoot` 反推：多根时 `workspaceRoot` 未必是仓库根，反推会退化成文件名，
+  读树两侧都空 —— 同样是「明明有改动却显示内容相同」。真的两侧都读空而 `numstat` 说有改动时，
+  `plan_diff` 会用 `git show <oid>:<path>` 再读一次，仍读不到就报「读不到 … 在这一对版本里的内容」，
+  不再把失败说成「没有差异」。
+- 位置：审阅面板放在改动下面（`aside-review-list.tsx`），代码窗放在「更改」栏底部
+  （`views/code/workspace/scm/surface.tsx`）—— 两边同一份组件，只是数据源不同。
+- 默认 `git stash` 只收已跟踪改动；`git stash --staged` 还没有后端参数，需要时再补
+  （Rust 侧 `workspaceGit:stashPush` 目前只认 `message` / `isIncludeUntracked`）。
+
+## 变基不再弹对话框（2026-12-10）
+
+以前「变基到…」要填一个表单（目标分支 + autostash 开关）。VS Code 里对应的
+`Git: Rebase Branch...` 是 quick pick，而最常见的「跟上游对齐」根本不用选目标。现在：
+
+- 「⋯」里是直接的 **变基到上游**（`git rebase --autostash`，目标 `@{u}`），没有上游时禁用并在
+  `title` 里说明原因；冲突后照旧由顶部「继续 / 中止」条接管（菜单里也有同样两项）。
+- 自定义目标的入口先去掉（`rebase-dialog.tsx` 已删除）；要恢复的话应当做成 quick pick，
+  不要退回「表单 + 确定」。
+
 ## 复用源码管理组件
 
 审阅不复制一套 UI，直接复用代码窗的 props 驱动组件：

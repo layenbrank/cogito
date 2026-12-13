@@ -62,14 +62,19 @@ ShellFrame（窗口壳常驻）+ useShellSurface（本页申报槽）
 
 | 层   | 落点                                                                                                                                  | 作用                                                                                                   |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| 加固 | `views/workspace/overlay/file-tree.ts` 结构共享、`file-tree-item.tsx` memo 只比自身展开态、`CollapsibleContent` 的 `disableAnimation` | 刷新只克隆 root→target 路径；折叠真的发生时只丢该子树                                                  |
+| 加固 | `views/workspace/overlay/file-tree.ts` 结构共享、`file-tree-item.tsx` memo 只比自身展开态                                                 | 刷新只克隆 root→target 路径；折叠真的发生时只丢该子树                                                  |
 | 封顶 | `views/code/lib/paging.ts`（`EXPLORER_PAGE_SIZE = 200`）、`file-tree.ts` 的 `scheduleChunkedChildren`（每帧 50）                      | 首屏 200 条，其余点「显示更多」续读，避免一次铺死                                                      |
 | 根治 | `views/code/workspace/overlay/explorer-rows.ts` + `explorer-flat-list.tsx`                                                            | 可见行压成一维数组，固定行高 `EXPLORER_ROW_HEIGHT = 28` + 上下 spacer 窗口渲染，DOM 只保留视口内几十行 |
 
 取舍与约束：
 
 - **不引入** `@tanstack/react-virtual`：行等高（`h-7` + `truncate`），手写窗口化足够，避免为树再加依赖。
-- 树**不做**高度过渡动画（保留 chevron 旋转），对齐 VS Code；`Collapsible` 其他使用方不受影响。
+- 展开 / 收起在两个列表里是同一套观感：200ms `grid-template-rows` 过渡 + `cubic-bezier(0.45,0,0.25,1)`
+  （起步不抢跑，easeOutQuint 那种「先弹开再慢挪」会看着像闪一下）。递归树 `FileTreeItem`
+  （右栏文件树 / 知识库导航）在每个目录下包一层动画块；资源管理器的**扁平虚拟行**不能改行高，
+  于是把「新增 / 删除的那一段连续行」就地包成动画块（`explorer-flat-list.tsx` 的 `explorer-grow`，
+  删除时旧行先留在 DOM 里播完再丢），下面的行跟着被推开 / 收拢。行数 > 60、或动画块不在视口内
+  （面包屑定位会一次性展开远处目录，把窗口拉过去等于铺几千行）时直接瞬时切换。
 - `node_modules` **保持可见**（只封顶 + 虚拟化，不做 `files.exclude`），搜索排除由后端 `SKIP_DIRS` 负责。
 - 折叠即失效：折叠时丢弃该目录 children 缓存与子孙展开态，避免「已展开但无子节点」的脏 key；代价是反复折叠/展开会重读盘。
 - 文件变更监听已从 `plugin-fs` 递归 watch 换到 Rust `workspaceFiles:watch`（`notify` + 300ms 合批 + 就地丢弃 `node_modules`/`.git`/`.pnpm`/`dist`），只回受影响的相对目录（上限 8，超出则整树刷新）。

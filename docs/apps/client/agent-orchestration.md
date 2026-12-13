@@ -50,7 +50,7 @@ P5 逐项对照了被删掉的 `acp/session.ts`（2400+ 行），每项只有两
 | 每轮系统提示 | ✅ 已实现 | `_goose/unstable/session/system-prompt/set`（`append` + `key=cogito`），由 agentd 在会话建好后写 |
 | 设置面（extensions/providers/diagnostics/defaults） | ✅ 已实现 | `/goose/{providers,extensions,diagnostics,defaults,sessions}` 透传 |
 | MCP 工具面 | ✅ 已实现 | 由**会话创建方**（前端）在 `session/new` 时给出，agentd 只落进 state |
-| 子代理（`subagent` 工具） | ✅ 已实现 | 调度侧在渲染进程（`agent://subagent-spawn` → `acp/subagent.ts`），子任务走 `port/session.ts` 的 `runThreadPrompt`（R2 起内部就是共享的 `runTurn`），只换传输不改职责 |
+| 子代理（`subagent` 工具） | ✅ 已实现 | 调度侧在渲染进程（`agent://subagent-spawn` → `acp/subagent.ts`），子任务走 `port/session.ts` 的 `runThreadPrompt`（R2 起内部就是共享的 `runTurn`），只换传输不改职责。子会话写 `origin='subagent'` + `parentID`，**不进会话列表**（只在父对话子任务卡片里只读查看） |
 | goal 目标模式 | ⏳ 迁移中 | 状态机与驱动循环已在 agentd（`apps/agentd/src/goal/`，ADR [`agent-goal-mode.md`](../../decisions/agent-goal-mode.md)）；渲染侧 `goal-run.ts` 尚未删除，`cogito_goal_update` 已能写 agentd 的真源 |
 | 取消 / 停止按钮 | ✅ 已实现 | `POST /threads/:id/cancel` → ACP `session/cancel` → abort 图 |
 

@@ -6,8 +6,10 @@
   - `apps/client/src-tauri/crates/core/src/tools/workspace.rs`（路径规范化、越界报错、`cwd` 收敛）
   - `apps/client/src-tauri/crates/core/src/tools/code.rs`（同一套路径规范化）
   - `apps/client/src-tauri/src/bridge/app_tools.rs`（`summaryTruncated` 透出）
-  - `apps/client/src/features/agent/acp/subagent.ts`（provider 继承、空壳会话回收、审批策略）
+  - `apps/client/src/features/agent/acp/subagent.ts`（provider 继承、空壳会话回收、审批策略、`origin/parentID`）
   - `apps/client/src/features/agent/model/{prompts,prompt-context}.ts`（能力边界与白名单进提示）
+  - `apps/client/src/features/agent/session-list.ts`（会话列表口径：子会话不进列表）
+  - `apps/client/src-tauri/crates/database/src/entity/agent_session.rs` + `migrations/agent_session_schema.rs`（`origin` / `parentID` 补列）
 - 关联：[agent-edit-reliability.md](./agent-edit-reliability.md)、[agent-task-state.md](./agent-task-state.md)
 
 ## 1. 背景：两次真机对照实验
@@ -89,8 +91,30 @@
 当完整结论。`settle` 现在记 `summaryTruncated`，`wait` / `result` 回执带出来并附一句
 「完整产物让它写进文件再回传路径」。
 
-## 3. 已知欠账（未在本次实现）
+### 2.6 子会话不进会话列表（2026-12-11）
 
+子会话有自己的 transcript 与 ACP 绑定，但它是一次派生的内部工作区，**不是用户开的会话**。
+四家同类产品的口径完全一致，照抄即可：
+
+| 产品 | 子代理存哪 | 进会话列表 / resume？ |
+| --- | --- | --- |
+| VS Code Copilot | 父 session 内的另一种 chat（`chatResource`） | 否 —— 文档原话：Sessions 视图「doesn't list subagent chats in that hierarchy」 |
+| Codex | 独立 rollout 文件 | 否 —— 可列来源硬编码 `Cli/VSCode/Custom`，`SubAgent` 不在内 |
+| Claude Code | `<sessionId>/subagents/agent-*.jsonl` | 否 —— picker 只枚举顶层 `*.jsonl`，`listSessions` 不返回子文件 |
+| Cursor | 独立子 composer + 自己的 `store.db` | 否 —— `composerHeaders.isSubagent` 为真即从顶层列表消失 |
+
+落地方式：
+
+- `agent_session` 增 `origin`（`main` / `subagent`，老行回填 `main`）与 `parentID`；
+  补列走 `agent_session_schema::column_patches()`，不升迁移版本；
+- 会话列表口径收敛到 `features/agent/session-list.ts`（`isListedSession`）：左栏、会话搜索、
+  命令面板、任务的「固定对话」选择器、启动时的「回到在跑的会话」共用它；
+- 子会话仍然**可查看**：父对话的子任务卡片 →「打开子会话」（只读视图）+ 顶部
+  「返回父会话」—— 导航根永远是父对话；
+- 不在 `findThreads()` 里过滤：`switchToThread` 依赖线程在 `threadIds` 里，藏在视图层
+  既能做到「列表里没有」，又不用给子会话另写一套只读渲染。
+
+## 3. 已知欠账（未在本次实现）
 1. ~~父会话代审批~~ **已实现（2026-12-10 第二轮）**：见 2.1。剩下的扩项是「允许并记住」
    （一次授权覆盖后续同类调用），需要把 grant 记在父会话上，属于策略层的一部分。
 2. **delegate 的 resume**：当前失败即终态，任务板在进程重启后清空（`wait` 的 hint 已如实
@@ -99,6 +123,9 @@
    的容错，或者干脆让它把产物写进文件、只回传路径。
 4. **上下文隔离**：子任务看不到父对话，路径 / 命令 / 验收标准必须在 `prompt` 里写全；
    「同文件并行改」一定冲突，分区只能由父会话负责。
+5. **历史子会话**：补 `origin` 之前创建的子会话没有来源标记（老行回填 `main`），
+   仍会出现在列表里。它们与用户会话在库里无法区分（标题 = 子任务名、没有父指针），
+   只能手工删除 —— 这也是「补列回填 `main`」而不是猜一个来源的原因。
 
 ## 4. 验证
 

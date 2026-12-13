@@ -388,7 +388,7 @@ Agent 的**沙箱边界**：工作区（可挂多个源文件夹，其一为 pri
 | 用途     | 请求                                                    | 说明                                                                                           |
 | -------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | 对话     | `POST ${VITE_COGITO}/gateway/chat/completions`（SSE） | body `{ model, stream: true, messages, tools?, ... }`；`tools` / `system` 由网关原样透传给上游 |
-| 模型目录 | `GET ${VITE_COGITO}/gateway/models`                   | 信封 `data: ModelR[]`；只列 `enabled` 且当前角色允许的模型                                     |
+| 模型目录 | `GET ${VITE_COGITO}/gateway/models`                   | 信封 `data: ModelR[]`；只列 `enabled`、未归档、未过期且当前角色允许的模型                     |
 
 `VITE_COGITO` 含版本前缀（如 `http://127.0.0.1:3000/api/v1`），网关根地址由 `findGatewayBaseURL()` 在其后补 `/gateway`。
 
