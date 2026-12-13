@@ -21,6 +21,7 @@ x-cogito-env: &cogito-env
   COGITO__SERVER__PORT: '3000'
   COGITO__DATABASE__URL: postgres://machenike:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必填，见 .env.production.example}@postgres:5432/cogito-service
   COGITO__REDIS__URL: redis://redis:6379
+  COGITO__UPLOAD__CAS_DIR: /app/cas
   COGITO__AUTH__CAPTCHA__BASE_URL: http://gocaptcha:8080
   COGITO__COMPUTE__BASE_URL: http://compute:8081
   COGITO__COMPUTE__TOKEN: ${COMPUTE_INTERNAL_TOKEN:?COMPUTE_INTERNAL_TOKEN 必填，见 .env.production.example}
@@ -114,6 +115,9 @@ services:
       <<: *cogito-env
     ports:
       - '${COGITO_API_PORT:-3000}:3000'
+    # 资产字节落在 CAS 目录：必须持久化，否则重建容器后库里全是打不开的空壳资产
+    volumes:
+      - cogito-cas:/app/cas
     depends_on:
       postgres:
         condition: service_healthy
@@ -137,6 +141,8 @@ services:
     command: ['./worker']
     environment:
       <<: *cogito-env
+    volumes:
+      - cogito-cas:/app/cas
     depends_on:
       postgres:
         condition: service_healthy
@@ -150,6 +156,8 @@ services:
     command: ['./orchestrator']
     environment:
       <<: *cogito-env
+    volumes:
+      - cogito-cas:/app/cas
     depends_on:
       postgres:
         condition: service_healthy
@@ -211,3 +219,4 @@ services:
 
 volumes:
   agentd-data:
+  cogito-cas:

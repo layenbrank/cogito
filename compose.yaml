@@ -26,6 +26,7 @@ x-cogito-env: &cogito-env
   COGITO__SERVER__PORT: '3000'
   COGITO__DATABASE__URL: postgres://machenike:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必填，见 .env.example}@postgres:5432/cogito-service
   COGITO__REDIS__URL: redis://redis:6379
+  COGITO__UPLOAD__CAS_DIR: /app/cas
   COGITO__AUTH__CAPTCHA__BASE_URL: http://gocaptcha:8080
   COGITO__COMPUTE__BASE_URL: http://compute:8081
   COGITO__COMPUTE__TOKEN: ${COMPUTE_INTERNAL_TOKEN:?COMPUTE_INTERNAL_TOKEN 必填，见 .env.example}
@@ -128,6 +129,10 @@ services:
       <<: *cogito-env
     ports:
       - '3000:3000'
+    # 上传资产的**字节**在 CAS 目录里，元数据在 Postgres。不挂卷的话，重建容器
+    # （改代码后 `up -d --build` 就是重建）会让库里的资产行全部变成打不开的空壳。
+    volumes:
+      - cogito-cas:/app/cas
     depends_on:
       postgres:
         condition: service_healthy
@@ -151,6 +156,8 @@ services:
     command: ['./worker']
     environment:
       <<: *cogito-env
+    volumes:
+      - cogito-cas:/app/cas
     depends_on:
       postgres:
         condition: service_healthy
@@ -164,6 +171,8 @@ services:
     command: ['./orchestrator']
     environment:
       <<: *cogito-env
+    volumes:
+      - cogito-cas:/app/cas
     depends_on:
       postgres:
         condition: service_healthy
@@ -238,3 +247,4 @@ services:
 
 volumes:
   agentd-data:
+  cogito-cas:

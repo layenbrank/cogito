@@ -155,6 +155,11 @@ agent:
     - asset_read
     - memory_recall
 
+# 上传资产的**字节**存这里（元数据在 Postgres）。容器部署必须给这个目录挂持久卷，
+# 否则重建容器就只剩「行说已完成、字节已丢」的空壳资产（头像、附件全部打不开）。
+upload:
+  cas_dir: cas
+
 aliyun:
   # 出站凭据（短信 / 邮件 / OSS 共用）。本地留空：`auth.otp.mock` 打开时不会真的发出去。
   access_key_id: ""

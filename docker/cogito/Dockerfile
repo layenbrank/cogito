@@ -76,7 +76,11 @@ COPY config.yaml config.development.yaml config.production.yaml /app/
 # bootstrap/static_assets.rs 用 actix_files 把 `guide` 挂到 /guide，它在构造时就要求这个相对路径是
 # 目录，不存在会按 ERROR 打日志（看起来像启动失败，其实不是）。放一个空目录：既不报错，也不把
 # 仓库里的 guide/*.md 打进镜像（内部文档不随镜像分发）。
-RUN mkdir -p /app/logs /app/guide && chown -R app:app /app
+#
+# `cas` 是上传资产的字节落点（见 config.yaml 的 upload.cas_dir）。必须在这里建好并归 app 所有：
+# compose 往这个空目录上挂的是**命名卷**，卷的属主取自镜像里的目录，镜像里没有就会是 root:root，
+# 于是以 app 身份运行的服务进程一个字节也写不进去。
+RUN mkdir -p /app/logs /app/guide /app/cas && chown -R app:app /app
 USER app
 
 EXPOSE 3000
