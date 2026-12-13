@@ -20,7 +20,7 @@ use std::time::Instant;
 use actix_web::web::Bytes;
 use authz::{Action, Permission, Resource};
 use chrono::{DateTime, FixedOffset, Utc};
-use entity::{gateway_audit, gateway_model, gateway_provider, gateway_usage, tenant};
+use entity::{gateway_audit, gateway_model, gateway_provider, gateway_usage};
 use futures::{Stream, StreamExt};
 use gateway::catalog::{
     AUTO_MODEL_NAME, CatalogError, ModelCapability, normalize_capabilities,
@@ -32,10 +32,7 @@ use gateway::lookup::{
 use gateway::persistence::{UsageInput, record_audit, record_usage};
 use gateway::usage::TokenUsage;
 use identity::{Principal, TenantId, UserId};
-use sea_orm::{
-    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect,
-};
+use sea_orm::{DatabaseTransaction, EntityTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -603,11 +600,11 @@ impl GatewayService {
             None => ("MODEL".to_string(), None),
         };
         let tenant_type = match tenant_id {
-            Some(tid) => tenant::Entity::find_by_id(tid)
-                .one(tx)
+            Some(tid) => identity::tenant::find(tx, identity::TenantId::from_uuid(tid))
                 .await
-                .map_err(db_err)?
-                .map(|row| row.tenant_type),
+                .ok()
+                .flatten()
+                .map(|row| row.tenant_type().as_str().to_string()),
             None => None,
         };
 
@@ -906,47 +903,22 @@ impl GatewayService {
     ) -> Result<(Vec<UsageR>, u64), GatewayError> {
         let size = req.size.unwrap_or(50).clamp(1, 200);
         let page = req.page.unwrap_or(1).max(1);
-
-        let mut query = gateway_usage::Entity::find();
-        if let Some(tid) = req.tenant_id.as_deref()
-            && let Ok(id) = Uuid::parse_str(tid)
-        {
-            query = query.filter(gateway_usage::Column::TenantId.eq(Some(id)));
-        }
-        if let Some(mid) = req.model_id.as_deref()
-            && let Ok(id) = Uuid::parse_str(mid)
-        {
-            query = query.filter(gateway_usage::Column::ModelId.eq(id));
-        }
-        if let Some(from) = req.from {
-            query = query.filter(
-                gateway_usage::Column::CreatedAt.gte(
-                    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(from)
-                        .map(|t| t.fixed_offset())
-                        .unwrap_or(Utc::now().fixed_offset()),
-                ),
-            );
-        }
-        if let Some(to) = req.to {
-            query = query.filter(
-                gateway_usage::Column::CreatedAt.lte(
-                    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(to)
-                        .map(|t| t.fixed_offset())
-                        .unwrap_or(Utc::now().fixed_offset()),
-                ),
-            );
-        }
-
-        let count = query.clone().count(scope.tx()).await.map_err(db_err)?;
-        // 对外 page 从 1 起（与 Paginated::new 的 next/prev 语义一致），sea-orm 从 0 起
-        let items = query
-            .order_by_desc(gateway_usage::Column::CreatedAt)
-            .paginate(scope.tx(), size as u64)
-            .fetch_page((page as u64).saturating_sub(1))
+        let query = gateway::admin::UsageQuery {
+            tenant_id: req
+                .tenant_id
+                .as_deref()
+                .and_then(|tid| Uuid::parse_str(tid).ok()),
+            model_id: req
+                .model_id
+                .as_deref()
+                .and_then(|mid| Uuid::parse_str(mid).ok()),
+            from: req.from.map(millis_or_now),
+            to: req.to.map(millis_or_now),
+        };
+        let (items, total) = gateway::admin::list_usage(scope.tx(), &query, page, size)
             .await
             .map_err(db_err)?;
-
-        Ok((items.into_iter().map(usage_to_r).collect(), count))
+        Ok((items.into_iter().map(usage_to_r).collect(), total))
     }
 
     /// 审计日志分页（可选按租户/操作者/动作/时间过滤）。
@@ -1006,28 +978,6 @@ fn require_audit_read(ctx: &TenantCtx) -> Result<(), GatewayError> {
         .map_err(|_| GatewayError::Forbidden)
 }
 
-/// 审计行收窄条件：**不含可见性**——看得到哪些行完全由作用域的行级策略决定。
-fn audit_query(filter: &AuditFilter) -> sea_orm::Select<gateway_audit::Entity> {
-    let mut query = gateway_audit::Entity::find();
-    if let Some(tenant_id) = filter.tenant_id {
-        // `tenantID` 可空，平台面按租户收窄时**不**包含无租户归属的行
-        query = query.filter(gateway_audit::Column::TenantId.eq(Some(tenant_id)));
-    }
-    if let Some(actor) = filter.actor {
-        query = query.filter(gateway_audit::Column::Actor.eq(actor));
-    }
-    if let Some(action) = filter.action.as_deref() {
-        query = query.filter(gateway_audit::Column::Action.eq(action));
-    }
-    if let Some(from) = filter.from {
-        query = query.filter(gateway_audit::Column::CreatedAt.gte(from));
-    }
-    if let Some(to) = filter.to {
-        query = query.filter(gateway_audit::Column::CreatedAt.lte(to));
-    }
-    query
-}
-
 /// 审计列表：列表与导出共用同一段查询，差别只在分页/取行。
 async fn audit_list(
     tx: &DatabaseTransaction,
@@ -1035,17 +985,11 @@ async fn audit_list(
     page: u32,
     size: u32,
 ) -> Result<(Vec<AuditR>, u64), GatewayError> {
-    let size = size.clamp(1, 200);
-    let page = page.max(1);
-    let count = audit_query(filter).count(tx).await.map_err(db_err)?;
-    // 对外 page 从 1 起（与 Paginated::new 的 next/prev 语义一致），sea-orm 从 0 起
-    let items = audit_query(filter)
-        .order_by_desc(gateway_audit::Column::CreatedAt)
-        .paginate(tx, size as u64)
-        .fetch_page((page as u64).saturating_sub(1))
+    let query = audit_query_of(filter);
+    let (rows, total) = gateway::admin::list_audit(tx, &query, page, size)
         .await
         .map_err(db_err)?;
-    Ok((items.into_iter().map(audit_to_r).collect(), count))
+    Ok((rows.into_iter().map(audit_to_r).collect(), total))
 }
 
 /// 审计导出：补齐默认时间窗口 → 多取一行探边界 → 截断到上限。
@@ -1056,12 +1000,10 @@ async fn audit_export(
     filter: AuditFilter,
 ) -> Result<AuditExport, GatewayError> {
     let filter = filter.with_default_window();
-    let rows = audit_query(&filter)
-        .order_by_desc(gateway_audit::Column::CreatedAt)
-        .limit(AUDIT_EXPORT_MAX_ROWS + 1)
-        .all(tx)
-        .await
-        .map_err(db_err)?;
+    let rows =
+        gateway::admin::list_audit_desc(tx, &audit_query_of(&filter), AUDIT_EXPORT_MAX_ROWS + 1)
+            .await
+            .map_err(db_err)?;
     let (rows, truncated) = cap_rows(rows, AUDIT_EXPORT_MAX_ROWS as usize);
     Ok(AuditExport {
         rows: rows.into_iter().map(audit_to_r).collect(),
@@ -1072,6 +1014,24 @@ async fn audit_export(
             .unwrap_or_default(),
         to: filter.to.map(|t| t.timestamp_millis()).unwrap_or_default(),
     })
+}
+
+/// 契约里的审计过滤条件 → 能力 crate 的查询条件。
+fn audit_query_of(filter: &AuditFilter) -> gateway::admin::AuditQuery {
+    gateway::admin::AuditQuery {
+        tenant_id: filter.tenant_id,
+        actor: filter.actor,
+        action: filter.action.clone(),
+        from: filter.from,
+        to: filter.to,
+    }
+}
+
+/// 毫秒时间戳 → 带时区时刻；非法值退到「现在」（查询是排查入口，宽容优先）。
+fn millis_or_now(millis: i64) -> chrono::DateTime<chrono::FixedOffset> {
+    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(millis)
+        .map(|t| t.fixed_offset())
+        .unwrap_or_else(|| Utc::now().fixed_offset())
 }
 
 /// 按硬上限截断：「多取一行」是探边界的手段，截断前先判断再丢尾，

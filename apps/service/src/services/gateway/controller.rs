@@ -8,10 +8,9 @@
 use std::sync::Arc;
 
 use actix_web::{HttpRequest, HttpResponse, Result, web};
-use entity::tenant;
 use gateway::catalog::ModelCapability;
 use identity::{Principal, TenantId};
-use sea_orm::{DatabaseTransaction, EntityTrait};
+use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use crate::clients::redis::RedisPool;
@@ -223,9 +222,7 @@ impl GatewayController {
             Audience::Embeddings | Audience::Chat | Audience::AssetContent => None,
         };
         let scope = TenantScope::open(&db, tenant_id).await.map_err(db_error)?;
-        let known = tenant::Entity::find_by_id(tenant_id.as_uuid())
-            .one(scope.tx())
-            .await;
+        let known = identity::tenant::find(scope.tx(), tenant_id).await;
         // 资产存在性检查复用读内容时的同一处判定，两处口径不会漂移。
         let readable = match (known.as_ref(), asset_id.as_deref()) {
             (Ok(Some(_)), Some(asset_id)) if audience == Audience::AssetContent => {
@@ -250,7 +247,7 @@ impl GatewayController {
         match known {
             Ok(Some(_)) => {}
             Ok(None) => return Exception::not_found("租户不存在").transform(),
-            Err(err) => return db_error(err).transform(),
+            Err(err) => return db_error(err.into_db()).transform(),
         }
         if let Some(Err(err)) = readable {
             return Exception::from(err).transform();

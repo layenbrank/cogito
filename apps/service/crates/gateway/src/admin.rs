@@ -8,9 +8,10 @@
 //! - 唯一冲突的语义（「模型已存在」）由调用方判定，本模块只把 [`DbErr`] 原样上抛。
 
 use chrono::{DateTime, FixedOffset, Utc};
-use entity::{gateway_model, gateway_provider};
+use entity::{gateway_audit, gateway_model, gateway_provider, gateway_usage};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, Select, Set,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -266,4 +267,121 @@ pub async fn delete_platform_model<C: ConnectionTrait>(conn: &C, id: Uuid) -> Re
         .exec(conn)
         .await
         .map(|result| result.rows_affected)
+}
+
+// ---------------------------------------------------------------- 用量查询
+
+/// 用量明细的收窄条件（全部可选；缺省 = 不按该列过滤）。
+#[derive(Debug, Clone, Default)]
+pub struct UsageQuery {
+    pub tenant_id: Option<Uuid>,
+    pub model_id: Option<Uuid>,
+    pub from: Option<DateTime<FixedOffset>>,
+    pub to: Option<DateTime<FixedOffset>>,
+}
+
+/// 用量分页；返回本页行与总数（`page` 从 1 起，与 `Paginated` 的 next/prev 语义一致）。
+///
+/// # Errors
+/// 数据库读取失败。
+pub async fn list_usage<C: ConnectionTrait>(
+    conn: &C,
+    query: &UsageQuery,
+    page: u32,
+    size: u32,
+) -> Result<(Vec<gateway_usage::Model>, u64), DbErr> {
+    let size = size.clamp(1, 200);
+    let page = page.max(1);
+
+    let mut select = gateway_usage::Entity::find();
+    if let Some(tenant_id) = query.tenant_id {
+        select = select.filter(gateway_usage::Column::TenantId.eq(Some(tenant_id)));
+    }
+    if let Some(model_id) = query.model_id {
+        select = select.filter(gateway_usage::Column::ModelId.eq(model_id));
+    }
+    if let Some(from) = query.from {
+        select = select.filter(gateway_usage::Column::CreatedAt.gte(from));
+    }
+    if let Some(to) = query.to {
+        select = select.filter(gateway_usage::Column::CreatedAt.lte(to));
+    }
+
+    let total = select.clone().count(conn).await?;
+    let items = select
+        .order_by_desc(gateway_usage::Column::CreatedAt)
+        .paginate(conn, size as u64)
+        .fetch_page((page as u64).saturating_sub(1))
+        .await?;
+    Ok((items, total))
+}
+
+// ---------------------------------------------------------------- 审计查询
+
+/// 审计行的收窄条件；**不含可见性**——看得到哪些行完全由作用域的行级策略决定。
+#[derive(Debug, Clone, Default)]
+pub struct AuditQuery {
+    /// 平台面的租户收窄（`tenantID` 可空，按租户收窄时**不**包含无租户归属的行）
+    pub tenant_id: Option<Uuid>,
+    pub actor: Option<Uuid>,
+    pub action: Option<String>,
+    pub from: Option<DateTime<FixedOffset>>,
+    pub to: Option<DateTime<FixedOffset>>,
+}
+
+fn audit_select(query: &AuditQuery) -> Select<gateway_audit::Entity> {
+    let mut select = gateway_audit::Entity::find();
+    if let Some(tenant_id) = query.tenant_id {
+        select = select.filter(gateway_audit::Column::TenantId.eq(Some(tenant_id)));
+    }
+    if let Some(actor) = query.actor {
+        select = select.filter(gateway_audit::Column::Actor.eq(actor));
+    }
+    if let Some(action) = query.action.as_deref() {
+        select = select.filter(gateway_audit::Column::Action.eq(action));
+    }
+    if let Some(from) = query.from {
+        select = select.filter(gateway_audit::Column::CreatedAt.gte(from));
+    }
+    if let Some(to) = query.to {
+        select = select.filter(gateway_audit::Column::CreatedAt.lte(to));
+    }
+    select
+}
+
+/// 审计分页；返回本页行与总数。
+///
+/// # Errors
+/// 数据库读取失败。
+pub async fn list_audit<C: ConnectionTrait>(
+    conn: &C,
+    query: &AuditQuery,
+    page: u32,
+    size: u32,
+) -> Result<(Vec<gateway_audit::Model>, u64), DbErr> {
+    let size = size.clamp(1, 200);
+    let page = page.max(1);
+    let total = audit_select(query).count(conn).await?;
+    let items = audit_select(query)
+        .order_by_desc(gateway_audit::Column::CreatedAt)
+        .paginate(conn, size as u64)
+        .fetch_page((page as u64).saturating_sub(1))
+        .await?;
+    Ok((items, total))
+}
+
+/// 审计导出取样：按时间倒序取最多 `limit` 行（调用方传「上限 + 1」以便探边界）。
+///
+/// # Errors
+/// 数据库读取失败。
+pub async fn list_audit_desc<C: ConnectionTrait>(
+    conn: &C,
+    query: &AuditQuery,
+    limit: u64,
+) -> Result<Vec<gateway_audit::Model>, DbErr> {
+    audit_select(query)
+        .order_by_desc(gateway_audit::Column::CreatedAt)
+        .limit(limit)
+        .all(conn)
+        .await
 }
