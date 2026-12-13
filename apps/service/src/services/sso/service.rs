@@ -1,13 +1,10 @@
 use chrono::Utc;
-use entity::{auth, sso_connection, tenant_member};
+use entity::{auth, sso_connection};
 use fred::interfaces::KeysInterface;
 use fred::prelude::*;
-use identity::{AccountStatus, PlatformRole, TenantId, TenantRole};
+use identity::{PlatformRole, TenantId};
 use reqwest::Client;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
-    Set,
-};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, EntityTrait, Set};
 use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
@@ -503,11 +500,9 @@ async fn upsert_user(
 ) -> Result<(auth::Model, bool), SsoError> {
     if let Some(email) = email.filter(|e| !e.trim().is_empty()) {
         let lower = email.trim().to_ascii_lowercase();
-        let existing = auth::Entity::find()
-            .filter(auth::Column::Email.eq(lower.clone()))
-            .one(tx)
+        let existing = identity::persistence::find_row_by_email(tx, &lower)
             .await
-            .map_err(db_err)?;
+            .map_err(persist_err)?;
         if let Some(user) = existing {
             return Ok((user, false));
         }
@@ -518,38 +513,26 @@ async fn upsert_user(
             &config.encryption(),
             config.aes_key(),
         )?;
-        let now = Utc::now().fixed_offset();
-        let user = auth::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            username: Set(username),
-            password: Set(password),
-            email: Set(Some(lower)),
-            phone: Set(None),
-            age: Set(None),
-            gender: Set(None),
-            birthday: Set(None),
-            avatar: Set(None),
-            role: Set(PlatformRole::User.as_str().to_string()),
-            status: Set(AccountStatus::Active.as_str().to_string()),
-            archived_at: Set(None),
-            created_at: Set(now),
-            creator: Set(None),
-            updated_at: Set(now),
-            updater: Set(None),
-            expires_at: Set(None),
-        }
-        .insert(tx)
+        let user = identity::persistence::insert_account(
+            tx,
+            identity::persistence::NewAccount {
+                username,
+                password,
+                email: Some(lower),
+                phone: None,
+                role: PlatformRole::User,
+            },
+        )
         .await
-        .map_err(db_err)?;
+        .map_err(persist_err)?;
         return Ok((user, true));
     }
 
     // 无邮箱：用 sub 生成用户名
     let username = format!("sso_{sub}");
-    if let Some(user) = auth::Entity::find_by_username(&username)
-        .one(tx)
+    if let Some(user) = identity::persistence::find_row_by_username(tx, &username)
         .await
-        .map_err(db_err)?
+        .map_err(persist_err)?
     {
         return Ok((user, false));
     }
@@ -559,74 +542,34 @@ async fn upsert_user(
         &config.encryption(),
         config.aes_key(),
     )?;
-    let now = Utc::now().fixed_offset();
-    let user = auth::ActiveModel {
-        id: Set(Uuid::new_v4()),
-        username: Set(username),
-        password: Set(password),
-        email: Set(None),
-        phone: Set(None),
-        age: Set(None),
-        gender: Set(None),
-        birthday: Set(None),
-        avatar: Set(None),
-        role: Set(PlatformRole::User.as_str().to_string()),
-        status: Set(AccountStatus::Active.as_str().to_string()),
-        archived_at: Set(None),
-        created_at: Set(now),
-        creator: Set(None),
-        updated_at: Set(now),
-        updater: Set(None),
-        expires_at: Set(None),
-    }
-    .insert(tx)
+    let user = identity::persistence::insert_account(
+        tx,
+        identity::persistence::NewAccount {
+            username,
+            password,
+            email: None,
+            phone: None,
+            role: PlatformRole::User,
+        },
+    )
     .await
-    .map_err(db_err)?;
+    .map_err(persist_err)?;
     Ok((user, true))
 }
 
+/// 把账号接进租户：已是成员就跳过，否则由 identity 决定角色（第一个成员是 OWNER）。
 async fn bind_membership(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
     user_id: Uuid,
 ) -> Result<(), SsoError> {
-    let existing = tenant_member::Entity::find()
-        .filter(tenant_member::Column::TenantId.eq(tenant_id))
-        .filter(tenant_member::Column::UserId.eq(user_id))
-        .one(tx)
-        .await
-        .map_err(db_err)?;
-    if existing.is_some() {
-        return Ok(());
-    }
-
-    let count = tenant_member::Entity::find()
-        .filter(tenant_member::Column::TenantId.eq(tenant_id))
-        .count(tx)
-        .await
-        .map_err(db_err)?;
-    let role = if count == 0 {
-        TenantRole::Owner
-    } else {
-        TenantRole::Member
-    };
-    let now = Utc::now().fixed_offset();
-    tenant_member::ActiveModel {
-        id: Set(Uuid::new_v4()),
-        tenant_id: Set(tenant_id),
-        user_id: Set(user_id),
-        role: Set(role.as_str().to_string()),
-        status: Set(AccountStatus::Active.as_str().to_string()),
-        archived_at: Set(None),
-        created_at: Set(now),
-        creator: Set(Some(user_id)),
-        updated_at: Set(now),
-        updater: Set(Some(user_id)),
-        expires_at: Set(None),
-    }
-    .insert(tx)
+    identity::tenant::bind_membership(
+        tx,
+        TenantId::from_uuid(tenant_id),
+        identity::UserId::from_uuid(user_id),
+    )
     .await
-    .map_err(db_err)?;
+    .map_err(persist_err)?;
     Ok(())
 }
 
@@ -664,6 +607,14 @@ fn parse_status(value: Option<&str>) -> Result<String, SsoError> {
 
 fn state_key(state: &str) -> String {
     format!("sso:state:{state}")
+}
+
+/// `identity::PersistError` → `SsoError`（数据库错误统一归类，其余保留描述）。
+fn persist_err(err: identity::PersistError) -> SsoError {
+    match err {
+        identity::PersistError::Db(db) => db_err(db),
+        other => SsoError::Db(other.to_string()),
+    }
 }
 
 fn db_err(err: sea_orm::DbErr) -> SsoError {

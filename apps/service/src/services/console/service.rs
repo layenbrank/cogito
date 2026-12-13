@@ -1,5 +1,5 @@
 use chrono::Utc;
-use entity::{agent_task, auth, console_preference, exception, rag_index_task, tenant};
+use entity::{agent_task, console_preference, exception, rag_index_task, tenant};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 use serde_json::Value;
 use uuid::Uuid;
@@ -31,8 +31,7 @@ pub struct ConsoleService;
 impl ConsoleService {
     pub async fn summary(scope: &PlatformScope) -> Result<SummaryR, ConsoleError> {
         let tx = scope.tx();
-        let users = auth::Entity::find()
-            .count(tx)
+        let users = identity::persistence::count_rows(tx)
             .await
             .map_err(|err| ConsoleError::Db(err.to_string()))?;
         let tenants = tenant::Entity::find()

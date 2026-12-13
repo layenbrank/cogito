@@ -511,6 +511,37 @@ pub async fn update_member<C: ConnectionTrait>(
     member_from_model(updated).map(Some)
 }
 
+/// 把账号接入租户（SSO 首次登录用）：已是成员就什么也不做，否则插入。
+///
+/// **第一个成员是 `OWNER`**，之后都是 `MEMBER` —— 租户不能没有所有者，
+/// 而 SSO 是「先有人登录、才有成员表」的唯一入口，这条规则只能在这里表达。
+///
+/// 返回是否新建了成员关系。
+///
+/// # Errors
+/// 数据库读写失败。
+pub async fn bind_membership<C: ConnectionTrait>(
+    conn: &C,
+    tenant: TenantId,
+    user: UserId,
+) -> Result<bool, PersistError> {
+    if find_member(conn, tenant, user).await?.is_some() {
+        return Ok(false);
+    }
+
+    let count = tenant_member::Entity::find()
+        .filter(tenant_member::Column::TenantId.eq(tenant.as_uuid()))
+        .count(conn)
+        .await?;
+    let role = if count == 0 {
+        TenantRole::Owner
+    } else {
+        TenantRole::Member
+    };
+    add_member(conn, tenant, user, role, user).await?;
+    Ok(true)
+}
+
 /// 移除成员关系；是否移除了返回布尔。
 pub async fn remove_member<C: ConnectionTrait>(
     conn: &C,

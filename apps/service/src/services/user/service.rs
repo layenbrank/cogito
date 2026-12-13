@@ -1,9 +1,8 @@
 use std::str::FromStr;
 
-use chrono::Utc;
 use entity::auth;
 use identity::{AccountStatus, PlatformRole};
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use sea_orm::Set;
 use uuid::Uuid;
 
 use crate::{
@@ -67,11 +66,11 @@ impl From<UserError> for Exception {
     }
 }
 
-fn map_db_err(err: sea_orm::DbErr) -> UserError {
-    if is_unique_violation(&err) {
-        UserError::UserAlreadyExists
-    } else {
-        UserError::DatabaseError(err.to_string())
+/// `identity::PersistError` → `UserError`：唯一约束按「账号已存在」归因。
+fn map_db_err(err: identity::PersistError) -> UserError {
+    match err {
+        identity::PersistError::Db(db) if is_unique_violation(&db) => UserError::UserAlreadyExists,
+        other => UserError::DatabaseError(other.to_string()),
     }
 }
 
@@ -90,8 +89,7 @@ impl UserService {
         config: &Configure,
         req: WriteP,
     ) -> Result<UserR, UserError> {
-        if auth::Entity::find_by_username(&req.username)
-            .one(db.raw())
+        if identity::persistence::find_row_by_username(db.raw(), &req.username)
             .await
             .map_err(|e| UserError::DatabaseError(e.to_string()))?
             .is_some()
@@ -105,27 +103,16 @@ impl UserService {
             Some(v) => PlatformRole::from_str(v)
                 .map_err(|_| UserError::InvalidParameter("角色无效，应为 USER 或 ADMIN".into()))?,
         };
-        let now = Utc::now().fixed_offset();
-        let user = auth::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            username: Set(req.username),
-            password: Set(password),
-            email: Set(None),
-            phone: Set(None),
-            age: Set(None),
-            gender: Set(None),
-            birthday: Set(None),
-            avatar: Set(None),
-            role: Set(role.as_str().to_string()),
-            status: Set(AccountStatus::Active.as_str().to_string()),
-            archived_at: Set(None),
-            created_at: Set(now),
-            creator: Set(None),
-            updated_at: Set(now),
-            updater: Set(None),
-            expires_at: Set(None),
-        }
-        .insert(db.raw())
+        let user = identity::persistence::insert_account(
+            db.raw(),
+            identity::persistence::NewAccount {
+                username: req.username,
+                password,
+                email: None,
+                phone: None,
+                role,
+            },
+        )
         .await
         .map_err(map_db_err)?;
 
@@ -144,8 +131,7 @@ impl UserService {
                 Ok(ReadR::One(UserR::from_parts(user, avatar)))
             }
             None => {
-                let users = auth::Entity::find()
-                    .all(db.raw())
+                let users = identity::persistence::list_rows(db.raw())
                     .await
                     .map_err(|e| UserError::DatabaseError(e.to_string()))?;
 
@@ -248,15 +234,15 @@ impl UserService {
             })?;
             active.status = Set(status.as_str().to_string());
         }
-        active.updated_at = Set(Utc::now().fixed_offset());
-
-        let updated = active.update(db.raw()).await.map_err(|err| {
-            if is_unique_violation(&err) {
-                UserError::Profile(ProfileError::PhoneTaken)
-            } else {
-                UserError::DatabaseError(err.to_string())
-            }
-        })?;
+        let updated = identity::persistence::save_account(db.raw(), active)
+            .await
+            .map_err(|err| {
+                if matches!(&err, identity::PersistError::Db(db) if is_unique_violation(db)) {
+                    UserError::Profile(ProfileError::PhoneTaken)
+                } else {
+                    UserError::DatabaseError(err.to_string())
+                }
+            })?;
 
         let avatar_model = load_avatar_of(db, user_id, updated.avatar).await?;
         Ok(UserR::from_parts(updated, avatar_model))
@@ -264,12 +250,11 @@ impl UserService {
 
     pub async fn to_remove(db: &Storage, id: &str) -> Result<(), UserError> {
         let id = Uuid::parse_str(id).map_err(|_| UserError::InvalidId)?;
-        let result = auth::Entity::delete_by_id(id)
-            .exec(db.raw())
+        let removed = identity::persistence::delete_account(db.raw(), id)
             .await
             .map_err(|e| UserError::DatabaseError(e.to_string()))?;
 
-        if result.rows_affected == 0 {
+        if !removed {
             return Err(UserError::UserNotFound);
         }
 
@@ -278,8 +263,7 @@ impl UserService {
 
     async fn find_model(db: &Storage, id: &str) -> Result<auth::Model, UserError> {
         let id = Uuid::parse_str(id).map_err(|_| UserError::InvalidId)?;
-        auth::Entity::find_by_id(id)
-            .one(db.raw())
+        identity::persistence::find_row(db.raw(), id)
             .await
             .map_err(|e| UserError::DatabaseError(e.to_string()))?
             .ok_or(UserError::UserNotFound)

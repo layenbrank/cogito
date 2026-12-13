@@ -55,14 +55,29 @@ const CATALOG_TABLES: [&str; 2] = ["gateway_model", "gateway_provider"];
 const TEXT_TENANT_TABLES: [&str; 1] = ["asset"];
 
 /// 带 `tenantID` 列、因此必须强制 RLS 的表（按 `relname` 排序）。
-const FORCED_RLS_TABLES: [&str; 10] = [
+///
+/// 这是一份**完整枚举**而不是白名单：新表只要带 `tenantID` 就必须出现在这里，
+/// 否则下面的元规则（「带 `tenantID` ⇒ 强制 RLS 且恰好一条策略」）会当场把它抓出来。
+/// 上一次漏更新的代价是：agent / chat / rag / dict 等表加进来后，这条断言一直红着，
+/// 谁新加一张表也就没人看得见了。
+const FORCED_RLS_TABLES: [&str; 20] = [
+    "agent_approval",
+    "agent_task",
     "asset",
+    "billing_price",
+    "chat_message",
+    "chat_session",
+    "chat_sync_batch",
+    "chat_usage",
+    "dict_tenant_item",
     "gateway_audit",
     "gateway_model",
     "gateway_provider",
     "gateway_usage",
     "outbox",
     "payment_order",
+    "rag_index_task",
+    "scheduled_job",
     "sso_connection",
     "subscription",
     "tenant_member",

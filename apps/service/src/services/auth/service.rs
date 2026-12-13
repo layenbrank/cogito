@@ -3,7 +3,7 @@ use std::str::FromStr;
 use chrono::{Datelike, Utc};
 use entity::{asset, auth};
 use identity::{AccountStatus, PlatformRole, UserId};
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set};
+use sea_orm::{DatabaseTransaction, Set};
 use uuid::Uuid;
 
 use crate::clients::redis::RedisPool;
@@ -179,11 +179,14 @@ impl From<AuthError> for Exception {
     }
 }
 
-fn map_db_err(err: sea_orm::DbErr) -> AuthError {
-    if is_unique_violation(&err) {
-        AuthError::UserAlreadyExists
-    } else {
-        AuthError::DatabaseError(err.to_string())
+/// `identity::PersistError` → `AuthError`。
+///
+/// 唯一约束仍按「账号已存在」归因（并发注册只有数据库能判定）；`Missing` 是写入前置条件
+/// 被破坏，属于内部不变量，这里不单独分型。
+fn persist_err(err: identity::PersistError) -> AuthError {
+    match err {
+        identity::PersistError::Db(db) if is_unique_violation(&db) => AuthError::UserAlreadyExists,
+        other => AuthError::DatabaseError(other.to_string()),
     }
 }
 
@@ -246,9 +249,7 @@ pub async fn phone_free(
     phone: &str,
     exclude_id: Option<Uuid>,
 ) -> Result<(), ProfileError> {
-    let existing = auth::Entity::find()
-        .filter(auth::Column::Phone.eq(phone))
-        .one(db.raw())
+    let existing = identity::persistence::find_row_by_phone(db.raw(), phone)
         .await
         .map_err(|e| ProfileError::Db(e.to_string()))?;
 
@@ -266,8 +267,7 @@ pub async fn username_free(
     username: &str,
     exclude_id: Option<Uuid>,
 ) -> Result<(), ProfileError> {
-    let existing = auth::Entity::find_by_username(username)
-        .one(db.raw())
+    let existing = identity::persistence::find_row_by_username(db.raw(), username)
         .await
         .map_err(|e| ProfileError::Db(e.to_string()))?;
 
@@ -453,10 +453,11 @@ impl AuthService {
             parse_password_identifier(req.username.as_deref(), req.channel, req.target.as_deref())?;
 
         let user = match mode {
-            PasswordIdentifier::Username(username) => auth::Entity::find_by_username(&username)
-                .one(db.raw())
-                .await
-                .map_err(|e| AuthError::DatabaseError(e.to_string()))?,
+            PasswordIdentifier::Username(username) => {
+                identity::persistence::find_row_by_username(db.raw(), &username)
+                    .await
+                    .map_err(|e| AuthError::DatabaseError(e.to_string()))?
+            }
             PasswordIdentifier::Channel(channel, target) => {
                 validate_otp_target(channel, &target)?;
                 match channel {
@@ -511,8 +512,7 @@ impl AuthService {
 
         let user = match mode {
             PasswordIdentifier::Username(username) => {
-                let user = auth::Entity::find_by_username(&username)
-                    .one(db.raw())
+                let user = identity::persistence::find_row_by_username(db.raw(), &username)
                     .await
                     .map_err(|e| AuthError::DatabaseError(e.to_string()))?
                     .ok_or(AuthError::ResetPasswordFailed)?;
@@ -601,8 +601,7 @@ impl AuthService {
         )
         .await?;
 
-        let user = auth::Entity::find_by_username(&req.username)
-            .one(db.raw())
+        let user = identity::persistence::find_row_by_username(db.raw(), &req.username)
             .await
             .map_err(|e| AuthError::DatabaseError(e.to_string()))?
             .ok_or(AuthError::UserNotFound)?;
@@ -705,8 +704,7 @@ impl AuthService {
         )
         .await?;
 
-        let existing = auth::Entity::find_by_username(&req.username)
-            .one(db.raw())
+        let existing = identity::persistence::find_row_by_username(db.raw(), &req.username)
             .await
             .map_err(|e| AuthError::DatabaseError(e.to_string()))?;
 
@@ -719,29 +717,18 @@ impl AuthService {
         let encrypted_password =
             encrypt_password(&req.password, &config.encryption(), config.aes_key())?;
 
-        let now = Utc::now().fixed_offset();
-        let user = auth::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            username: Set(req.username),
-            password: Set(encrypted_password),
-            email: Set(None),
-            phone: Set(None),
-            age: Set(None),
-            gender: Set(None),
-            birthday: Set(None),
-            avatar: Set(None),
-            role: Set(PlatformRole::User.as_str().to_string()),
-            status: Set(AccountStatus::Active.as_str().to_string()),
-            archived_at: Set(None),
-            created_at: Set(now),
-            creator: Set(None),
-            updated_at: Set(now),
-            updater: Set(None),
-            expires_at: Set(None),
-        }
-        .insert(db.raw())
+        let user = identity::persistence::insert_account(
+            db.raw(),
+            identity::persistence::NewAccount {
+                username: req.username,
+                password: encrypted_password,
+                email: None,
+                phone: None,
+                role: PlatformRole::User,
+            },
+        )
         .await
-        .map_err(map_db_err)?;
+        .map_err(persist_err)?;
 
         TenantService::provision_personal(db, user.id, &user.username)
             .await
@@ -839,22 +826,22 @@ impl AuthService {
             active.avatar = Set(avatar);
         }
 
-        let now = Utc::now().fixed_offset();
-        active.updated_at = Set(now);
         active.updater = Set(Some(id));
 
-        let updated = active.update(db.raw()).await.map_err(|err| {
-            if is_unique_violation(&err) {
-                // username / phone 均有唯一约束；预检后仍撞车时优先按请求字段归因
-                if req.username.is_some() {
-                    AuthError::Profile(ProfileError::UsernameTaken)
+        let updated = identity::persistence::save_account(db.raw(), active)
+            .await
+            .map_err(|err| {
+                if matches!(&err, identity::PersistError::Db(db) if is_unique_violation(db)) {
+                    // username / phone 均有唯一约束；预检后仍撞车时优先按请求字段归因
+                    if req.username.is_some() {
+                        AuthError::Profile(ProfileError::UsernameTaken)
+                    } else {
+                        AuthError::Profile(ProfileError::PhoneTaken)
+                    }
                 } else {
-                    AuthError::Profile(ProfileError::PhoneTaken)
+                    AuthError::DatabaseError(err.to_string())
                 }
-            } else {
-                AuthError::DatabaseError(err.to_string())
-            }
-        })?;
+            })?;
 
         let avatar_model = load_avatar_of(db, id, updated.avatar).await?;
         Ok(ProfileR::from_user(updated, avatar_model))
@@ -863,8 +850,7 @@ impl AuthService {
     async fn find_user(db: &database::Storage, user_id: &str) -> Result<auth::Model, AuthError> {
         let id = Uuid::parse_str(user_id)
             .map_err(|_| AuthError::InvalidParameter("用户 ID 无效".to_string()))?;
-        auth::Entity::find_by_id(id)
-            .one(db.raw())
+        identity::persistence::find_row(db.raw(), id)
             .await
             .map_err(|e| AuthError::DatabaseError(e.to_string()))?
             .ok_or(AuthError::UserNotFound)
@@ -874,9 +860,7 @@ impl AuthService {
         db: &database::Storage,
         phone: &str,
     ) -> Result<Option<auth::Model>, AuthError> {
-        auth::Entity::find()
-            .filter(auth::Column::Phone.eq(phone.trim()))
-            .one(db.raw())
+        identity::persistence::find_row_by_phone(db.raw(), phone.trim())
             .await
             .map_err(|e| AuthError::DatabaseError(e.to_string()))
     }
@@ -885,9 +869,7 @@ impl AuthService {
         db: &database::Storage,
         email: &str,
     ) -> Result<Option<auth::Model>, AuthError> {
-        auth::Entity::find()
-            .filter(auth::Column::Email.eq(email.trim().to_ascii_lowercase()))
-            .one(db.raw())
+        identity::persistence::find_row_by_email(db.raw(), &email.trim().to_ascii_lowercase())
             .await
             .map_err(|e| AuthError::DatabaseError(e.to_string()))
     }
@@ -986,11 +968,7 @@ impl AuthService {
         let encrypted = encrypt_password(new_password, &config.encryption(), config.aes_key())
             .map_err(|_| AuthError::ResetPasswordFailed)?;
 
-        let mut active: auth::ActiveModel = user.clone().into();
-        active.password = Set(encrypted);
-        active.updated_at = Set(Utc::now().fixed_offset());
-        active
-            .update(db.raw())
+        identity::persistence::set_password(db.raw(), user.id, &encrypted)
             .await
             .map_err(|e| AuthError::DatabaseError(e.to_string()))?;
         Ok(())

@@ -14,7 +14,7 @@ use identity::tenant::{
     TenantQuery, TenantType,
 };
 use identity::{AccountStatus, PersistError, TenantId, TenantRole, UserId};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
 use crate::clients::redis::RedisPool;
@@ -533,9 +533,7 @@ async fn enrich_members<C: ConnectionTrait>(
         return Ok(Vec::new());
     }
     let ids: Vec<Uuid> = members.iter().map(|m| m.user_id().as_uuid()).collect();
-    let accounts = auth::Entity::find()
-        .filter(auth::Column::Id.is_in(ids))
-        .all(conn)
+    let accounts = identity::persistence::find_rows_by_ids(conn, &ids)
         .await
         .map_err(|err| TenantError::Db(err.to_string()))?;
     let by_id: HashMap<Uuid, auth::Model> = accounts.into_iter().map(|row| (row.id, row)).collect();

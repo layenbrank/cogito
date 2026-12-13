@@ -7,11 +7,8 @@
 //! 客户端解析不到租户 → 组织模型 / 服务端任务 / MCP 全部降级。
 //! 注册、管理建号、SSO 三条路都开了空间，bootstrap 这条不能是例外。
 
-use chrono::Utc;
-use entity::auth;
 use identity::{AccountStatus, PlatformRole};
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
-use uuid::Uuid;
+use sea_orm::Set;
 
 use crate::configures::configure::Configure;
 use crate::databases::database::Storage;
@@ -35,47 +32,33 @@ pub async fn ensure_bootstrap_admin(
 
     let username = bootstrap.username.trim();
     let password = bootstrap.password.as_str();
-    let now = Utc::now().fixed_offset();
     let encrypted = encrypt_password(password, &config.encryption(), config.aes_key())
         .map_err(BootstrapAdminError::Encryption)?;
 
-    let existing = auth::Entity::find()
-        .filter(auth::Column::Username.eq(username))
-        .one(storage.raw())
+    let existing = identity::persistence::find_row_by_username(storage.raw(), username)
         .await
         .map_err(|e| BootstrapAdminError::Database(e.to_string()))?;
 
     let user_id = match existing {
         None => {
-            let id = Uuid::new_v4();
-            auth::ActiveModel {
-                id: Set(id),
-                username: Set(username.to_string()),
-                password: Set(encrypted),
-                email: Set(None),
-                phone: Set(None),
-                age: Set(None),
-                gender: Set(None),
-                birthday: Set(None),
-                avatar: Set(None),
-                role: Set(PlatformRole::Admin.as_str().to_string()),
-                status: Set(AccountStatus::Active.as_str().to_string()),
-                archived_at: Set(None),
-                created_at: Set(now),
-                creator: Set(None),
-                updated_at: Set(now),
-                updater: Set(None),
-                expires_at: Set(None),
-            }
-            .insert(storage.raw())
+            let created = identity::persistence::insert_account(
+                storage.raw(),
+                identity::persistence::NewAccount {
+                    username: username.to_string(),
+                    password: encrypted,
+                    email: None,
+                    phone: None,
+                    role: PlatformRole::Admin,
+                },
+            )
             .await
             .map_err(|e| BootstrapAdminError::Database(e.to_string()))?;
 
             tracing::info!(username, "已创建平台超级管理员（auth.bootstrap_admin）");
-            id
+            created.id
         }
         Some(user) => {
-            let mut active: auth::ActiveModel = user.clone().into();
+            let mut active: entity::auth::ActiveModel = user.clone().into();
             let mut changed = false;
 
             if user.role != PlatformRole::Admin.as_str() {
@@ -92,9 +75,7 @@ pub async fn ensure_bootstrap_admin(
             }
 
             if changed {
-                active.updated_at = Set(now);
-                active
-                    .update(storage.raw())
+                identity::persistence::save_account(storage.raw(), active)
                     .await
                     .map_err(|e| BootstrapAdminError::Database(e.to_string()))?;
                 tracing::info!(
