@@ -13,13 +13,11 @@
 //! 金额折算的公式不在这里（见 `billing::amount_cents`）：本模块只负责把行读出来、
 //! 把窗口关系判对，算账口径与 SQL 取价共用同一份内核。
 
+use billing::price_persistence::{self, NewPrice, PriceScope};
 use billing::{PriceDraft, PriceError as DraftError, Window};
 use chrono::{DateTime, Utc};
 use entity::billing_price;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
-};
+use sea_orm::DbErr;
 use uuid::Uuid;
 
 use crate::filters::exception::Exception;
@@ -136,35 +134,19 @@ impl PriceService {
         filter: &PriceFilter,
     ) -> Result<Vec<PriceR>, PriceError> {
         let now = Utc::now();
-        let mut query = billing_price::Entity::find();
-        if let Some(tenant_id) = filter.tenant_id {
-            query = query.filter(billing_price::Column::TenantId.eq(tenant_id));
-        }
-        if let Some(model_id) = filter.model_id {
-            query = query.filter(billing_price::Column::ModelId.eq(model_id));
-        }
-        if !filter.include_archived {
-            query = query.filter(billing_price::Column::ArchivedAt.is_null());
-        }
-        if filter.active_only {
-            let at = now.fixed_offset();
-            query = query.filter(
-                Condition::all()
-                    .add(billing_price::Column::EffectiveFrom.lte(at))
-                    .add(
-                        Condition::any()
-                            .add(billing_price::Column::EffectiveTo.is_null())
-                            .add(billing_price::Column::EffectiveTo.gt(at)),
-                    ),
-            );
-        }
-        let rows = query
-            .order_by_desc(billing_price::Column::EffectiveFrom)
-            .order_by_desc(billing_price::Column::Id)
-            .limit(PRICE_LIST_LIMIT)
-            .all(scope.tx())
-            .await
-            .map_err(db_err)?;
+        let rows = price_persistence::list(
+            scope.tx(),
+            &PriceScope {
+                tenant_id: filter.tenant_id,
+                model_id: filter.model_id,
+                active_only: filter.active_only,
+                include_archived: filter.include_archived,
+            },
+            now.fixed_offset(),
+            PRICE_LIST_LIMIT,
+        )
+        .await
+        .map_err(db_err)?;
         Ok(rows.into_iter().map(|row| view(row, now)).collect())
     }
 
@@ -213,24 +195,20 @@ impl PriceService {
             .ensure_no_overlap(&existing)
             .map_err(PriceError::from)?;
 
-        let now = Utc::now().fixed_offset();
-        let row = billing_price::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant_id),
-            model_id: Set(model_id),
-            model_name: Set(draft.model_name),
-            currency: Set(draft.currency),
-            input_price_per_million: Set(draft.input_per_million),
-            output_price_per_million: Set(draft.output_per_million),
-            effective_from: Set(from.fixed_offset()),
-            effective_to: Set(to.map(|end| end.fixed_offset())),
-            archived_at: Set(None),
-            created_at: Set(now),
-            creator: Set(Some(actor)),
-            updated_at: Set(now),
-            updater: Set(Some(actor)),
-        }
-        .insert(scope.tx())
+        let row = price_persistence::insert(
+            scope.tx(),
+            NewPrice {
+                tenant_id,
+                model_id,
+                model_name: draft.model_name,
+                currency: draft.currency,
+                input_per_million: draft.input_per_million,
+                output_per_million: draft.output_per_million,
+                from: from.fixed_offset(),
+                to: to.map(|end| end.fixed_offset()),
+            },
+            actor,
+        )
         .await
         .map_err(db_err)?;
         Ok(view(row, Utc::now()))
@@ -254,28 +232,33 @@ impl PriceService {
         let row = find(scope, id).await?;
         let start = DateTime::<Utc>::from(row.effective_from);
         let previous = row.effective_to.map(DateTime::<Utc>::from);
-        let mut active: billing_price::ActiveModel = row.into();
 
-        if let Some(name) = payload.model_name {
-            let name = name.trim().to_string();
-            if name.is_empty() {
-                return Err(PriceError::BadParam("modelName 不能为空".to_string()));
+        let model_name = match payload.model_name {
+            Some(name) => {
+                let name = name.trim().to_string();
+                if name.is_empty() {
+                    return Err(PriceError::BadParam("modelName 不能为空".to_string()));
+                }
+                Some(name)
             }
-            active.model_name = Set(name);
-        }
-        if let Some(millis) = payload.effective_to {
-            let to = to_utc(millis, "effectiveTo")?;
-            // 只允许收窄：窗口可以提前结束，但不能延后，更不能越过原终点把窗口改大。
-            // 原终点为 None（长期生效）时任何晚于起点的终点都是一次收窄。
-            if to <= start || previous.is_some_and(|end| to > end) {
-                return Err(PriceError::WindowNotNarrowing);
+            None => None,
+        };
+        let effective_to = match payload.effective_to {
+            Some(millis) => {
+                let to = to_utc(millis, "effectiveTo")?;
+                // 只允许收窄：窗口可以提前结束，但不能延后，更不能越过原终点把窗口改大。
+                // 原终点为 None（长期生效）时任何晚于起点的终点都是一次收窄。
+                if to <= start || previous.is_some_and(|end| to > end) {
+                    return Err(PriceError::WindowNotNarrowing);
+                }
+                Some(Some(to.fixed_offset()))
             }
-            active.effective_to = Set(Some(to.fixed_offset()));
-        }
-        let now = Utc::now().fixed_offset();
-        active.updated_at = Set(now);
-        active.updater = Set(Some(actor));
-        let row = active.update(scope.tx()).await.map_err(db_err)?;
+            None => None,
+        };
+
+        let row = price_persistence::save(scope.tx(), row, model_name, effective_to, actor)
+            .await
+            .map_err(db_err)?;
         Ok(view(row, Utc::now()))
     }
 
@@ -284,25 +267,17 @@ impl PriceService {
     /// # Errors
     /// 价目不存在、数据库写入失败。
     pub async fn archive(scope: &PlatformScope, actor: Uuid, id: Uuid) -> Result<(), PriceError> {
-        let row = find(scope, id).await?;
-        if row.archived_at.is_some() {
-            return Ok(());
-        }
-        let now = Utc::now().fixed_offset();
-        let mut active: billing_price::ActiveModel = row.into();
-        active.archived_at = Set(Some(now));
-        active.updated_at = Set(now);
-        active.updater = Set(Some(actor));
-        active.update(scope.tx()).await.map_err(db_err)?;
-        Ok(())
+        find(scope, id).await?;
+        price_persistence::archive(scope.tx(), id, actor)
+            .await
+            .map_err(db_err)
     }
 }
 
 /// 取一行；不存在即 [`PriceError::NotFound`]（分区由 `billing_price` 的恒假策略保证：
 /// 这张表没有任何请求作用域能看见，只有特权作用域读得到）。
 async fn find(scope: &PlatformScope, id: Uuid) -> Result<billing_price::Model, PriceError> {
-    billing_price::Entity::find_by_id(id)
-        .one(scope.tx())
+    price_persistence::find(scope.tx(), id)
         .await
         .map_err(db_err)?
         .ok_or(PriceError::NotFound)
@@ -317,15 +292,7 @@ async fn windows_of(
     tenant_id: Option<Uuid>,
     model_id: Uuid,
 ) -> Result<Vec<Window>, PriceError> {
-    let tenant_filter = match tenant_id {
-        Some(id) => billing_price::Column::TenantId.eq(id),
-        None => billing_price::Column::TenantId.is_null(),
-    };
-    let rows = billing_price::Entity::find()
-        .filter(billing_price::Column::ModelId.eq(model_id))
-        .filter(tenant_filter)
-        .filter(billing_price::Column::ArchivedAt.is_null())
-        .all(scope.tx())
+    let rows = price_persistence::windows_of(scope.tx(), tenant_id, model_id)
         .await
         .map_err(db_err)?;
     Ok(rows.iter().filter_map(stored_window).collect())

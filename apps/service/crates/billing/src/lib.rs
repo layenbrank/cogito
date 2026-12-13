@@ -1,12 +1,13 @@
 //! 计费与订阅能力内核（数据所有权见 README.md）。
 //!
-//! 这里只回答「这笔账怎么算」：**价目窗口**（[`Window`] / [`PriceDraft`]）、
-//! **金额折算**（[`amount_cents`]）、**对账装配**（[`reconcile`]）。
-//! 查库与协议不在这里——聚合 SQL 与 HTTP 端点都在 `service/src/services/payment/`，
-//! 本 crate 负责把口径本身固定成可单测的纯函数。
+//! 这里回答两件事：**这笔账怎么算**（[`Window`] / [`PriceDraft`] / [`amount_cents`] /
+//! [`reconcile`]），以及**账单数据怎么落库与取数**（[`persistence`] / [`price_persistence`] /
+//! [`reconcile_source`]，事务一律由调用方提供）。
 //!
-//! 不依赖 HTTP 框架、不依赖 `cogito`（R1），也不依赖 `entity` / `sea-orm`：
-//! 数据以入参传入、以纯数据出参，因此整条口径不需要数据库即可验证。
+//! HTTP 端点、契约形状与渠道适配仍在 `service/src/services/payment/`——那些是边界，不是口径。
+//!
+//! 不依赖 HTTP 框架、不依赖 `cogito`（R1）；口径模块（`money` / `price` / `report` /
+//! `order` / `subscription` / `plan`）不碰数据库，因此整条口径无需数据库即可验证。
 //!
 //! ```no_run
 //! use billing::{PriceDraft, Window, amount_cents};
@@ -32,6 +33,8 @@ mod order;
 pub mod persistence;
 mod plan;
 mod price;
+pub mod price_persistence;
+pub mod reconcile_source;
 mod report;
 mod subscription;
 

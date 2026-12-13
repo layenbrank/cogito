@@ -37,6 +37,11 @@
 - **对账**：[`reconcile`] 把「用量折算金额」与「订单实收」放到一起，输出每租户合计、每型号明细
   与异常清单（`UNPRICED_USAGE` / `CURRENCY_MISMATCH` / `USAGE_WITHOUT_ORDER` /
   `ORDER_WITHOUT_USAGE` / `PAID_NOT_ACTIVATED` / `REMARKED`）。
+- **价目行操作**（`price_persistence` 模块）：`billing_price` 的列表 / 取行 / 判重窗口 / 落行 /
+  收窄 / 归档。`PriceScope` 是列表条件，`NewPrice` 是「已校验过的全部列」——口径（重叠、收窄、
+  金额范围）仍来自 `price`。
+- **对账取数**（`reconcile_source` 模块）：把 `gateway_usage` / `billing_price` / `gateway_model` /
+  `payment_order` 聚合成 `Loaded`，再交给 `report::reconcile` 算结论。
 - **行操作**（`persistence` 模块）：`payment_order` / `subscription` 的读写。事务**一律由调用方提供**
   （两张表都有行级策略，作用域是请求概念）。可复用的待支付订单、惰性关单、条件翻转成 `PAID`
   （并发回调幂等的基础）、核销收尾、旧订阅让位与惰性到期清理都在这里，规则仍来自
@@ -45,7 +50,7 @@
 两条边界**故意方向相反**，不要「顺手统一」：订阅到期用 `expiresAt > now` 才算有效（到点即失效），
 订单超时用 `expiresAt <= now` 即算过期（到点即过期）。理由见 `subscription.rs` 模块注释。
 
-取价（哪条价目在用量发生时刻生效）没有在本 crate 里再实现一遍：它发生在 service 层那条聚合 SQL 的
+取价（哪条价目在用量发生时刻生效）没有在本 crate 里再实现一遍：它只出现在 `reconcile_source` 那条聚合 SQL 的
 JOIN 条件里（`modelID` 相等 + `createdAt` 落在窗口内 + 租户专属价优先）。理由是「时间区间取价」无法在
 一次 SQL 之外用纯 Rust 等价重放，重复实现只会让两套口径漂移；本 crate 通过 [`Window::contains`] /
 [`Window::overlaps`] 保证写入侧与查询侧用同一套区间语义。
@@ -54,7 +59,7 @@ JOIN 条件里（`modelID` 相等 + `createdAt` 落在窗口内 + 租户专属�
 
 - 不依赖 HTTP 框架；不依赖 `cogito`（R1）。
 - `money` / `price` / `report` / `order` / `subscription` / `plan` **不碰数据库**；
-  `persistence` 是唯一的行操作模块，且从不自己开事务。
+  行操作只在 `persistence` / `price_persistence` / `reconcile_source` 三个模块里，且从不自己开事务。
 - 金额一律使用最小货币单位的整数，禁止浮点。
 - 不 JOIN 其他 crate 的表：需要身份或用量信息时，通过调用方传入的参数或 `audit` 事件获得。
 - 权限判断调用 `authz`（R3）。
@@ -66,5 +71,7 @@ JOIN 条件里（`modelID` 相等 + `createdAt` 落在窗口内 + 租户专属�
 - 已迁入（P7e）：`billing_price` 价目表、金额折算与用量/订单对账（迁移 + entity + 平台面端点）。
 - 已迁入（B6a）：订单词汇与状态机（`order`）、订阅生命周期（`subscription`）、档位可售性（`plan`）。
 - 已迁入（B6b）：`payment_order` / `subscription` 的行操作（`persistence`，事务由调用方提供）。
+- 已迁入（B9）：`billing_price` 的行操作（`price_persistence`）与对账取数 SQL
+  （`reconcile_source`）——service 层不再自己拼聚合查询。
 - **已迁完**（P3b）：`src/services/{subscription,payment}` 只剩 HTTP 边界 —— 路由、契约形状、
   渠道适配（`channel`：出站 HTTP + 验签，不是账务口径）。
