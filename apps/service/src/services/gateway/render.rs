@@ -69,8 +69,8 @@ pub const fn extension(format: AuditExportFormat) -> &'static str {
 /// 下载文件名：`audit-<窗口起点>-<窗口终点>.<扩展名>`，时间用 UTC 紧凑格式。
 ///
 /// 窗口写进文件名是因为导出可能被截断：拿到文件的人不用回看响应头就知道自己下的是哪一段。
-/// 字符集保持纯 ASCII —— `Content-Disposition` 里裸 `filename` 不做 RFC 5987 编码，
-/// 中文在部分客户端会变成乱码。
+/// 生成名保持纯 ASCII（稳定、可 grep）；非 ASCII 名由
+/// [`crate::interceptors::stream`] 的 `attachment` 走 RFC 5987 双参数，不靠这里规避。
 pub fn filename(from_millis: i64, to_millis: i64, format: AuditExportFormat) -> String {
     format!(
         "audit-{}-{}.{}",

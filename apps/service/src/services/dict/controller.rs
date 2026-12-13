@@ -41,7 +41,10 @@ impl DictController {
         let actor = actor(&http)?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result = DictService::create_type(&scope, actor, body.into_inner()).await;
-        platform_write(scope, result, |item| Envelope::write(item).transform()).await
+        platform_write(scope, result, |item| {
+            Envelope::success(item, "创建字典类型成功").transform()
+        })
+        .await
     }
 
     pub async fn update_type(
@@ -54,7 +57,10 @@ impl DictController {
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result =
             DictService::update_type(&scope, actor, &path.into_inner(), body.into_inner()).await;
-        platform_write(scope, result, |item| Envelope::write(item).transform()).await
+        platform_write(scope, result, |item| {
+            Envelope::success(item, "更新字典类型成功").transform()
+        })
+        .await
     }
 
     pub async fn find_items(
@@ -77,7 +83,10 @@ impl DictController {
         let actor = actor(&http)?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result = DictService::allocate_item(&scope, actor, body.into_inner()).await;
-        platform_write(scope, result, |item| Envelope::write(item).transform()).await
+        platform_write(scope, result, |item| {
+            Envelope::success(item, "分配字典项成功").transform()
+        })
+        .await
     }
 
     pub async fn update_item(
@@ -90,7 +99,10 @@ impl DictController {
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result =
             DictService::update_item(&scope, actor, &path.into_inner(), body.into_inner()).await;
-        platform_write(scope, result, |item| Envelope::write(item).transform()).await
+        platform_write(scope, result, |item| {
+            Envelope::success(item, "更新字典项成功").transform()
+        })
+        .await
     }
 
     pub async fn claim_items(
@@ -101,7 +113,10 @@ impl DictController {
     ) -> Result<HttpResponse> {
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result = DictService::claim_items(&scope, &path.into_inner(), body.into_inner()).await;
-        platform_write(scope, result, |items| Envelope::write(items).transform()).await
+        platform_write(scope, result, |items| {
+            Envelope::success(items, "认领字典项成功").transform()
+        })
+        .await
     }
 
     pub async fn remove_claim(
@@ -112,7 +127,10 @@ impl DictController {
         let (code, value) = path.into_inner();
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result = DictService::remove_claim(&scope, &code, &value).await;
-        platform_write(scope, result, |_| Envelope::write(()).transform()).await
+        platform_write(scope, result, |()| {
+            Envelope::success((), "取消认领成功").transform()
+        })
+        .await
     }
 
     pub async fn upsert_tenant_items(
@@ -124,7 +142,10 @@ impl DictController {
         let tenant_id = parse_tenant_id(&path.into_inner())?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result = DictService::upsert_tenant_items(&scope, tenant_id, body.into_inner()).await;
-        platform_write(scope, result, |_| Envelope::write(()).transform()).await
+        platform_write(scope, result, |()| {
+            Envelope::success((), "保存租户字典覆盖成功").transform()
+        })
+        .await
     }
 
     pub async fn find_tenant_view(
@@ -135,7 +156,10 @@ impl DictController {
         let tenant_id = parse_tenant_id(&path.into_inner())?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result = DictService::find_tenant_view(&scope, tenant_id).await;
-        platform_read(scope, result, |view| Envelope::write(view).transform()).await
+        platform_read(scope, result, |view| {
+            Envelope::success(view, "获取租户字典视图成功").transform()
+        })
+        .await
     }
 
     pub async fn find_catalog(
@@ -150,7 +174,7 @@ impl DictController {
         scope.rollback().await.map_err(db_error)?;
         ctx.rollback().await?;
         match result {
-            Ok(catalog) => Envelope::write(catalog).transform(),
+            Ok(catalog) => Envelope::success(catalog, "获取字典目录成功").transform(),
             Err(err) => Exception::from(err).transform(),
         }
     }

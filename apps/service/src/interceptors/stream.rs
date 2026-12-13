@@ -20,7 +20,9 @@
 //! 前四类走本文件的构造函数；后两类（渠道 ack、302）形状太贴着协议，留在各自 controller 里，
 //! 但**必须**在这张表里出现——新增一条绕过信封的端点时，先来这里登记。
 
-use actix_web::http::header::{ContentDisposition, DispositionParam, DispositionType};
+use actix_web::http::header::{
+    Charset, ContentDisposition, DispositionParam, DispositionType, ExtendedValue,
+};
 use actix_web::{HttpResponse, web::Bytes};
 use futures::Stream;
 
@@ -76,10 +78,42 @@ pub fn attachment_text(
 }
 
 fn attachment(filename: &str) -> ContentDisposition {
+    // RFC 6266：非 ASCII 名要给**两**个参数——`filename` 是 ASCII 回退（老客户端只认它），
+    // `filename*` 是 RFC 5987 的 UTF-8 真名。只写裸 `filename` 时中文会被原样字节塞进头值，
+    // 严格客户端直接解析失败。
+    let mut parameters = Vec::with_capacity(2);
+    parameters.push(DispositionParam::Filename(ascii_fallback(filename)));
+    if !filename.is_ascii() {
+        parameters.push(DispositionParam::FilenameExt(ExtendedValue {
+            charset: Charset::Ext("UTF-8".to_string()),
+            language_tag: None,
+            value: filename.as_bytes().to_vec(),
+        }));
+    }
     ContentDisposition {
         disposition: DispositionType::Attachment,
-        parameters: vec![DispositionParam::Filename(filename.to_string())],
+        parameters,
     }
+}
+
+/// 非 ASCII 字符折成 `_`，扩展名保留：回退名只需「能落盘、能认出类型」。
+fn ascii_fallback(filename: &str) -> String {
+    if filename.is_ascii() {
+        return filename.to_string();
+    }
+    let (stem, ext) = match filename.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && ext.len() <= 8 => (stem, Some(ext)),
+        _ => (filename, None),
+    };
+    let mut out: String = stem
+        .chars()
+        .map(|ch| if ch.is_ascii() { ch } else { '_' })
+        .collect();
+    if let Some(ext) = ext {
+        out.push('.');
+        out.push_str(ext);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -104,8 +138,6 @@ mod tests {
 
     #[test]
     fn attachment_stream_carries_length_and_filename() {
-        // 用 ASCII 文件名：`Content-Disposition` 的头值不保证是可见 ASCII（中文名会被原样字节写入），
-        // 读头就要靠 `to_str()`，非 ASCII 会失败——这是下载头本身的既有约束，不是本函数的
         let response = attachment_stream(empty_stream(), "report.csv", "text/csv", 42);
         let headers = response.headers();
         assert_eq!(headers.get(CONTENT_TYPE).unwrap(), "text/csv");
@@ -118,6 +150,29 @@ mod tests {
                 .unwrap()
                 .contains("attachment")
         );
+    }
+
+    /// 非 ASCII 名要给 ASCII 回退 + RFC 5987 的 `filename*`：
+    /// 只有裸 `filename` 时中文会被原样字节写进头值，`to_str()` 直接失败。
+    #[test]
+    fn non_ascii_filename_gets_ascii_fallback_and_rfc5987_name() {
+        let response = attachment_text("a,b\n".to_string(), "对账报告 2026.csv", "text/csv", &[]);
+        let value = response
+            .headers()
+            .get(CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .expect("头值必须是可见 ASCII")
+            .to_string();
+        assert!(
+            value.contains("filename=\"____ 2026.csv\""),
+            "回退名保留扩展名：{value}"
+        );
+        assert!(
+            value.contains("filename*=UTF-8''"),
+            "缺 RFC 5987 参数：{value}"
+        );
+        assert!(value.contains("%E5%AF%B9"), "UTF-8 名要百分号编码：{value}");
     }
 
     #[test]

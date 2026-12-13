@@ -76,9 +76,11 @@ export const CAPABILITIES: readonly Capability[] = [
     title: '模型网关',
     owns: ['gateway_provider', 'gateway_model', 'gateway_usage', 'gateway_audit'],
     dependsOn: ['identity'],
-    // 目录规则 / 带作用域的目录查询 / 用量解析 / 用量与审计落库已迁入；出站编排与 SSE 留在 api 侧
+    // 目录规则 / 带作用域的目录查询 / 用量解析 / 用量与审计落库 / 后台 provider 与
+    // model 的行操作 / 用量与审计的查询都在本 crate；`src/services/gateway` 只剩 HTTP 边界
+    // （路由、契约形状、SSE 直传、出站编排），和每个 `services/<domain>` 一样长期存在
     publicModules: ['admin', 'catalog', 'lookup', 'persistence', 'usage'],
-    absorbs: ['src/services/gateway'],
+    absorbs: [],
     status: 'migrating'
   },
   {

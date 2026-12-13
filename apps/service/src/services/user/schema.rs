@@ -79,7 +79,11 @@ impl From<asset::Model> for Avatar {
     fn from(asset: asset::Model) -> Self {
         Self {
             id: asset.id.to_string(),
-            url: crate::utils::paths::file_url(&asset.hash),
+            // 与 `auth::schema::Avatar` 同一口径：头像用 `/asset/{id}`。
+            // 绑定头像时资产被提为 PUBLIC，而这个端点对 PUBLIC 资产是**匿名可读**的
+            // （见 `guards::public`），因此 `<img src>` 不带 Authorization 也能取；
+            // `/files/{hash}` 要求登录，放进图片标签只会 401。内容寻址要缓存时用 `id` 自己拼。
+            url: crate::utils::paths::asset_url(asset.id),
             mime: asset.mime,
             name: asset.name,
         }
