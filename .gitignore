@@ -155,3 +155,7 @@ apps/mobile/android/
 .metro-health-check*
 # prepare-binaries.ts 生成的档位增量 conf（tauri build --config 合并，属构建产物）
 apps/client/src-tauri/tauri.generated.conf.json
+
+# 编辑器本地状态：仓库只用根 .vscode/（已入库）作为共享配置。
+# pps/client/.vscode/settings.json 这类嵌套的 per-app 设置是个人偏好（曾被 python.terminal.useEnvFile 之类的无关项污染），不入库。
+apps/*/.vscode/
