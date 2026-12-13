@@ -860,6 +860,7 @@ async fn agent_wait(arguments: &Value) -> Result<Value, String> {
                 "depth": job.depth,
                 "waitedMs": started.elapsed().as_millis() as u64,
                 "sessionID": job.session_id,
+                "awaitingApproval": job.awaiting_approval,
                 "summary": job.summary,
                 "summaryTruncated": job.summary_truncated,
                 "summaryHint": agents_catalog::summary_hint(job.summary_truncated),
@@ -871,8 +872,14 @@ async fn agent_wait(arguments: &Value) -> Result<Value, String> {
                 "jobID": job.id,
                 "status": job.status,
                 "timedOut": true,
+                "awaitingApproval": job.awaiting_approval,
                 "waitedMs": started.elapsed().as_millis() as u64,
-                "hint": "还没收尾：再 wait 一次，或先做别的。若它在等用户的工具审批（子任务写盘会走父会话档位），卡片在子任务视图里——不要重试 spawn，提醒用户点一下"
+                "hint": if job.awaiting_approval {
+                    "子任务正卡在等用户的工具审批（写盘会走父会话档位）：不要重试 spawn，\
+                     提醒用户在子任务视图里点掉那张卡，然后再 wait"
+                } else {
+                    "还没收尾：再 wait 一次，或先做别的"
+                }
             }));
         }
         tokio::time::sleep(std::time::Duration::from_millis(80)).await;
@@ -900,6 +907,7 @@ fn agent_result(arguments: &Value) -> Result<Value, String> {
         "depth": job.depth,
         "title": job.title,
         "sessionID": job.session_id,
+        "awaitingApproval": job.awaiting_approval,
         "summary": job.summary,
         "summaryTruncated": job.summary_truncated,
         "summaryHint": agents_catalog::summary_hint(job.summary_truncated),

@@ -321,7 +321,9 @@ export const CHANNELS = {
   AGENT_SUBAGENT: {
     RESULT: 'agent:subagentResult',
     /** 会话已建、还没开始跑：让 Rust 先登记深度（孙任务要靠它算层数） */
-    STARTED: 'agent:subagentStarted'
+    STARTED: 'agent:subagentStarted',
+    /** 子任务是否卡在等用户审批（挂卡 true / 收卡 false）：父会话的 wait 据此给正确解释 */
+    APPROVAL: 'agent:subagentApproval'
   },
   /** 输入框待发送队列（每会话一条替换写） */
   AGENT_COMPOSER_QUEUE: {

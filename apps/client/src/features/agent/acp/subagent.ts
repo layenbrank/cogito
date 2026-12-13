@@ -20,7 +20,11 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { v4 as UUIDV4 } from 'uuid'
 import { z } from 'zod'
 
-import { POST_AGENT_SUBAGENT_RESULT, POST_AGENT_SUBAGENT_STARTED } from '@/apis/agent-runtime'
+import {
+  POST_AGENT_SUBAGENT_APPROVAL,
+  POST_AGENT_SUBAGENT_RESULT,
+  POST_AGENT_SUBAGENT_STARTED
+} from '@/apis/agent-runtime'
 import {
   abortBackgroundTurn,
   ensureBackgroundTurn,
@@ -235,19 +239,30 @@ async function runSubagentTurn(input: {
     })
     if (verdict === 'allow') return true
     if (verdict === 'deny' || !event.toolCallId) return false
-    return waitForSubagentApproval(
-      {
-        toolCallID: event.toolCallId,
-        threadID,
-        jobID: job.jobID,
-        jobTitle: job.title.trim() || threadTitle(job),
-        toolName: event.toolName,
-        input: event.input,
-        createdAt: Date.now()
-      },
-      SUBAGENT_APPROVAL_TIMEOUT_MS,
-      signal
-    )
+    // 挂卡期间告诉任务板「它在等审批」：父会话的 wait 只有 30–120 秒，远短于审批
+    // 等待（5 分钟），不标出来的话「等审批」与「还在跑」看起来完全一样。
+    void POST_AGENT_SUBAGENT_APPROVAL(job.jobID, true).catch(function (error: unknown) {
+      console.warn('[agent/subagent] 标记等待审批失败:', job.jobID, error)
+    })
+    try {
+      return await waitForSubagentApproval(
+        {
+          toolCallID: event.toolCallId,
+          threadID,
+          jobID: job.jobID,
+          jobTitle: job.title.trim() || threadTitle(job),
+          toolName: event.toolName,
+          input: event.input,
+          createdAt: Date.now()
+        },
+        SUBAGENT_APPROVAL_TIMEOUT_MS,
+        signal
+      )
+    } finally {
+      void POST_AGENT_SUBAGENT_APPROVAL(job.jobID, false).catch(function (error: unknown) {
+        console.warn('[agent/subagent] 清除等待审批标记失败:', job.jobID, error)
+      })
+    }
   }
 
   async function* start(signal: AbortSignal) {

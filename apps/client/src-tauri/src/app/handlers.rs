@@ -58,6 +58,8 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         crate::bridge::command::agent_subagent_result,
         // 子会话已建：开跑前先登记深度（孙任务的层数靠它算）
         crate::bridge::command::agent_subagent_started,
+        // 子任务在等用户审批：让父会话的 wait 能区分「等审批」与「还在跑」
+        crate::bridge::command::agent_subagent_approval,
         // 工具效果目录：计划模式 / 只读档的「只读工具自动放行」靠它
         crate::bridge::command::agent_tool_catalog,
         crate::bridge::command::wiki_http_status,
@@ -396,4 +398,3 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         through::command::set_rects,
     ]
 }
-

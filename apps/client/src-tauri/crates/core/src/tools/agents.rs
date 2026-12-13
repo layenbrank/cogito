@@ -111,6 +111,12 @@ pub struct Job {
     pub summary_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// 子会话正卡在「等用户点工具审批」上。
+    ///
+    /// 父会话 `wait` 超时时必须能看出是这一种，否则「在等审批」与「还没跑完」长得一样，
+    /// 模型只会反复重试 spawn。由渲染进程在挂卡/收卡时回填（`agent:subagentApproval`）。
+    #[serde(default)]
+    pub awaiting_approval: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -249,6 +255,7 @@ impl Board {
             summary: None,
             summary_truncated: false,
             error: None,
+            awaiting_approval: false,
             created_at: timestamp,
             updated_at: timestamp,
         };
@@ -279,6 +286,30 @@ impl Board {
             job.status = Status::Cancelled;
             job.summary = None;
             job.error = reason.or_else(|| Some("父会话取消了该子任务".to_string()));
+            job.awaiting_approval = false;
+            job.updated_at = timestamp;
+            job.clone()
+        } else {
+            return Err(format!("未知子任务：{job_id}"));
+        };
+        Ok(updated)
+    }
+
+    /// 渲染进程标记「这个子任务正卡在等用户审批」。
+    ///
+    /// 只改这一个布尔：挂卡与收卡各调一次，父会话 `wait` 超时时据此给出正确解释。
+    /// 终态任务忽略（已经收尾的还说自己等审批只会误导）。
+    pub fn set_awaiting_approval(&self, job_id: &str, awaiting: bool) -> Result<Job, String> {
+        let mut inner = lock(self);
+        let Some(job) = inner.jobs.get(job_id) else {
+            return Err(format!("未知子任务：{job_id}"));
+        };
+        if !job.status.is_active() {
+            return Ok(job.clone());
+        }
+        let timestamp = now_ms();
+        let updated = if let Some(job) = inner.jobs.get_mut(job_id) {
+            job.awaiting_approval = awaiting;
             job.updated_at = timestamp;
             job.clone()
         } else {
@@ -326,6 +357,7 @@ impl Board {
             job.summary_truncated = summary_truncated;
             job.error = error;
             job.session_id = session_id;
+            job.awaiting_approval = false;
             job.updated_at = timestamp;
             job.clone()
         } else {
@@ -755,6 +787,44 @@ mod tests {
             "没给原因时要有可读默认"
         );
         assert!(board.cancel("nope", None).is_err());
+    }
+
+    /// 等审批标记：只在对进行中的任务有意义；settle / cancel 都要把它清掉。
+    #[test]
+    fn awaiting_approval_is_settable_and_cleared_on_settle() {
+        let board = fresh();
+        let job = board.spawn(request("要写文件的任务", None)).expect("spawn");
+        let marked = board
+            .set_awaiting_approval(&job.id, true)
+            .expect("标记等待审批");
+        assert!(marked.awaiting_approval);
+
+        let settled = board
+            .settle(Report {
+                job_id: job.id.clone(),
+                ok: true,
+                summary: Some("做完了".to_string()),
+                error: None,
+                session_id: None,
+                cancelled: false,
+            })
+            .expect("settle");
+        assert!(!settled.awaiting_approval, "收尾后不该还挂着「等审批」");
+
+        // 终态之后再标记是空操作，不能把已收尾的任务说成在等审批
+        let again = board
+            .set_awaiting_approval(&job.id, true)
+            .expect("对终态标记");
+        assert!(!again.awaiting_approval);
+    }
+
+    #[test]
+    fn awaiting_approval_is_cleared_by_cancel() {
+        let board = fresh();
+        let job = board.spawn(request("要写文件的任务", None)).expect("spawn");
+        board.set_awaiting_approval(&job.id, true).expect("标记");
+        let cancelled = board.cancel(&job.id, None).expect("cancel");
+        assert!(!cancelled.awaiting_approval);
     }
 
     #[test]

@@ -47,6 +47,18 @@ pub fn agent_subagent_started(
     cogito_core::tools::agents::shared().attach_session(&job_id, &session_id)
 }
 
+/// 渲染进程标记「这个子任务正在等用户审批」。
+///
+/// 需要它是因为：`wait` 的 30–120 秒远短于审批等待（5 分钟），只看状态无法区分
+/// 「在等审批」与「还在跑」，模型会把前者当成超时反复重试。
+#[tauri::command(rename = "agent:subagentApproval")]
+pub fn agent_subagent_approval(
+    job_id: String,
+    awaiting: bool,
+) -> Result<cogito_core::tools::agents::Job, String> {
+    cogito_core::tools::agents::shared().set_awaiting_approval(&job_id, awaiting)
+}
+
 /// 工具效果目录：审批判定的权威来源。
 ///
 /// 前端直接用 Rust 目录里的 `effect`（与 `/internal/tools/list` 同源）。

@@ -62,6 +62,16 @@ function POST_AGENT_SUBAGENT_STARTED(jobID: string, sessionID: string): Promise<
   return invoke(CHANNELS.AGENT_SUBAGENT.STARTED, { jobId: jobID, sessionId: sessionID })
 }
 
+/**
+ * 子任务正卡在等用户审批时标记出来（挂卡 true / 收卡 false）。
+ *
+ * 父会话的 `cogito_agent_wait` 只等 30–120 秒，而审批等待是 5 分钟：不标这一位，
+ * 「在等审批」在父会话看来就是「还没跑完」，模型会反复重试 spawn。
+ */
+function POST_AGENT_SUBAGENT_APPROVAL(jobID: string, awaiting: boolean): Promise<void> {
+  return invoke(CHANNELS.AGENT_SUBAGENT.APPROVAL, { jobId: jobID, awaiting })
+}
+
 function POST_AGENT_TOOL_NORMALIZE_OUTPUT(params: unknown): Promise<{ text: string }> {
   return invoke<{ text: string }>(CHANNELS.AGENT_TOOL.NORMALIZE_OUTPUT, { params })
 }
@@ -120,6 +130,7 @@ export {
   GET_CURSOR_AGENT_STATUS,
   GET_IPC_READY,
   PATCH_COGITO_PROVIDER_TENANT,
+  POST_AGENT_SUBAGENT_APPROVAL,
   POST_AGENT_SUBAGENT_RESULT,
   POST_AGENT_SUBAGENT_STARTED,
   POST_AGENT_TOOL_NORMALIZE_OUTPUT,
