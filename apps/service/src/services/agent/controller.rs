@@ -16,13 +16,13 @@ use identity::TenantId;
 use crate::configures::configure::Configure;
 use crate::databases::database::Storage;
 use crate::filters::exception::Exception;
+use crate::guards::platform::PlatformScope;
 use crate::guards::session::Session;
 use crate::guards::tenant::TenantCtx;
 use crate::interceptors::envelope::Envelope;
-use crate::guards::platform::PlatformScope;
 use crate::services::agent::schema::{ApprovalP, TaskP, TaskQueryP};
-use crate::services::agent::service::admin_tasks;
 use crate::services::agent::service::AgentService;
+use crate::services::agent::service::admin_tasks;
 use crate::utils::code::request;
 
 pub struct AgentController;
@@ -32,7 +32,7 @@ impl AgentController {
     ///
     /// 之所以是异步而不是「调到跑完再返回」：任务可能跑好几轮模型调用，同步等待会把一个
     /// HTTP 请求拖成几分钟，还把重试语义搞乱（客户端超时重发会起第二个任务）。
-    pub async fn toWrite(
+    pub async fn to_write(
         db: web::Data<Arc<Storage>>,
         config: web::Data<Arc<Configure>>,
         durable: web::Data<Option<Arc<durable::Client>>>,
@@ -59,7 +59,7 @@ impl AgentController {
     /// 查任务：进度与结果都从这一处读。
     ///
     /// 还在跑时会顺带问一次编排的当前进度；问不到不影响返回——台账本身就是记录。
-    pub async fn toRead(
+    pub async fn to_read(
         db: web::Data<Arc<Storage>>,
         durable: web::Data<Option<Arc<durable::Client>>>,
         http: HttpRequest,
@@ -79,7 +79,7 @@ impl AgentController {
     ///
     /// 这个 Handler 是「一个人说了一句话」的唯一入口：写台账、投邮箱都在领域层，
     /// 这里只负责取会话、进作用域、把结果交给信封。
-    pub async fn toDecide(
+    pub async fn to_decide(
         db: web::Data<Arc<Storage>>,
         durable: web::Data<Option<Arc<durable::Client>>>,
         http: HttpRequest,
@@ -110,10 +110,9 @@ impl AgentController {
         db: web::Data<Arc<Storage>>,
         query: web::Query<TaskQueryP>,
     ) -> Result<HttpResponse> {
-        let scope = PlatformScope::open(&db).await.map_err(|err| {
-            tracing::error!(error = %err, "agent admin scope failed");
-            Exception::custom(crate::utils::code::external::DATABASE_ERROR, "数据库错误")
-        })?;
+        let scope = PlatformScope::open(&db)
+            .await
+            .map_err(Exception::database)?;
         let tenant_id = match query.tenant_id.as_deref().filter(|value| !value.is_empty()) {
             Some(raw) => match raw.parse::<uuid::Uuid>() {
                 Ok(id) => Some(id),
@@ -126,9 +125,7 @@ impl AgentController {
         };
         match admin_tasks(&scope, query.status.as_deref(), tenant_id).await {
             Ok(items) => {
-                scope.rollback().await.map_err(|err| {
-                    Exception::custom(crate::utils::code::external::DATABASE_ERROR, err.to_string())
-                })?;
+                scope.rollback().await.map_err(Exception::database)?;
                 Envelope::success(items, "获取任务列表成功").transform()
             }
             Err(err) => {

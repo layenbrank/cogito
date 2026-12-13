@@ -22,7 +22,16 @@ use authz::{Action, Permission, Resource};
 use chrono::{DateTime, FixedOffset, Utc};
 use entity::{gateway_audit, gateway_model, gateway_provider, gateway_usage, tenant};
 use futures::{Stream, StreamExt};
-use identity::{PlatformRole, Principal, TenantId, TenantRole, UserId};
+use gateway::catalog::{
+    AUTO_MODEL_NAME, CatalogError, ModelCapability, normalize_capabilities,
+    normalize_context_window, role_allowed,
+};
+use gateway::lookup::{
+    LookupError, find_model, find_provider_name, pick_auto_model, provider_names, visible_models,
+};
+use gateway::persistence::{UsageInput, record_audit, record_usage};
+use gateway::usage::TokenUsage;
+use identity::{Principal, TenantId, UserId};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -42,7 +51,6 @@ use crate::services::gateway::client::{Upstream, UpstreamError};
 use crate::services::gateway::quota::{
     QuotaError, exhausted, quota_key, resets_at_millis, used_tokens,
 };
-use crate::services::gateway::repository::{UsageInput, record_audit, record_usage};
 use crate::services::gateway::schema::{
     AuditFilter, AuditR, ChatCompletionsP, EmbeddingsP, ModelR, ModelUpdateP, ModelWriteP, PlanR,
     PlansR, ProviderR, ProviderUpdateP, ProviderWriteP, SelfQuotaR, UsageQueryP, UsageR,
@@ -52,11 +60,6 @@ use crate::utils::code::{auth as auth_codes, external, request, resource, system
 use crate::utils::db::is_unique_violation;
 use crate::utils::encryption::{EncryptionError, decrypt_field, encrypt_field};
 
-/// 目录里的「自动路由」伪模型名：由网关按可用性与能力替调用方挑一个真模型。
-///
-/// 它是**目录的一部分**（`/models` 会在有可用模型时把它排在首位），这样客户端不必
-/// 把 `auto` 这个字符串写死在自己的代码里 —— 客户端只管发目录里读到的名字。
-const AUTO_MODEL_NAME: &str = "auto";
 const AUTO_MODEL_LABEL: &str = "自动选择";
 
 /// 审计导出的行数硬上限：超过即截断（保留最新），并在响应头标注。
@@ -100,10 +103,10 @@ impl AuditFilter {
             .map(str::to_owned);
         let from = from.map(|ms| millis(ms, "from")).transpose()?;
         let to = to.map(|ms| millis(ms, "to")).transpose()?;
-        if let (Some(from), Some(to)) = (from, to) {
-            if from > to {
-                return Err(GatewayError::BadParam("from 不能晚于 to".into()));
-            }
+        if let (Some(from), Some(to)) = (from, to)
+            && from > to
+        {
+            return Err(GatewayError::BadParam("from 不能晚于 to".into()));
         }
         Ok(Self {
             tenant_id,
@@ -201,6 +204,27 @@ pub enum GatewayError {
     Db(String),
 }
 
+impl From<CatalogError> for GatewayError {
+    fn from(err: CatalogError) -> Self {
+        // 目录规则说「这行模型不成立」时一律是请求侧问题（选错模型 / 写错能力声明）
+        Self::BadParam(err.to_string())
+    }
+}
+
+impl From<LookupError> for GatewayError {
+    fn from(err: LookupError) -> Self {
+        // 查询侧的变体一个不合并：调用方靠它们决定回 404（不存在）还是 403（停用 / 无权）
+        match err {
+            LookupError::ModelNotFound(name) => Self::ModelNotFound(name),
+            LookupError::ModelDisabled => Self::ModelDisabled,
+            LookupError::NotAllowed => Self::NotAllowed,
+            LookupError::ProviderNotFound => Self::ProviderNotFound,
+            LookupError::ProviderDisabled => Self::ProviderDisabled,
+            LookupError::Db(err) => db_err(err),
+        }
+    }
+}
+
 impl From<GatewayError> for Exception {
     fn from(err: GatewayError) -> Self {
         match err {
@@ -232,10 +256,7 @@ impl From<GatewayError> for Exception {
             GatewayError::Encryption(_) => {
                 Exception::custom(system::INTERNAL_ERROR, "密钥服务异常")
             }
-            GatewayError::Db(msg) => {
-                tracing::error!(error = %msg, "gateway database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            GatewayError::Db(msg) => Exception::database(msg),
         }
     }
 }
@@ -339,7 +360,7 @@ impl GatewayService {
     ///
     /// 与 [`prepare`](Self::prepare) 的关键差别是「授权从哪来」：这里没有人员角色，
     /// 授权完全来自服务令牌的作用域（租户 + 模型），因此不做 `role_allowed` 判定；
-    /// 反过来，模型必须显式声明[所需能力](ServiceCapability)，且不接受 `auto`
+    /// 反过来，模型必须显式声明[所需能力](ModelCapability)，且不接受 `auto`
     /// （服务进程要的是确定性，不是「帮我挑一个」）。配额与记账按令牌里的租户归属。
     ///
     /// # Errors
@@ -350,7 +371,7 @@ impl GatewayService {
         config: &Configure,
         redis: &RedisPool,
         model_name: &str,
-        capability: ServiceCapability,
+        capability: ModelCapability,
     ) -> Result<Prepared, GatewayError> {
         let tid = tenant_id.as_uuid();
         let model = find_model(tx, model_name, Some(tid)).await?;
@@ -436,7 +457,7 @@ impl GatewayService {
         let latency = started.elapsed().as_millis() as i64;
 
         let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "raw": text }));
-        let usage = value.get("usage").map(parse_usage_json);
+        let usage = value.get("usage").map(gateway::usage::parse);
 
         record_completion(
             db,
@@ -488,7 +509,7 @@ impl GatewayService {
             .post_json(&url, prepared.api_key.as_deref(), &body)
             .await?;
         let latency = started.elapsed().as_millis() as i64;
-        let usage = value.get("usage").map(parse_usage_json);
+        let usage = value.get("usage").map(gateway::usage::parse);
 
         record_completion(
             db,
@@ -527,16 +548,12 @@ impl GatewayService {
         tx: &DatabaseTransaction,
         principal: &Principal,
     ) -> Result<Vec<ModelR>, GatewayError> {
-        let models = gateway_model::Entity::find()
-            .filter(gateway_model::Column::Enabled.eq(true))
-            .all(tx)
-            .await
-            .map_err(db_err)?;
+        // 「可路由 + 对该身份可见」的口径与 `auto` 完全同源，两处各写一套正是三处口径漂移的来源
+        let models = visible_models(tx, principal.platform_role(), principal.tenant_role()).await?;
 
         let names = provider_names(tx).await?;
         let mut out: Vec<ModelR> = models
             .into_iter()
-            .filter(|m| role_allowed(m, principal.platform_role(), principal.tenant_role()))
             .map(|m| {
                 let provider_name = names.get(&m.provider_id).cloned();
                 model_to_r(m, provider_name)
@@ -572,8 +589,9 @@ impl GatewayService {
             Some(name) if !name.eq_ignore_ascii_case(AUTO_MODEL_NAME) => {
                 match find_model(tx, name, tenant_id).await {
                     Ok(model) => Some(model),
-                    Err(GatewayError::ModelNotFound(_)) => None,
-                    Err(err) => return Err(err),
+                    // 「查不到」在这里不算错：自助查询按身份级配额回答
+                    Err(LookupError::ModelNotFound(_)) => None,
+                    Err(err) => return Err(err.into()),
                 }
             }
             _ => None,
@@ -906,15 +924,15 @@ impl GatewayService {
         let page = req.page.unwrap_or(1).max(1);
 
         let mut query = gateway_usage::Entity::find();
-        if let Some(tid) = req.tenant_id.as_deref() {
-            if let Ok(id) = Uuid::parse_str(tid) {
-                query = query.filter(gateway_usage::Column::TenantId.eq(Some(id)));
-            }
+        if let Some(tid) = req.tenant_id.as_deref()
+            && let Ok(id) = Uuid::parse_str(tid)
+        {
+            query = query.filter(gateway_usage::Column::TenantId.eq(Some(id)));
         }
-        if let Some(mid) = req.model_id.as_deref() {
-            if let Ok(id) = Uuid::parse_str(mid) {
-                query = query.filter(gateway_usage::Column::ModelId.eq(id));
-            }
+        if let Some(mid) = req.model_id.as_deref()
+            && let Ok(id) = Uuid::parse_str(mid)
+        {
+            query = query.filter(gateway_usage::Column::ModelId.eq(id));
         }
         if let Some(from) = req.from {
             query = query.filter(
@@ -1150,174 +1168,6 @@ async fn assemble(
     })
 }
 
-/// 取模型：当前租户的私有模型优先，其次全局模型。
-///
-/// 两种来源都要显式区分（策略只保证「可见」，不保证 `name` 唯一），
-/// 因此这里逐个查而不是一次 `one()`——多行时 `one()` 会报错。
-async fn find_model(
-    tx: &DatabaseTransaction,
-    name: &str,
-    tenant_id: Option<Uuid>,
-) -> Result<gateway_model::Model, GatewayError> {
-    if let Some(tid) = tenant_id {
-        let scoped = gateway_model::Entity::find()
-            .filter(gateway_model::Column::Name.eq(name))
-            .filter(gateway_model::Column::TenantId.eq(Some(tid)))
-            .one(tx)
-            .await
-            .map_err(db_err)?;
-        if let Some(m) = scoped {
-            return Ok(m);
-        }
-    }
-
-    gateway_model::Entity::find()
-        .filter(gateway_model::Column::Name.eq(name))
-        .filter(gateway_model::Column::TenantId.is_null())
-        .one(tx)
-        .await
-        .map_err(db_err)?
-        .ok_or(GatewayError::ModelNotFound(name.to_string()))
-}
-
-/// 自动路由：在当前身份可见的模型里挑一个。
-///
-/// 排序偏好（越靠前越优先）：平台模型 → 支持工具的模型 → 创建早的（稳定优先）。
-/// 不做语义路由（不猜「这条消息该用谁」），只保证「目录里有 auto 就一定挑得出模型」。
-async fn pick_auto_model(
-    tx: &DatabaseTransaction,
-    platform_role: PlatformRole,
-    tenant_role: Option<TenantRole>,
-) -> Result<gateway_model::Model, GatewayError> {
-    let mut models = gateway_model::Entity::find()
-        .filter(gateway_model::Column::Enabled.eq(true))
-        .all(tx)
-        .await
-        .map_err(db_err)?;
-
-    models.retain(|m| role_allowed(m, platform_role, tenant_role));
-    models.sort_by_key(|m| {
-        (
-            m.tenant_id.is_some(),
-            !supports_tools(m),
-            m.created_at,
-            m.name.clone(),
-        )
-    });
-    models
-        .into_iter()
-        .next()
-        .ok_or_else(|| GatewayError::ModelNotFound(AUTO_MODEL_NAME.to_string()))
-}
-
-/// 服务身份出站需要的模型能力。
-///
-/// 两个变体的判定口径**故意不对称**，因为 `tools` 与 `embeddings` 在这个目录里的默认值
-/// 本来就相反（见 [`supports_tools`] / [`supports_embeddings`]）：
-///
-/// * 嵌入必须**显式声明**：把一个纯聊天模型当嵌入模型用只会拿到上游的 400/404；
-/// * 聊天只有**显式关闭** `tools` 才拒绝：绝大多数模型行不写 `capabilities`，
-///   若按「必须显式声明」判定，等于要求把整张模型表补一遍，而它们本来就能调工具。
-///
-/// 服务进程不接受「悄悄降级」：能力不足在目录这一层就说清楚，不推给上游。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServiceCapability {
-    /// 嵌入出站。
-    Embeddings,
-    /// 聊天出站（agent 运行时用，需要工具调用）。
-    Chat,
-}
-
-impl ServiceCapability {
-    fn check(self, model: &gateway_model::Model) -> Result<(), GatewayError> {
-        let missing = match self {
-            Self::Embeddings if !supports_embeddings(model) => "未声明 embeddings 能力",
-            Self::Chat if !supports_tools(model) => "已声明不支持工具调用",
-            Self::Embeddings | Self::Chat => return Ok(()),
-        };
-        Err(GatewayError::BadParam(format!(
-            "模型 {} {missing}",
-            model.name
-        )))
-    }
-}
-
-/// 模型是否声明了工具调用能力；**未声明视为支持**（与客户端 opt-out 口径一致）。
-fn supports_tools(model: &gateway_model::Model) -> bool {
-    model
-        .capabilities
-        .as_ref()
-        .and_then(|c| c.get("tools"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true)
-}
-
-/// 模型是否**显式**声明了嵌入能力。
-///
-/// 与 [`supports_tools`] 的默认值相反，这里未声明就是「不支持」：聊天模型全都吃
-/// `tools` 字段的缺省宽松口径，而把一个纯聊天模型当成嵌入模型用只会得到上游的
-/// 400/404，与其把失败推给上游，不如在目录这一层就说清楚。
-fn supports_embeddings(model: &gateway_model::Model) -> bool {
-    model
-        .capabilities
-        .as_ref()
-        .and_then(|c| c.get("embeddings"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-}
-
-/// 收敛能力声明：`None` / `null` / 空对象 → 未声明；只保留 `tools/reasoning/vision` 的布尔值。
-fn normalize_capabilities(raw: Option<Value>) -> Result<Option<Value>, GatewayError> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    if raw.is_null() {
-        return Ok(None);
-    }
-    let obj = raw
-        .as_object()
-        .ok_or_else(|| GatewayError::BadParam("capabilities 必须是对象".to_string()))?;
-
-    let mut out = serde_json::Map::new();
-    for key in ["tools", "reasoning", "vision", "embeddings"] {
-        if let Some(value) = obj.get(key) {
-            let flag = value.as_bool().ok_or_else(|| {
-                GatewayError::BadParam(format!("capabilities.{key} 必须是布尔值"))
-            })?;
-            out.insert(key.to_string(), Value::Bool(flag));
-        }
-    }
-    if out.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(Value::Object(out)))
-}
-
-/// 上下文窗口：非正数视为「未知」（清空）。
-fn normalize_context_window(raw: Option<i64>) -> Option<i64> {
-    raw.filter(|v| *v > 0)
-}
-
-/// 一次性取 `providerID → 展示名`，避免逐条模型查库。
-async fn provider_names(
-    tx: &DatabaseTransaction,
-) -> Result<std::collections::HashMap<Uuid, String>, GatewayError> {
-    let providers = gateway_provider::Entity::find()
-        .all(tx)
-        .await
-        .map_err(db_err)?;
-    Ok(providers.into_iter().map(|p| (p.id, p.name)).collect())
-}
-
-async fn find_provider_name(tx: &DatabaseTransaction, provider_id: Uuid) -> Option<String> {
-    gateway_provider::Entity::find_by_id(provider_id)
-        .one(tx)
-        .await
-        .ok()
-        .flatten()
-        .map(|p| p.name)
-}
-
 /// 目录里的自动路由伪条目：没有 id / provider（它不对应任何一行模型）。
 fn auto_model_r() -> ModelR {
     ModelR {
@@ -1334,29 +1184,6 @@ fn auto_model_r() -> ModelR {
         created_at: 0,
         updated_at: 0,
     }
-}
-
-/// 模型是否对该身份开放：`allow_roles` 未声明 / 空数组 = 所有人可用。
-///
-/// 角色来自 [`Principal`]（平台角色 + 当前租户角色），不再另行查库；
-/// 字面量比较留在网关这一层（`allow_roles` 是网关自己的列，不是权限判定）。
-fn role_allowed(
-    model: &gateway_model::Model,
-    platform: PlatformRole,
-    tenant_role: Option<TenantRole>,
-) -> bool {
-    let Some(json) = model.allow_roles.as_ref() else {
-        return true;
-    };
-    let Some(arr) = json.as_array() else {
-        return true;
-    };
-    if arr.is_empty() {
-        return true;
-    }
-    let roles: Vec<&str> = arr.iter().filter_map(|v| v.as_str()).collect();
-    roles.contains(&platform.as_str())
-        || tenant_role.is_some_and(|role| roles.contains(&role.as_str()))
 }
 
 fn chat_url(provider: &gateway_provider::Model) -> Result<String, GatewayError> {
@@ -1508,10 +1335,15 @@ async fn persist(
         }
     };
 
-    let mut failed = record_usage(scope.tx(), input).await.is_err();
-    if failed {
-        tracing::warn!("网关用量落库失败");
-    }
+    // 失败必须把原因打出来：只写「落库失败」时，缺列、策略拒绝、连接断全是同一行日志，
+    // 计量停摆可以安静地持续很久（见 B4 审查发现的 `gateway_usage` 缺列事故）。
+    let mut failed = match record_usage(scope.tx(), input).await {
+        Ok(_) => false,
+        Err(err) => {
+            tracing::warn!(error = %err, "网关用量落库失败");
+            true
+        }
+    };
     if config.gateway_audit_enabled() {
         let audit = record_audit(
             scope.tx(),
@@ -1523,8 +1355,8 @@ async fn persist(
             ip,
         )
         .await;
-        if audit.is_err() {
-            tracing::warn!("网关审计落库失败");
+        if let Err(err) = audit {
+            tracing::warn!(error = %err, "网关审计落库失败");
             failed = true;
         }
     }
@@ -1537,20 +1369,6 @@ async fn persist(
     if let Err(err) = result {
         tracing::warn!(error = %err, "网关用量落库收尾失败");
     }
-}
-
-/// 一次上游调用的 token 账。
-///
-/// `cache_hit` / `cache_miss` / `reasoning` 是 `Option`：并非所有供应商都回这几个字段，
-/// **null 表示「上游没给」，不能用 0 冒充** —— 否则缓存命中率会被未上报的请求拉低。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct TokenUsage {
-    prompt: i64,
-    completion: i64,
-    total: i64,
-    cache_hit: Option<i64>,
-    cache_miss: Option<i64>,
-    reasoning: Option<i64>,
 }
 
 struct Record {
@@ -1579,10 +1397,10 @@ impl Record {
             if payload.is_empty() || payload == "[DONE]" {
                 continue;
             }
-            if let Ok(v) = serde_json::from_str::<Value>(payload) {
-                if let Some(u) = v.get("usage") {
-                    self.usage = Some(parse_usage_json(u));
-                }
+            if let Ok(v) = serde_json::from_str::<Value>(payload)
+                && let Some(u) = v.get("usage")
+            {
+                self.usage = Some(gateway::usage::parse(u));
             }
         }
     }
@@ -1632,31 +1450,6 @@ fn sse_stream(
             }
         },
     )
-}
-
-fn parse_usage_json(u: &Value) -> TokenUsage {
-    let prompt = to_i64(u.get("prompt_tokens"));
-    let cache_hit = u.get("prompt_cache_hit_tokens").and_then(Value::as_i64);
-    // 上游只给 hit 时，未命中部分可以确定地推出来；两者都没给就留 null（未上报）
-    let cache_miss = u
-        .get("prompt_cache_miss_tokens")
-        .and_then(Value::as_i64)
-        .or_else(|| cache_hit.map(|hit| (prompt - hit).max(0)));
-    TokenUsage {
-        prompt,
-        completion: to_i64(u.get("completion_tokens")),
-        total: to_i64(u.get("total_tokens")),
-        cache_hit,
-        cache_miss,
-        reasoning: u
-            .get("completion_tokens_details")
-            .and_then(|details| details.get("reasoning_tokens"))
-            .and_then(Value::as_i64),
-    }
-}
-
-fn to_i64(value: Option<&Value>) -> i64 {
-    value.and_then(Value::as_i64).unwrap_or(0)
 }
 
 // ---- 转换 ----
@@ -1772,50 +1565,6 @@ mod tests {
 
     fn bad_param(err: GatewayError) -> bool {
         matches!(err, GatewayError::BadParam(_))
-    }
-
-    #[test]
-    fn usage_reports_cache_and_reasoning_tokens_when_upstream_provides_them() {
-        let usage = parse_usage_json(&serde_json::json!({
-            "prompt_tokens": 1200,
-            "completion_tokens": 300,
-            "total_tokens": 1500,
-            "prompt_cache_hit_tokens": 1024,
-            "prompt_cache_miss_tokens": 176,
-            "completion_tokens_details": { "reasoning_tokens": 240 }
-        }));
-        assert_eq!(usage.prompt, 1200);
-        assert_eq!(usage.completion, 300);
-        assert_eq!(usage.total, 1500);
-        assert_eq!(usage.cache_hit, Some(1024));
-        assert_eq!(usage.cache_miss, Some(176));
-        assert_eq!(usage.reasoning, Some(240));
-    }
-
-    #[test]
-    fn usage_derives_cache_miss_only_when_hit_is_reported() {
-        let derived = parse_usage_json(&serde_json::json!({
-            "prompt_tokens": 1000,
-            "prompt_cache_hit_tokens": 900
-        }));
-        assert_eq!(derived.cache_hit, Some(900));
-        assert_eq!(derived.cache_miss, Some(100));
-
-        // 两者都没给：保持 null，不能把「未上报」写成 0
-        let unknown = parse_usage_json(&serde_json::json!({ "prompt_tokens": 10 }));
-        assert_eq!(unknown.cache_hit, None);
-        assert_eq!(unknown.cache_miss, None);
-        assert_eq!(unknown.reasoning, None);
-    }
-
-    #[test]
-    fn usage_tolerates_cache_hit_greater_than_prompt() {
-        // 上游字段偶发不一致时不能出现负的未命中数
-        let usage = parse_usage_json(&serde_json::json!({
-            "prompt_tokens": 100,
-            "prompt_cache_hit_tokens": 120
-        }));
-        assert_eq!(usage.cache_miss, Some(0));
     }
 
     #[test]

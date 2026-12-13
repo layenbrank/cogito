@@ -3,7 +3,7 @@
 use uuid::Uuid;
 
 use crate::filters::exception::Exception;
-use crate::utils::code::{business, external, request, resource, system};
+use crate::utils::code::{business, request, resource};
 
 #[derive(Debug, thiserror::Error)]
 pub enum UploadError {
@@ -26,6 +26,10 @@ pub enum UploadError {
     Database(String),
     #[error("存储错误: {0}")]
     Storage(String),
+    /// 元数据在、字节不在：上传资产的内容被丢过（目录没持久化、换机器、误清）。
+    /// 语义上是「这个资源的内容已经没了」，不是「请求参数不对」。
+    #[error("文件内容不存在: {0}")]
+    ContentMissing(String),
     #[error("文件完整性校验失败")]
     ChecksumFailed,
     #[error("内部错误: {0}")]
@@ -48,6 +52,25 @@ impl From<std::io::Error> for UploadError {
     }
 }
 
+/// 资产规则判出来的失败 → 本模块的错误词汇。
+///
+/// 两边变体一一对应（`BadRequest` → 400、`Forbidden` → 403），所以这里没有默认分支：
+/// crate 那边新增变体时，这里会编译不过，而不是被悄悄折成 500。
+impl From<document::DocumentError> for UploadError {
+    fn from(err: document::DocumentError) -> Self {
+        match err {
+            document::DocumentError::BadRequest(msg) => Self::BadRequest(msg),
+            document::DocumentError::Forbidden => Self::Forbidden,
+            document::DocumentError::NotFound => Self::NotFound,
+            document::DocumentError::SessionGone => Self::SessionGone,
+            document::DocumentError::Database(err) => Self::Database(err.to_string()),
+            document::DocumentError::ContentMissing(hash) => Self::ContentMissing(hash),
+            document::DocumentError::ChecksumFailed => Self::ChecksumFailed,
+            document::DocumentError::Storage(msg) => Self::Storage(msg),
+        }
+    }
+}
+
 impl From<UploadError> for Exception {
     fn from(err: UploadError) -> Self {
         match err {
@@ -56,6 +79,11 @@ impl From<UploadError> for Exception {
             }
             UploadError::NotFound => {
                 Exception::custom(business::upload::FILE_NOT_FOUND, "资源不存在")
+            }
+            UploadError::ContentMissing(hash) => {
+                // 元数据在、字节不在：日志留下是哪个对象，免得只剩一句「文件没了」
+                tracing::warn!(cas_hash = %hash, "upload content missing in CAS");
+                Exception::custom(business::upload::FILE_NOT_FOUND, "文件内容已不存在")
             }
             UploadError::SessionGone => {
                 Exception::custom(business::upload::SESSION_GONE, "上传会话不存在或已结束")
@@ -72,10 +100,7 @@ impl From<UploadError> for Exception {
             UploadError::InvalidId => {
                 Exception::custom(request::INVALID_PARAMETER_VALUE, "资源 ID 无效")
             }
-            UploadError::Database(msg) => {
-                tracing::error!(error = %msg, "upload database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            UploadError::Database(msg) => Exception::database(msg),
             UploadError::Storage(msg) => {
                 tracing::error!(error = %msg, "upload storage error");
                 Exception::custom(business::upload::UPLOAD_FAILED, "文件上传失败")
@@ -83,10 +108,7 @@ impl From<UploadError> for Exception {
             UploadError::ChecksumFailed => {
                 Exception::custom(business::upload::CHECKSUM_FAILED, "文件完整性校验失败")
             }
-            UploadError::Internal(msg) => {
-                tracing::error!(error = %msg, "upload internal error");
-                Exception::custom(system::INTERNAL_ERROR, "内部错误")
-            }
+            UploadError::Internal(msg) => Exception::internal_from(msg),
         }
     }
 }

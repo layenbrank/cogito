@@ -4,7 +4,12 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "dict_type_item")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_name = "typeCode", column_type = "Text")]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        column_name = "typeCode",
+        column_type = "Text"
+    )]
     pub type_code: String,
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub value: String,

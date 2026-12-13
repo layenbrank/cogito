@@ -31,9 +31,13 @@ async fn main() {
         "worker starting"
     );
 
+    cogito_service::services::upload::storage::configure(configure.upload.cas_dir.clone());
+
     let storage = Storage::new(configure.database_uri())
         .await
         .expect("Failed to connect to database");
+    // 与 api 同一份自检：worker 的写入多是 best-effort，缺列时会安静丢数据
+    cogito_service::bootstrap::warn_if_schema_drifted(&storage).await;
     let dispatcher =
         WorkerDispatcher::from_configure(&configure).expect("Failed to build dispatcher");
     let options = runner::LoopOptions::from_configure(&configure);
@@ -105,7 +109,8 @@ async fn scheduler_loop(storage: Storage, configure: Configure) {
     loop {
         let now = chrono::Utc::now().timestamp_millis();
         let count =
-            cogito_service::worker::scheduler::tick(&storage, &configure, durable.as_ref(), now).await;
+            cogito_service::worker::scheduler::tick(&storage, &configure, durable.as_ref(), now)
+                .await;
         let wait = if count > 0 {
             std::time::Duration::from_secs(1)
         } else {

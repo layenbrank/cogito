@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::clients::compute::{
-    AgentToolCall, AgentToolInvocationRequest, ComputeClient, ComputeError, CallMeta,
+    AgentToolCall, AgentToolInvocationRequest, CallMeta, ComputeClient, ComputeError,
     INTERNAL_SCHEMA_VERSION,
 };
 use crate::services::mcp::error::RpcError;
@@ -70,7 +70,10 @@ impl McpService {
 
         // 目录里的工具名（含前缀）；不认识的直接报参数错（不是 method_not_found）。
         let Some(tool_name) = compute_name(&params.name) else {
-            return Err(RpcError::invalid_params(format!("不存在名为 {} 的工具", params.name)));
+            return Err(RpcError::invalid_params(format!(
+                "不存在名为 {} 的工具",
+                params.name
+            )));
         };
 
         // 写工具进目录但不执行：MCP 装不下审批半程。

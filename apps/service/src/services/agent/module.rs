@@ -12,7 +12,7 @@ use crate::services::agent::controller::AgentController;
 pub struct AgentModule;
 
 impl AgentModule {
-    /// 平台运维列表，与租户面 `/agent` 分开，避免 `Auth::isRequired` 吃掉 ADMIN 路由。
+    /// 平台运维列表，与租户面 `/agent` 分开，避免 `Auth::is_required` 吃掉 ADMIN 路由。
     pub fn configure_admin(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::resource("/admin/agent/tasks")
@@ -24,12 +24,14 @@ impl AgentModule {
     pub fn configure(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::scope("/agent")
-                .wrap(Auth::isRequired())
-                .service(web::resource("/tasks").route(web::post().to(AgentController::toWrite)))
-                .service(web::resource("/tasks/{id}").route(web::get().to(AgentController::toRead)))
+                .wrap(Auth::is_required())
+                .service(web::resource("/tasks").route(web::post().to(AgentController::to_write)))
+                .service(
+                    web::resource("/tasks/{id}").route(web::get().to(AgentController::to_read)),
+                )
                 .service(
                     web::resource("/tasks/{id}/approvals/{approvalID}")
-                        .route(web::post().to(AgentController::toDecide)),
+                        .route(web::post().to(AgentController::to_decide)),
                 ),
         );
     }

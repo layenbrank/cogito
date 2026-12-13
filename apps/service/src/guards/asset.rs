@@ -12,7 +12,7 @@
 //!   借出 hash 命中且已完成的那一行用于克隆，**借不到未完成会话**。
 //!
 //! 与租户守卫一样，这里只有作用域，**没有权限判定**：能不能下这份文件由领域层
-//! （`upload::validation::ensure_can_download`）决定，守卫只保证「看得到才可能有结论」。
+//! （`document::validation::ensure_can_download`）决定，守卫只保证「看得到才可能有结论」。
 
 use identity::UserId;
 use sea_orm::{DatabaseTransaction, DbErr};

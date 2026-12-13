@@ -17,7 +17,7 @@ use crate::services::subscription::schema::SubscribeP;
         (status = "default", description = "业务异常（非租户成员）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toList_doc() {}
+pub fn to_list_doc() {}
 
 #[utoipa::path(
     post,
@@ -34,7 +34,7 @@ pub fn toList_doc() {}
         (status = "default", description = "业务异常（参数错误 / 权限不足）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toWrite_doc() {}
+pub fn to_write_doc() {}
 
 #[utoipa::path(
     delete,
@@ -53,7 +53,7 @@ pub fn toWrite_doc() {}
         (status = "default", description = "业务异常（未找到）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRemove_doc() {}
+pub fn to_remove_doc() {}
 
 #[utoipa::path(
     get,

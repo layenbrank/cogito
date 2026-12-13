@@ -13,4 +13,4 @@ use super::common::{ApplicationEnvelope, Exception};
         (status = "default", description = "业务异常（服务错误）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRead_doc() {}
+pub fn to_read_doc() {}

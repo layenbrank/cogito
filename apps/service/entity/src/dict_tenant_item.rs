@@ -6,7 +6,12 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_name = "tenantID")]
     pub tenant_id: Uuid,
-    #[sea_orm(primary_key, auto_increment = false, column_name = "typeCode", column_type = "Text")]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        column_name = "typeCode",
+        column_type = "Text"
+    )]
     pub type_code: String,
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub value: String,

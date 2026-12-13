@@ -3,3 +3,23 @@ name              = "document"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[dependencies]
+chrono     = { workspace = true } # 上传会话的有效期判定
+entity     = { workspace = true } # asset 实体
+serde      = { workspace = true } # viewers 编解码、契约词汇
+serde_json = { workspace = true } # viewers 存的是 JSON 列
+sea-orm    = { workspace = true } # Json 列类型（不做查询）
+thiserror  = { workspace = true }
+# 只用来在「库里的字面量不认识」时留痕：降级成 FAILED / PRIVATE 是状态与权限的静默变更，
+# 丢了这条日志就再没人知道库里有脏值。
+tracing = { workspace = true }
+# 分片流（`Stream` 组合子）：整文件动辄 GB，必须边读边发
+futures = { workspace = true }
+# 内容寻址的文件名就是 SHA-256：哈希实现跟着 crate 走
+sha2   = { workspace = true }
+tokio  = { workspace = true } # 文件 I/O（fs / File / AsyncReadExt）
+# utoipa 只是**编译期元数据**（不碰 HTTP）：`Visibility` / `UploadStatus` 既是库里的字面量
+# 又是 openapi 里的枚举，两份定义迟早漂移，所以让契约直接引用这里的类型。
+utoipa = { workspace = true }
+uuid   = { workspace = true }

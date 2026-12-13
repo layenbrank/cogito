@@ -6,7 +6,7 @@
 use uuid::Uuid;
 
 use crate::filters::exception::Exception;
-use crate::utils::code::{business, external, system};
+use crate::utils::code::business;
 
 /// rag 索引域的领域错误。
 #[derive(Debug, thiserror::Error)]
@@ -83,14 +83,8 @@ impl From<RagError> for Exception {
                     "编排服务暂时不可用，请稍后重试",
                 )
             }
-            RagError::Database(msg) => {
-                tracing::error!(error = %msg, "rag 索引数据库错误");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
-            RagError::Ledger(msg) => {
-                tracing::error!(error = %msg, "rag 索引台账错误");
-                Exception::custom(system::INTERNAL_ERROR, "内部错误")
-            }
+            RagError::Database(msg) => Exception::database(msg),
+            RagError::Ledger(msg) => Exception::internal_from(msg),
             RagError::EmptyQuery => Exception::custom(business::rag::EMPTY_QUERY, "检索词不能为空"),
             RagError::ComputeUnavailable(msg) => {
                 tracing::error!(error = %msg, "rag 检索不可用");
@@ -106,6 +100,8 @@ impl From<RagError> for Exception {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::code::external;
+    use crate::utils::code::system;
 
     #[test]
     fn validation_errors_keep_their_own_codes() {

@@ -50,6 +50,19 @@ cargo run -p migration -- fresh     # 或 sea-orm-cli migrate fresh
 
 记账表 `migration` 由 Migrator 维护，不要在业务迁移里 DROP。
 
+### 启动期自检（schema drift）
+
+`cargo run --bin cogito`（以及 `--bin worker`）启动时会拿 `entity` 声明与 `information_schema`
+比一次列清单（`src/bootstrap/schema.rs`），兜住「改了 `000001` 但库是旧的」这类情况：
+
+- 不一致 → 每张表一条 `ERROR`，写明缺哪几列，并给出重建 / 手工 `ALTER TABLE` 的指引；
+- `/api/ready` 多一条 `schema` 检查（`critical=false`）：drift 时整体 `degraded`、`detail`
+  列出「哪张表缺哪几列」，HTTP 仍 200 —— drift 只打穿动到那张表的接口，不该把全站摘流。
+
+为什么必须探：旧库 `up` 是 no-op，而 best-effort 写入（网关计量、审计）失败只 warn，
+少了列就会静默丢数据。集成测试 `tests/tenant_isolation.rs::schema_matches_entity_declarations`
+在 `fresh` 之后断言两者一致，把这件事挡在 CI 里。
+
 ## 列名约定
 
 - **DB 列名一律 camelCase，禁止 snake_case**（`createdAt`、`tenantID`、`baseURL`、`apiKeyEnc`、`promptTokens`…）；主键列名仍为单词 `id`。

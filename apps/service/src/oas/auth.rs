@@ -185,7 +185,7 @@ pub fn signup_doc() {}
         (status = "default", description = "业务异常（未登录（code=300001））：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRead_doc() {}
+pub fn to_read_doc() {}
 
 /// 更新当前用户 Profile
 #[utoipa::path(
@@ -216,7 +216,7 @@ pub fn toRead_doc() {}
         (status = "default", description = "业务异常（未登录或参数错误）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toUpdate_doc() {}
+pub fn to_update_doc() {}
 
 /// 登出（JWT 黑名单）
 #[utoipa::path(

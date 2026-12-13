@@ -52,6 +52,8 @@ pub struct UpdateP {
     pub birthday: Option<String>,
     #[schema(example = 30)]
     pub age: Option<u32>,
+    /// 缺省 = 不改；`null` = 清空；字符串 = 改成它（`double_option` 才让 `null` 不被折成「没传」）。
+    #[serde(default, deserialize_with = "crate::utils::serde::double_option")]
     #[schema(example = "550e8400-e29b-41d4-a716-446655440000")]
     pub avatar: Option<Option<String>>,
     #[schema(example = "USER")]
@@ -77,7 +79,7 @@ impl From<asset::Model> for Avatar {
     fn from(asset: asset::Model) -> Self {
         Self {
             id: asset.id.to_string(),
-            url: format!("/api/v1/upload/files/{}", asset.hash),
+            url: crate::utils::paths::file_url(&asset.hash),
             mime: asset.mime,
             name: asset.name,
         }

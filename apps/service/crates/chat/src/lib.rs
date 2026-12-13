@@ -305,14 +305,21 @@ mod tests {
     fn missing_rows_are_created() {
         let id = Uuid::new_v4();
         let plan = plan_sessions(5, &[row(id, "新的", false)], &[]);
-        assert_eq!(plan.actions, vec![SessionAction::Create(row(id, "新的", false))]);
+        assert_eq!(
+            plan.actions,
+            vec![SessionAction::Create(row(id, "新的", false))]
+        );
         assert!(plan.conflicts.is_empty());
     }
 
     #[test]
     fn identical_rows_are_skipped_without_burning_a_revision() {
         let id = Uuid::new_v4();
-        let plan = plan_sessions(5, &[row(id, "标题", true)], &[snapshot(id, "标题", true, 5)]);
+        let plan = plan_sessions(
+            5,
+            &[row(id, "标题", true)],
+            &[snapshot(id, "标题", true, 5)],
+        );
         assert_eq!(plan.actions, vec![SessionAction::Skip(id)]);
     }
 
@@ -333,7 +340,11 @@ mod tests {
     fn a_later_server_write_with_identical_fields_is_not_a_conflict() {
         let id = Uuid::new_v4();
         // 服务端在水位 7 动过（例如置顶开关来回一次），但当前值与客户端一致 → 无操作
-        let plan = plan_sessions(5, &[row(id, "标题", true)], &[snapshot(id, "标题", true, 7)]);
+        let plan = plan_sessions(
+            5,
+            &[row(id, "标题", true)],
+            &[snapshot(id, "标题", true, 7)],
+        );
         assert_eq!(plan.actions, vec![SessionAction::Skip(id)]);
         assert!(plan.conflicts.is_empty());
     }

@@ -17,13 +17,11 @@ pub struct ChatModule;
 impl ChatModule {
     pub fn configure(cfg: &mut web::ServiceConfig) {
         cfg.service(
-            web::scope("/chat")
-                .wrap(Auth::isRequired())
-                .service(
-                    web::resource("/sync")
-                        .route(web::post().to(ChatController::toWrite))
-                        .route(web::get().to(ChatController::toRead)),
-                ),
+            web::scope("/chat").wrap(Auth::is_required()).service(
+                web::resource("/sync")
+                    .route(web::post().to(ChatController::to_write))
+                    .route(web::get().to(ChatController::to_read)),
+            ),
         );
     }
 }

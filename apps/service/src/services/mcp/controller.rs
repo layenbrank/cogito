@@ -29,7 +29,7 @@ pub struct McpController;
 
 impl McpController {
     /// 一条 JSON-RPC 消息的入口：鉴权 → 分发 → 包装 JSON-RPC 响应。
-    pub async fn toWrite(
+    pub async fn to_write(
         db: web::Data<Arc<Storage>>,
         compute: web::Data<Option<Arc<ComputeClient>>>,
         config: web::Data<Arc<Configure>>,
@@ -44,7 +44,12 @@ impl McpController {
 
         let request: JsonRpcRequest = match serde_json::from_slice(&body) {
             Ok(request) => request,
-            Err(err) => return Ok(rpc_err(serde_json::Value::Null, RpcError::parse_error(format!("Parse error: {err}")))),
+            Err(err) => {
+                return Ok(rpc_err(
+                    serde_json::Value::Null,
+                    RpcError::parse_error(format!("Parse error: {err}")),
+                ));
+            }
         };
         if request.jsonrpc != mcp::RPC_VERSION {
             return Ok(rpc_err(

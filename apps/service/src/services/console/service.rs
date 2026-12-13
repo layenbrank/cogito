@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::filters::exception::Exception;
 use crate::guards::platform::PlatformScope;
 use crate::services::console::schema::{PreferenceP, PreferenceR, SummaryR};
-use crate::utils::code::{external, request};
+use crate::utils::code::request;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConsoleError {
@@ -21,10 +21,7 @@ impl From<ConsoleError> for Exception {
     fn from(err: ConsoleError) -> Self {
         match err {
             ConsoleError::BadParam(msg) => Exception::custom(request::INVALID_PARAMETER_VALUE, msg),
-            ConsoleError::Db(msg) => {
-                tracing::error!(error = %msg, "console preference database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            ConsoleError::Db(msg) => Exception::database(msg),
         }
     }
 }
@@ -66,7 +63,7 @@ impl ConsoleService {
         })
     }
 
-    pub async fn toRead(
+    pub async fn to_read(
         scope: &PlatformScope,
         actor: Uuid,
     ) -> Result<Option<PreferenceR>, ConsoleError> {
@@ -79,7 +76,7 @@ impl ConsoleService {
         Ok(row.map(into_r))
     }
 
-    pub async fn toUpdate(
+    pub async fn to_update(
         scope: &PlatformScope,
         actor: Uuid,
         body: PreferenceP,
@@ -106,8 +103,12 @@ impl ConsoleService {
 
         let nav_order = Value::Array(body.nav_order.into_iter().map(Value::String).collect());
         let pinned_nav = Value::Array(body.pinned_nav.into_iter().map(Value::String).collect());
-        let dashboard_widgets =
-            Value::Array(body.dashboard_widgets.into_iter().map(Value::String).collect());
+        let dashboard_widgets = Value::Array(
+            body.dashboard_widgets
+                .into_iter()
+                .map(Value::String)
+                .collect(),
+        );
         let bookmarks = Value::Array(body.bookmarks);
 
         let model = if let Some(row) = existing {
@@ -168,4 +169,3 @@ fn string_array(value: &Value) -> Vec<String> {
         _ => vec![],
     }
 }
-

@@ -3,6 +3,8 @@
 use actix_web::{HttpMessage, dev::ServiceRequest, http::header, web::Bytes};
 use futures::StreamExt;
 
+use crate::utils::paths;
+
 const SENSITIVE_KEYS: &[&str] = &[
     "password",
     "passwd",
@@ -48,17 +50,22 @@ pub fn skip_response_peek(
     headers: &actix_web::http::header::HeaderMap,
     max: usize,
 ) -> bool {
-    if path.starts_with("/api/v1/upload/files/") || path.starts_with("/api/v1/upload/asset/") {
-        return true;
+    // 前缀与下载地址的唯一定义同源（utils::paths）：中间件依赖 service 是反向依赖
+    for prefix in [paths::FILE_URL_PREFIX, paths::ASSET_URL_PREFIX] {
+        if path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+        {
+            return true;
+        }
     }
     if let Some(len) = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|h| h.to_str().ok())
         .and_then(|s| s.parse::<usize>().ok())
+        && len > max
     {
-        if len > max {
-            return true;
-        }
+        return true;
     }
     match headers
         .get(header::CONTENT_TYPE)
@@ -178,14 +185,14 @@ pub fn redact_text(input: &str) -> String {
             let start = idx + colon_rel + 1;
             let rest = &s[start..];
             let trimmed = rest.trim_start();
-            if let Some(stripped) = trimmed.strip_prefix('"') {
-                if let Some(end) = stripped.find('"') {
-                    let value_start = start + (rest.len() - trimmed.len()) + 1;
-                    let value_end = value_start + end;
-                    s.replace_range(value_start..value_end, "***");
-                    from = value_start + 3;
-                    continue;
-                }
+            if let Some(stripped) = trimmed.strip_prefix('"')
+                && let Some(end) = stripped.find('"')
+            {
+                let value_start = start + (rest.len() - trimmed.len()) + 1;
+                let value_end = value_start + end;
+                s.replace_range(value_start..value_end, "***");
+                from = value_start + 3;
+                continue;
             }
             from = idx + pattern.len();
         }

@@ -70,10 +70,7 @@ impl From<SsoError> for Exception {
                 Exception::custom(external::THIRD_PARTY_API_ERROR, "身份提供商异常")
             }
             SsoError::Url(_) => Exception::custom(system::INTERNAL_ERROR, "授权地址异常"),
-            SsoError::Db(msg) => {
-                tracing::error!(error = %msg, "sso database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            SsoError::Db(msg) => Exception::database(msg),
             SsoError::Cache(msg) => {
                 tracing::error!(error = %msg, "sso cache error");
                 Exception::custom(external::CACHE_ERROR, "缓存错误")

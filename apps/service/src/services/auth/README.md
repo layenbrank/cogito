@@ -101,7 +101,12 @@ import GoCaptcha from 'go-captcha-react'
   这样「本人看自己的 `PRIVATE` 头像」与「按 id 联查他人头像」都能拿到行；
   `load_avatar_of(db, owner, avatar_id)` 在作用域内读、随后 rollback。
 - **写**（`PUT /auth/profile` 带 `avatar`）：在同一 `AccountScope` 内校验
-  「asset 存在 + `COMPLETED` + `creator` = 当前用户」，通过后把 `visibility` **提为 `PUBLIC`** 再 commit。
+  「asset 存在 + `COMPLETED` + `creator` = 当前用户 + **字节还在 CAS 里**」，通过后把 `visibility`
+  **提为 `PUBLIC`** 再 commit。最后那条内容是必须的：行说 `COMPLETED` 只能证明「曾经传完过」，
+  CAS 目录没持久化过一次，绑上去的就是一个永远打不开的地址（`<img>` 拿到 404，界面只剩首字母）。
+- **清空**：`avatar`（以及 email / phone / gender / birthday）用 `Option<Option<T>>` +
+  [`double_option`](../../utils/serde.rs) 表达三态——**缺省 = 不改，`null` = 清空，字符串 = 改成它**。
+  serde 默认会把 `null` 折成「没传」，直接写 `Option<T>` 的字段永远清不掉。
 - 头像属于**公开档案数据**（要按 id 直接渲染，且会被他人页面引用），因此统一按 `PUBLIC` 处理；
   提权只发生在绑定路径上，不会放宽其它资产。
 - 历史行（在行级策略上线前绑定、仍是 `PRIVATE` 的头像）需要运维回填一次：

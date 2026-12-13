@@ -23,13 +23,13 @@ impl RagModule {
     pub fn configure(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::scope("/rag")
-                .wrap(Auth::isRequired())
+                .wrap(Auth::is_required())
                 .service(
-                    web::resource("/index-tasks").route(web::post().to(IndexController::toWrite)),
+                    web::resource("/index-tasks").route(web::post().to(IndexController::to_write)),
                 )
                 .service(
                     web::resource("/index-tasks/{id}")
-                        .route(web::get().to(IndexController::toRead)),
+                        .route(web::get().to(IndexController::to_read)),
                 )
                 // 检索：只读，结果由客户端自己与本地命中融合（服务端不做 RRF）。
                 .service(web::resource("/search").route(web::post().to(IndexController::search))),

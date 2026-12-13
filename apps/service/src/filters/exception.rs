@@ -1,14 +1,13 @@
 //! 异常响应信封（Nest Filter 角色）
 
 use actix_web::{HttpResponse, Result, http::StatusCode};
+use configures::runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
 use crate::middlewares::trace;
-use crate::utils::code::{self, auth, request, resource, system};
-
-use configures::runtime;
+use crate::utils::code::{self, auth, external, request, resource, system};
 
 /// 是否返回 Exception.details（非生产环境）。
 pub fn details_enabled(is_production: bool) -> bool {
@@ -18,6 +17,7 @@ pub fn details_enabled(is_production: bool) -> bool {
 /// 异常响应结构
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = ErrorEnvelope)]
+#[allow(non_snake_case)] // 字段名就是线上 JSON 键（客户端按 traceID 取链路 id），不改；本地名一旦 snake 化就要动契约
 pub struct Exception {
     /// 业务错误码 (非0表示各种业务错误)
     pub code: i32,
@@ -26,14 +26,17 @@ pub struct Exception {
     pub timestamp: i64,
     /// 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub traceID: Option<String>,
+    pub traceID: Option<Box<str>>,
+    /// 可选的附加载荷。
+    // 装箱是有意的：`Exception` 是 `Result::Err` 的普遍类型，徒手放 `Value` 会让每个 `?` 都拷
+    // 128 字节以上（clippy `result_large_err` 曾报 93 处）。实现细节，不进对外契约描述。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Object, nullable = true)]
-    pub data: Option<Value>,
+    pub data: Option<Box<Value>>,
     /// 详细错误信息（仅非生产环境返回）
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Object, nullable = true)]
-    pub details: Option<Value>,
+    pub details: Option<Box<Value>>,
 }
 
 impl Exception {
@@ -44,7 +47,7 @@ impl Exception {
             msg: msg.into(),
             data: None,
             timestamp: chrono::Utc::now().timestamp_millis(),
-            traceID: trace::current_trace_id(),
+            traceID: trace::current_trace_id().map(Into::into),
             details: None,
         }
     }
@@ -79,10 +82,25 @@ impl Exception {
         Self::base(code, message)
     }
 
+    /// 数据库故障：**唯一**的「库出错 → 500」出口（日志也在这里）。
+    ///
+    /// 以前 33 处各写一遍 `custom(external::DATABASE_ERROR, "数据库错误")`，其中只有一半顺手打了
+    /// 日志，故障排查全靠运气。码值与提示语是租户无关的常量，没有逐点定制的理由。
+    pub fn database(err: impl std::fmt::Display) -> Self {
+        tracing::error!(error = %err, "database error");
+        Self::base(external::DATABASE_ERROR, "数据库错误")
+    }
+
+    /// 内部故障：不向调用方解释原因，日志在这里留全因。
+    pub fn internal_from(err: impl std::fmt::Display) -> Self {
+        tracing::error!(error = %err, "internal error");
+        Self::base(system::INTERNAL_ERROR, "内部错误")
+    }
+
     /// 添加详细错误信息（生产环境忽略）
     pub fn with_details(mut self, details: Value) -> Self {
         if details_enabled_for(runtime::is_production()) {
-            self.details = Some(details);
+            self.details = Some(Box::new(details));
         }
         self
     }
@@ -171,26 +189,4 @@ mod tests {
             "无链路上下文时不应输出空 traceID"
         );
     }
-}
-
-#[macro_export]
-macro_rules! fail {
-    (bad_request, $message:expr) => {
-        $crate::filters::exception::Exception::bad_request($message).transform()
-    };
-    (unauthorized, $message:expr) => {
-        $crate::filters::exception::Exception::unauthorized($message).transform()
-    };
-    (forbidden, $message:expr) => {
-        $crate::filters::exception::Exception::forbidden($message).transform()
-    };
-    (not_found, $message:expr) => {
-        $crate::filters::exception::Exception::not_found($message).transform()
-    };
-    (internal, $message:expr) => {
-        $crate::filters::exception::Exception::internal_error($message).transform()
-    };
-    ($code:expr, $message:expr) => {
-        $crate::filters::exception::Exception::custom($code, $message).transform()
-    };
 }

@@ -1,4 +1,8 @@
 //! 成功响应信封（Nest Interceptor 角色）
+//!
+//! 只覆盖「一次业务调用成功了吗」这类 JSON 响应。流式与大响应（SSE、下载、导出、JSON-RPC、
+//! 渠道 ack、302）**不套信封**——形状由各自协议决定，走 [`crate::interceptors::stream`]
+//! （那里有一张按类别列出的排除清单，新增绕过信封的端点请先登记）。
 
 use actix_web::{HttpResponse, Result};
 use serde::{Deserialize, Serialize};
@@ -8,6 +12,7 @@ use crate::utils::code::SUCCESS;
 
 /// 统一的成功响应信封
 #[derive(Debug, Serialize, Deserialize)]
+#[allow(non_snake_case)] // 字段名就是线上 JSON 键（客户端按 traceID 取链路 id），不改；本地名一旦 snake 化就要动契约
 pub struct Envelope<T> {
     /// 业务状态码
     pub code: i32,

@@ -60,19 +60,19 @@ impl ApplicationService {
         }
     }
 
-    pub async fn toRead() -> Result<App, ApplicationError> {
+    pub async fn to_read() -> Result<App, ApplicationError> {
         Ok(Self::mock_app("https://api.example.com"))
     }
 
-    pub async fn toWrite() -> Result<App> {
+    pub async fn to_write() -> Result<App> {
         Ok(Self::mock_app("http://api.example.com"))
     }
 
-    pub fn toUpdate() -> Result<App> {
+    pub fn to_update() -> Result<App> {
         Ok(Self::mock_app("http://api.example.com"))
     }
 
-    pub fn toRemove() -> Result<App> {
+    pub fn to_remove() -> Result<App> {
         Ok(Self::mock_app("http://api.example.com"))
     }
 }

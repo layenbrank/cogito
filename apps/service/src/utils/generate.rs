@@ -18,7 +18,7 @@ pub fn generate_jwt_secret() -> String {
 pub fn generate_aes_key() -> String {
     let mut key = [0u8; 32];
     rand::rng().fill_bytes(&mut key);
-    STANDARD.encode(&key)
+    STANDARD.encode(key)
 }
 
 /// 生成安全的 CVID (加密随机数，符合 GUID v4 标准)

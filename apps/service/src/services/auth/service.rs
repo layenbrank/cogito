@@ -1,8 +1,9 @@
+use std::str::FromStr;
+
 use chrono::{Datelike, Utc};
 use entity::{asset, auth};
 use identity::{AccountStatus, PlatformRole, UserId};
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set};
-use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::clients::redis::RedisPool;
@@ -19,6 +20,7 @@ use crate::services::auth::schema::{
 };
 use crate::services::tenant::service::TenantService;
 use crate::services::upload::schema::Visibility;
+use crate::services::upload::storage;
 use crate::utils::code::{auth as auth_codes, business, external, request, resource, system};
 use crate::utils::db::is_unique_violation;
 use crate::utils::encryption::{EncryptionError, encrypt_password, verify_password};
@@ -56,10 +58,7 @@ impl From<ProfileError> for Exception {
                 Exception::custom(resource::ACCESS_RESTRICTED, "资源访问被限制")
             }
             ProfileError::BadParam(msg) => Exception::custom(request::INVALID_PARAMETER_VALUE, msg),
-            ProfileError::Db(msg) => {
-                tracing::error!(error = %msg, "profile database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            ProfileError::Db(msg) => Exception::database(msg),
         }
     }
 }
@@ -130,10 +129,7 @@ impl From<AuthError> for Exception {
                 Exception::custom(system::INTERNAL_ERROR, "加密服务异常")
             }
             AuthError::JwtError(_) => Exception::custom(system::INTERNAL_ERROR, "令牌服务异常"),
-            AuthError::DatabaseError(msg) => {
-                tracing::error!(error = %msg, "auth database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            AuthError::DatabaseError(msg) => Exception::database(msg),
             AuthError::CacheError(msg) => {
                 tracing::error!(error = %msg, "auth cache error");
                 Exception::custom(external::CACHE_ERROR, "缓存错误")
@@ -212,8 +208,7 @@ pub async fn load_avatar(
     let Some(id) = avatar_id else {
         return Ok(None);
     };
-    asset::Entity::find_by_id(id)
-        .one(tx)
+    document::persistence::find_visible(tx, id)
         .await
         .map_err(|e| ProfileError::Db(e.to_string()))
 }
@@ -257,10 +252,10 @@ pub async fn phone_free(
         .await
         .map_err(|e| ProfileError::Db(e.to_string()))?;
 
-    if let Some(user) = existing {
-        if exclude_id != Some(user.id) {
-            return Err(ProfileError::PhoneTaken);
-        }
+    if let Some(user) = existing
+        && exclude_id != Some(user.id)
+    {
+        return Err(ProfileError::PhoneTaken);
     }
 
     Ok(())
@@ -276,10 +271,10 @@ pub async fn username_free(
         .await
         .map_err(|e| ProfileError::Db(e.to_string()))?;
 
-    if let Some(user) = existing {
-        if exclude_id != Some(user.id) {
-            return Err(ProfileError::UsernameTaken);
-        }
+    if let Some(user) = existing
+        && exclude_id != Some(user.id)
+    {
+        return Err(ProfileError::UsernameTaken);
     }
 
     Ok(())
@@ -318,8 +313,56 @@ pub async fn check_avatar(
         .await
         .map_err(|e| ProfileError::Db(e.to_string()))?;
 
-    let asset = asset::Entity::find_by_id(id)
-        .one(scope.tx())
+    // 校验与「提升为 PUBLIC」放在同一段事务里：核对不过就整段回滚，
+    // 不会出现「改了可见性但没通过校验」的中间态。
+    let staged = async {
+        let (asset, chunk_hashes) = verify_avatar_asset(scope.tx(), id, user_id).await?;
+        // 内容是 stat 级判定（只看文件在不在，不读字节），可以留在事务里。
+        if !storage::cas().present(&chunk_hashes) {
+            return Err(ProfileError::AvatarMissing);
+        }
+        // 可见性由文档域改：`updater` / `updatedAt` 与可见性字面量都在那边一处写
+        document::persistence::update_visibility(
+            scope.tx(),
+            asset,
+            Visibility::Public.as_str(),
+            None,
+            user_id,
+        )
+        .await
+        .map_err(|e| ProfileError::Db(e.to_string()))?;
+        Ok(())
+    }
+    .await;
+
+    match staged {
+        Ok(()) => {
+            scope
+                .commit()
+                .await
+                .map_err(|e| ProfileError::Db(e.to_string()))?;
+            Ok(id)
+        }
+        Err(err) => {
+            scope
+                .rollback()
+                .await
+                .map_err(|e| ProfileError::Db(e.to_string()))?;
+            Err(err)
+        }
+    }
+}
+
+/// 头像资产的元数据核对 + 分片清单：任何一项不过都算「这份资产当不了头像」。
+///
+/// 「行说 COMPLETED」不等于「字节还在」：CAS 目录没持久化过一次，内容就没了，
+/// 绑上去的头像会是一个永远打不开的地址。所以清单还要再验内容（见 [`check_avatar`]）。
+async fn verify_avatar_asset(
+    tx: &DatabaseTransaction,
+    id: Uuid,
+    user_id: Uuid,
+) -> Result<(asset::Model, Vec<String>), ProfileError> {
+    let asset = document::persistence::find_visible(tx, id)
         .await
         .map_err(|e| ProfileError::Db(e.to_string()))?
         .ok_or(ProfileError::AvatarMissing)?;
@@ -336,25 +379,13 @@ pub async fn check_avatar(
         return Err(ProfileError::BadParam("头像文件必须是图片类型".to_string()));
     }
 
-    if asset.visibility != Visibility::Public.as_str() {
-        asset::ActiveModel {
-            id: Set(id),
-            visibility: Set(Visibility::Public.as_str().to_string()),
-            updated_at: Set(Utc::now().fixed_offset()),
-            updater: Set(Some(user_id)),
-            ..Default::default()
-        }
-        .update(scope.tx())
+    let chunks = document::persistence::list_chunk_rows(tx, asset.id)
         .await
         .map_err(|e| ProfileError::Db(e.to_string()))?;
+    if chunks.len() != asset.total as usize {
+        return Err(ProfileError::AvatarMissing);
     }
-
-    scope
-        .commit()
-        .await
-        .map_err(|e| ProfileError::Db(e.to_string()))?;
-
-    Ok(id)
+    Ok((asset, chunks.into_iter().map(|row| row.hash).collect()))
 }
 
 pub struct AuthService;
@@ -499,12 +530,12 @@ impl AuthService {
                     &req.code,
                 )
                 .await?;
-                let user = match channel {
+
+                match channel {
                     OtpChannel::Phone => Self::find_user_by_phone(db, &target).await?,
                     OtpChannel::Email => Self::find_user_by_email(db, &target).await?,
                 }
-                .ok_or(AuthError::ResetPasswordFailed)?;
-                user
+                .ok_or(AuthError::ResetPasswordFailed)?
             }
         };
 
@@ -730,7 +761,7 @@ impl AuthService {
         })
     }
 
-    pub async fn toRead(db: &database::Storage, user_id: &str) -> Result<ProfileR, AuthError> {
+    pub async fn to_read(db: &database::Storage, user_id: &str) -> Result<ProfileR, AuthError> {
         let user = Self::find_user(db, user_id).await?;
         let avatar = load_avatar_of(db, user.id, user.avatar).await?;
         Ok(ProfileR::from_user(user, avatar))
@@ -744,7 +775,7 @@ impl AuthService {
             .map_err(|e| AuthError::CacheError(e.to_string()))
     }
 
-    pub async fn toUpdate(
+    pub async fn to_update(
         db: &database::Storage,
         user_id: &str,
         req: ProfileP,
@@ -761,45 +792,44 @@ impl AuthService {
             None
         };
 
-        if let Some(phone) = req.phone.as_ref() {
+        if let Some(phone) = req.phone.as_ref().and_then(|phone| phone.as_ref()) {
             phone_free(db, phone, Some(id)).await?;
         }
 
-        let gender = if let Some(value) = req.gender.as_ref() {
-            Some(
+        let gender = match req.gender.as_ref() {
+            Some(Some(value)) => Some(
                 Gender::parse(value)
                     .ok_or_else(|| AuthError::InvalidParameter("性别参数无效".to_string()))?
                     .as_str()
                     .to_string(),
-            )
-        } else {
-            None
+            ),
+            _ => None,
         };
 
-        let birthday = if let Some(value) = req.birthday.as_ref() {
-            Some(ProfileP::parse_birthday(value).ok_or_else(|| {
+        let birthday = match req.birthday.as_ref() {
+            Some(Some(value)) => Some(ProfileP::parse_birthday(value).ok_or_else(|| {
                 AuthError::InvalidParameter("生日格式无效，应为 YYYY-MM-DD".to_string())
-            })?)
-        } else {
-            None
+            })?),
+            _ => None,
         };
 
         let mut active: auth::ActiveModel = user.into();
         if let Some(name) = username {
             active.username = Set(name);
         }
+        // 注意：`Some(None)` 是「显式清空」，必须写进去；只有 `None`（字段没传）才不动。
         if let Some(email) = req.email {
-            active.email = Set(Some(email));
+            active.email = Set(email);
         }
-        if req.phone.is_some() {
-            active.phone = Set(req.phone);
+        if let Some(phone) = req.phone {
+            active.phone = Set(phone);
         }
-        if gender.is_some() {
+        if req.gender.is_some() {
             active.gender = Set(gender);
         }
-        if let Some(date) = birthday {
-            active.birthday = Set(Some(date));
-            active.age = Set(Some(age_from_birthday(date)));
+        if req.birthday.is_some() {
+            active.birthday = Set(birthday);
+            active.age = Set(birthday.map(age_from_birthday));
         }
         if let Some(value) = req.avatar {
             let avatar = match value {

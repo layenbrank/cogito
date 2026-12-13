@@ -1,8 +1,8 @@
 //! 产品状态字典契约。
 
 use super::common::{
-    DictCatalogEnvelope, DictItemEnvelope, DictItemListEnvelope, DictTypeEnvelope, DictTypeListEnvelope,
-    DictTypeItemListEnvelope, EmptyEnvelope, Exception, TenantDictEnvelope,
+    DictCatalogEnvelope, DictItemEnvelope, DictItemListEnvelope, DictTypeEnvelope,
+    DictTypeItemListEnvelope, DictTypeListEnvelope, EmptyEnvelope, Exception, TenantDictEnvelope,
 };
 use crate::services::dict::schema::{
     ClaimP, ItemAllocateP, ItemUpdateP, TenantItemP, TypeP, TypeUpdateP,

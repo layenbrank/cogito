@@ -16,13 +16,12 @@ use crate::guards::tenant::TenantCtx;
 use crate::interceptors::envelope::Envelope;
 use crate::services::tenant::schema::{MemberUpdateP, MemberWriteP, TenantUpdateP, TenantWriteP};
 use crate::services::tenant::service::TenantService;
-use crate::utils::code::external;
 
 pub struct TenantController;
 
 impl TenantController {
     /// 我参与的有效成员关系覆盖到的租户；账号级，不需要选定租户。
-    pub async fn toList(db: web::Data<Arc<Storage>>, http: HttpRequest) -> Result<HttpResponse> {
+    pub async fn to_list(db: web::Data<Arc<Storage>>, http: HttpRequest) -> Result<HttpResponse> {
         let session = session(&http)?;
         let scope = AccountScope::enter(&db, &session).await?;
         let listed = TenantService::list(&scope).await;
@@ -36,7 +35,7 @@ impl TenantController {
     }
 
     /// 新建租户：作用域先指向新标识，调用者随成为它的 Owner。
-    pub async fn toWrite(
+    pub async fn to_write(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         req: web::Json<TenantWriteP>,
@@ -53,7 +52,7 @@ impl TenantController {
         }
     }
 
-    pub async fn toRead_by_id(
+    pub async fn to_read_by_id(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,
@@ -67,7 +66,7 @@ impl TenantController {
         }
     }
 
-    pub async fn toUpdate(
+    pub async fn to_update(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,
@@ -85,7 +84,7 @@ impl TenantController {
         }
     }
 
-    pub async fn toRemove(
+    pub async fn to_remove(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,
@@ -197,6 +196,5 @@ fn parse_user_id(value: &str) -> Result<UserId, Exception> {
 
 /// 数据库错误：日志留因，响应只给码。
 fn db_error(err: sea_orm::DbErr) -> Exception {
-    tracing::error!(error = %err, "tenant scope transaction failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }

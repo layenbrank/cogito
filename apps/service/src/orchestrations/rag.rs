@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::clients::compute::{
-    ComputeClient, ComputeError, CallMeta, ChunkRequest, ChunkResponse, EmbedRequest,
+    CallMeta, ChunkRequest, ChunkResponse, ComputeClient, ComputeError, EmbedRequest,
     EmbedResponse, INTERNAL_SCHEMA_VERSION, IndexRequest, IndexResponse,
 };
 use crate::orchestrations::retry;

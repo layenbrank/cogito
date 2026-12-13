@@ -3,7 +3,7 @@
  *
  * 组成：
  *  - 遗留布局卫生：孤儿文件、模块必备文件、禁止路径
- *  - 能力边界门禁（R1–R6、R10、R11）：依赖方向、对外表面、权限判定唯一入口、表所有权、
+ *  - 能力边界门禁（R1–R6、R10–R12）：依赖方向、对外表面、权限判定唯一入口、表所有权、
  *    遗留模块冻结、封禁依赖的封装、内部调用契约路径
  *
  * 能力边界的声明在 scripts/capabilities.ts；本文件只做强制。
@@ -22,6 +22,8 @@ import {
   FORBIDDEN_CRATE_DEPS,
   INTERNAL_CONTRACT,
   LEGACY_SERVICES,
+  FAULT_CONSTRUCTOR_OWNER_PATHS,
+  FAULT_CONSTRUCTOR_PATTERN,
   PLATFORM_ENTRY_ALLOWED,
   PLATFORM_ENTRY_OWNER_PATHS,
   PLATFORM_ENTRY_PATTERN,
@@ -388,6 +390,21 @@ function checkLegacyServices(errors: string[], hints: string[]) {
   }
 }
 
+/** R12：跨模块故障的固定构造只能走 `Exception::database`（唯一出口，含日志） */
+function checkFaultConstructors(errors: string[]) {
+  for (const file of walk(SRC)) {
+    const path = rel(file)
+    if (FAULT_CONSTRUCTOR_OWNER_PATHS.some((p) => path === p || path.startsWith(p))) continue
+    const count = readFileSync(file, 'utf8').match(FAULT_CONSTRUCTOR_PATTERN)?.length ?? 0
+    if (!count) continue
+    fail(
+      `数据库故障只能走 Exception::database(err)（它负责记日志）：${path}（${count} 处）——
+        手写 Exception::custom(external::DATABASE_ERROR, ..) 会让日志时有时无`,
+      errors
+    )
+  }
+}
+
 /** R7：进入租户作用域的唯一入口是 src/guards（遗留调用点按名单只减不增） */
 function checkTenantScopeEntry(errors: string[], hints: string[]) {
   const seen = new Set<string>()
@@ -629,6 +646,7 @@ function main(): number {
   checkTenantScopeEntry(errors, hints)
   checkPlatformScopeEntry(errors, hints)
   checkUnscopedDbAccess(errors, hints)
+  checkFaultConstructors(errors)
   checkTableOwnership(errors)
   checkLegacyServices(errors, hints)
   checkConfinedCrateDeps(errors, hints)

@@ -228,8 +228,14 @@ async fn setup() -> Option<Fixture> {
         .await;
     }
 
-    let token = generate_token(&user.to_string(), "chat-user", PlatformRole::User, &secret, None)
-        .expect("签发令牌失败");
+    let token = generate_token(
+        &user.to_string(),
+        "chat-user",
+        PlatformRole::User,
+        &secret,
+        None,
+    )
+    .expect("签发令牌失败");
     let outsider_token = generate_token(
         &outsider.to_string(),
         "chat-outsider",
@@ -321,8 +327,16 @@ fn pull_request(token: &str, tenant: &str, since: i64, limit: Option<u64>) -> te
 /// 断言成功响应的信封与业务码。
 fn assert_success(body: &Value, status: u16) -> &Value {
     assert_eq!(status, 200, "HTTP 状态不符：{body}");
-    assert_eq!(body["success"], json!(true), "响应必须 success=true：{body}");
-    assert_eq!(body["code"].as_i64(), Some(code::SUCCESS as i64), "业务码不符：{body}");
+    assert_eq!(
+        body["success"],
+        json!(true),
+        "响应必须 success=true：{body}"
+    );
+    assert_eq!(
+        body["code"].as_i64(),
+        Some(code::SUCCESS as i64),
+        "业务码不符：{body}"
+    );
     &body["data"]
 }
 
@@ -334,7 +348,11 @@ fn assert_failure(body: &Value, status: u16, want_status: u16, want_code: i32) {
         json!(false),
         "失败响应必须 success=false：{body}"
     );
-    assert_eq!(body["code"].as_i64(), Some(want_code as i64), "错误码不符：{body}");
+    assert_eq!(
+        body["code"].as_i64(),
+        Some(want_code as i64),
+        "错误码不符：{body}"
+    );
 }
 
 fn session_payload(id: Uuid, title: &str) -> Value {
@@ -457,10 +475,22 @@ async fn replaying_a_batch_changes_nothing() {
     assert_eq!(second["revision"], first["revision"], "重发不得推高水位");
     assert_eq!(second["applied"], first["applied"], "重发回放写入行数");
 
-    assert_eq!(count_of(&fixture.admin, "chat_sync_batch", fixture.tenant).await, 1);
-    assert_eq!(count_of(&fixture.admin, "chat_session", fixture.tenant).await, 1);
-    assert_eq!(count_of(&fixture.admin, "chat_message", fixture.tenant).await, 1);
-    assert_eq!(count_of(&fixture.admin, "chat_usage", fixture.tenant).await, 1);
+    assert_eq!(
+        count_of(&fixture.admin, "chat_sync_batch", fixture.tenant).await,
+        1
+    );
+    assert_eq!(
+        count_of(&fixture.admin, "chat_session", fixture.tenant).await,
+        1
+    );
+    assert_eq!(
+        count_of(&fixture.admin, "chat_message", fixture.tenant).await,
+        1
+    );
+    assert_eq!(
+        count_of(&fixture.admin, "chat_usage", fixture.tenant).await,
+        1
+    );
 
     // 拉取端也就只看到一批：重发不该变成一条假变更。
     let (status, body) = call!(app, pull_request(token, tenant, 0, None)).await;
@@ -511,10 +541,16 @@ async fn stale_edits_are_reported_as_conflicts_without_blocking_the_batch() {
     assert_eq!(pushed["revision"], json!(3));
     assert_eq!(pushed["applied"], json!(1), "只有新会话落了库：{pushed}");
 
-    let conflicts = pushed["conflicts"].as_array().expect("conflicts 应当是数组");
+    let conflicts = pushed["conflicts"]
+        .as_array()
+        .expect("conflicts 应当是数组");
     assert_eq!(conflicts.len(), 1, "只有那一行改名撞车：{pushed}");
     assert_eq!(conflicts[0]["id"], json!(session.to_string()));
-    assert_eq!(conflicts[0]["title"], json!("v2"), "服务端那份要原样给客户端");
+    assert_eq!(
+        conflicts[0]["title"],
+        json!("v2"),
+        "服务端那份要原样给客户端"
+    );
     assert_eq!(conflicts[0]["revision"], json!(2));
 
     // 服务端那份没被覆盖，冲突行也没占新水位。
@@ -558,13 +594,17 @@ async fn deletion_travels_as_a_tombstone_and_is_never_undone() {
     let (status, body) = call!(app, pull_request(token, tenant, 1, None)).await;
     let data = assert_success(&body, status).clone();
     let items = data["items"].as_array().expect("items 应当是数组");
-    assert_eq!(items.len(), 1, "删除也要占水位，否则别的设备永远看不到这次删除：{data}");
-    assert_eq!(items[0]["sessions"], json!([]), "墓碑不进 sessions");
     assert_eq!(
-        items[0]["deletedSessionIDs"],
-        json!([session.to_string()])
+        items.len(),
+        1,
+        "删除也要占水位，否则别的设备永远看不到这次删除：{data}"
     );
-    assert_eq!(count_of(&fixture.admin, "chat_session", fixture.tenant).await, 1);
+    assert_eq!(items[0]["sessions"], json!([]), "墓碑不进 sessions");
+    assert_eq!(items[0]["deletedSessionIDs"], json!([session.to_string()]));
+    assert_eq!(
+        count_of(&fixture.admin, "chat_session", fixture.tenant).await,
+        1
+    );
 
     // 拿删除之前的基线来改名：墓碑优先，不回改活，但要把「已经删了」告诉客户端。
     let resurrect = json!({
@@ -576,7 +616,9 @@ async fn deletion_travels_as_a_tombstone_and_is_never_undone() {
     let (status, body) = call!(app, push_request(Some(token), Some(tenant), &resurrect)).await;
     let pushed = assert_success(&body, status).clone();
     assert_eq!(pushed["applied"], json!(0), "一行都不该落：{pushed}");
-    let conflicts = pushed["conflicts"].as_array().expect("conflicts 应当是数组");
+    let conflicts = pushed["conflicts"]
+        .as_array()
+        .expect("conflicts 应当是数组");
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0]["title"], json!("要删的会话"), "服务端那份没变");
     assert!(
@@ -627,9 +669,18 @@ async fn a_message_without_its_session_leaves_nothing_behind() {
     assert_failure(&body, status, 422, business::chat::SESSION_MISSING);
 
     // 事务回滚：会话、批次台账都不该留下半个影子。
-    assert_eq!(count_of(&fixture.admin, "chat_session", fixture.tenant).await, 0);
-    assert_eq!(count_of(&fixture.admin, "chat_sync_batch", fixture.tenant).await, 0);
-    assert_eq!(count_of(&fixture.admin, "chat_message", fixture.tenant).await, 0);
+    assert_eq!(
+        count_of(&fixture.admin, "chat_session", fixture.tenant).await,
+        0
+    );
+    assert_eq!(
+        count_of(&fixture.admin, "chat_sync_batch", fixture.tenant).await,
+        0
+    );
+    assert_eq!(
+        count_of(&fixture.admin, "chat_message", fixture.tenant).await,
+        0
+    );
 
     // 修好次序之后同一批能过（水位从头开始，不受那次失败影响）。
     let fixed = json!({
@@ -644,7 +695,11 @@ async fn a_message_without_its_session_leaves_nothing_behind() {
     });
     let (status, body) = call!(app, push_request(Some(token), Some(tenant), &fixed)).await;
     let pushed = assert_success(&body, status).clone();
-    assert_eq!(pushed["revision"], json!(1), "失败的批次不该占用水位：{pushed}");
+    assert_eq!(
+        pushed["revision"],
+        json!(1),
+        "失败的批次不该占用水位：{pushed}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -671,7 +726,11 @@ async fn tenants_cannot_see_each_others_streams() {
 
     let (status, body) = call!(
         app,
-        push_request(Some(token), None, &batch_payload("batch-1", 0, Uuid::new_v4(), "x"))
+        push_request(
+            Some(token),
+            None,
+            &batch_payload("batch-1", 0, Uuid::new_v4(), "x")
+        )
     )
     .await;
     assert_failure(&body, status, 400, request_codes::MISSING_PARAMETER);
@@ -725,12 +784,19 @@ async fn tenants_cannot_see_each_others_streams() {
     )
     .await;
     let pushed = assert_success(&body, status).clone();
-    assert_eq!(pushed["revision"], json!(1), "每个租户各自从 1 开始：{pushed}");
+    assert_eq!(
+        pushed["revision"],
+        json!(1),
+        "每个租户各自从 1 开始：{pushed}"
+    );
 
     let (status, body) = call!(app, pull_request(token, tenant, 0, None)).await;
     let data = assert_success(&body, status).clone();
     let rendered = data.to_string();
-    assert!(rendered.contains(&ours.to_string()), "应当看到自己的会话：{data}");
+    assert!(
+        rendered.contains(&ours.to_string()),
+        "应当看到自己的会话：{data}"
+    );
     assert!(
         !rendered.contains(&their_session.to_string()),
         "不该看到别的租户的会话：{data}"

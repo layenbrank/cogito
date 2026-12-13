@@ -37,6 +37,10 @@
 └── jaeger            链路（开发默认起；生产默认不起）
 ```
 
+卷：`./data/postgres`、`./data/redis` 是绑定挂载（好备份）；上传资产的**字节**走命名卷
+`cogito-cas`（挂到四个 cogito 进程的 `/app/cas`，属主由镜像里的空目录定，避免宿主机权限问题）。
+库里的资产行只是元数据——**卷丢了，附件与头像全变成打不开的空壳**。
+
 ### 两套 Compose
 
 | | 开发 | 生产 |
@@ -227,7 +231,12 @@ docker compose -f compose.prod.yaml --env-file .env.production up -d
 3. `stack.env`：`COGITO__SECURITY__SECRET` / `COGITO__SECURITY__JWT_SECRET` / `COGITO__GATEWAY__SERVICE_TOKEN_SECRET` 为真随机；占位值（`change-me`、`your-` 等）会被 `validate()` 拒启。
 4. `COGITO__EVENTS__ENDPOINT` 非空（否则 worker 拒启，事件永远压在 outbox）。
 5. 验证码开启、`otp.mock=false`（生产 profile 已是安全默认）。
-6. `./data/*` 与日志纳入备份；`docker compose down -v` 会删数据。
+6. `./data/*`、`cogito-cas` 卷与日志纳入备份；`docker compose down -v` 会删数据。
+
+   ```bash
+   docker run --rm -v cogito_cogito-cas:/cas -v "$PWD:/backup" alpine \
+     tar czf /backup/cas-$(date +%F).tar.gz -C /cas .
+   ```
 
 ---
 

@@ -14,16 +14,16 @@ impl ScheduleModule {
     pub fn configure(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::scope("/automations")
-                .wrap(Auth::isRequired())
+                .wrap(Auth::is_required())
                 .service(
                     web::resource("")
-                        .route(web::get().to(ScheduleController::toList))
-                        .route(web::post().to(ScheduleController::toSave)),
+                        .route(web::get().to(ScheduleController::to_list))
+                        .route(web::post().to(ScheduleController::to_save)),
                 )
                 .service(
                     web::resource("/{id}")
-                        .route(web::patch().to(ScheduleController::toPatch))
-                        .route(web::delete().to(ScheduleController::toRemove)),
+                        .route(web::patch().to(ScheduleController::to_patch))
+                        .route(web::delete().to(ScheduleController::to_remove)),
                 ),
         );
     }

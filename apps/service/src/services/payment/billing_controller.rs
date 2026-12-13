@@ -11,7 +11,6 @@
 
 use std::sync::Arc;
 
-use actix_web::http::header::{ContentDisposition, DispositionParam, DispositionType};
 use actix_web::{HttpRequest, HttpResponse, Result, web};
 use billing::Reconciliation;
 use uuid::Uuid;
@@ -21,6 +20,7 @@ use crate::filters::exception::Exception;
 use crate::guards::platform::PlatformScope;
 use crate::guards::session::Session;
 use crate::interceptors::envelope::Envelope;
+use crate::interceptors::stream;
 use crate::services::payment::billing_price::{PriceFilter, PriceService};
 use crate::services::payment::reconcile::{ReconcileFilter, ReconcileService, to_response};
 use crate::services::payment::render;
@@ -29,7 +29,6 @@ use crate::services::payment::schema::{
     ReconcileQueryP,
 };
 use crate::services::payment::service::CURRENCY;
-use crate::utils::code::external;
 
 pub struct BillingController;
 
@@ -170,19 +169,15 @@ impl BillingController {
 /// 硬上限、文件里只剩靠前的那批——只看文件内容无法区分「就这么多」和「被截断了」。
 fn reconciliation_download(report: &Reconciliation, format: ReconcileExportFormat) -> HttpResponse {
     let export = render::build(report);
-    HttpResponse::Ok()
-        .content_type(render::content_type(format))
-        .insert_header(("X-Export-Rows", export.rows.len().to_string()))
-        .insert_header(("X-Export-Truncated", export.truncated.to_string()))
-        .insert_header(ContentDisposition {
-            disposition: DispositionType::Attachment,
-            parameters: vec![DispositionParam::Filename(render::filename(
-                report.from_millis,
-                report.to_millis,
-                format,
-            ))],
-        })
-        .body(render::render(format, &export.rows))
+    stream::attachment_text(
+        render::render(format, &export.rows),
+        &render::filename(report.from_millis, report.to_millis, format),
+        render::content_type(format),
+        &[
+            ("X-Export-Rows", export.rows.len().to_string()),
+            ("X-Export-Truncated", export.truncated.to_string()),
+        ],
+    )
 }
 
 /// 只读处理：成功先归还事务再出响应；失败尽力回滚（回滚失败也不能盖掉原始错误）。
@@ -247,6 +242,5 @@ fn parse_id(value: &str) -> Result<Uuid, Exception> {
 }
 
 fn db_error(err: sea_orm::DbErr) -> Exception {
-    tracing::error!(error = %err, "billing scope transaction failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }

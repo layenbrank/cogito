@@ -3,7 +3,7 @@ use entity::{asset, auth};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-const ASSET_URL_PREFIX: &str = "/api/v1/upload/asset";
+use crate::utils::paths::ASSET_URL_PREFIX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -350,18 +350,26 @@ pub struct PasswordP {
     "avatar": "550e8400-e29b-41d4-a716-446655440000"
 }))]
 pub struct ProfileP {
-    /// 用户名（唯一；2–12 个字符）
+    /// 用户名（唯一；2–12 个字符）。缺省 = 不改。
     #[schema(example = "admin")]
     pub username: Option<String>,
-    #[schema(example = "admin@example.com")]
-    pub email: Option<String>,
-    #[schema(example = "13800138000")]
-    pub phone: Option<String>,
-    #[schema(example = "MALE")]
-    pub gender: Option<String>,
-    #[schema(example = "1990-01-01")]
-    pub birthday: Option<String>,
-    #[schema(example = "550e8400-e29b-41d4-a716-446655440000")]
+    /// 三层语义（四个可清空字段一致）：**缺省 = 不改；`null` = 清空；字符串 = 改成它**。
+    /// 用 `Option<String>` 收会把 `null` 折成「没传」，于是「删掉邮箱/性别/生日」永远存不下来：
+    /// 服务端不写、返回旧值、界面又把输入框填回去。
+    #[serde(default, deserialize_with = "crate::utils::serde::double_option")]
+    #[schema(example = "admin@example.com", nullable = true)]
+    pub email: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::utils::serde::double_option")]
+    #[schema(example = "13800138000", nullable = true)]
+    pub phone: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::utils::serde::double_option")]
+    #[schema(example = "MALE", nullable = true)]
+    pub gender: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::utils::serde::double_option")]
+    #[schema(example = "1990-01-01", nullable = true)]
+    pub birthday: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::utils::serde::double_option")]
+    #[schema(example = "550e8400-e29b-41d4-a716-446655440000", nullable = true)]
     pub avatar: Option<Option<String>>,
 }
 
@@ -407,5 +415,36 @@ mod tests {
         let date = ProfileP::parse_birthday("1990-01-01");
         assert!(date.is_some());
         assert_eq!(date.unwrap().format("%Y-%m-%d").to_string(), "1990-01-01");
+    }
+
+    /// 资料字段必须能区分「没传」和「传了 null」：前者不改，后者清空。
+    /// 都用 `Option<String>` 收的话，`null` 会被折成「没传」，删掉的邮箱/性别/生日永远存不下来。
+    #[test]
+    fn profile_patch_distinguishes_absent_and_null() {
+        let patch: ProfileP = serde_json::from_value(serde_json::json!({})).expect("空补丁");
+        assert!(patch.email.is_none(), "没传 = 不改");
+        assert!(patch.gender.is_none());
+
+        let cleared: ProfileP = serde_json::from_value(serde_json::json!({
+            "email": null,
+            "phone": null,
+            "gender": null,
+            "birthday": null,
+            "avatar": null
+        }))
+        .expect("显式清空");
+        assert_eq!(cleared.email, Some(None), "传 null = 清空");
+        assert_eq!(cleared.phone, Some(None));
+        assert_eq!(cleared.gender, Some(None));
+        assert_eq!(cleared.birthday, Some(None));
+        assert_eq!(cleared.avatar, Some(None));
+
+        let set: ProfileP = serde_json::from_value(serde_json::json!({
+            "email": "a@b.com",
+            "gender": "MALE"
+        }))
+        .expect("赋值");
+        assert_eq!(set.email, Some(Some("a@b.com".to_string())));
+        assert_eq!(set.gender, Some(Some("MALE".to_string())));
     }
 }

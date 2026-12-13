@@ -12,17 +12,16 @@
 //! 热路径按 `tenant_id` 读档位（[`SubscriptionService::active_plan`] 等）自带**只读短作用域**：
 //! 查完即回滚归还连接，绝不跨外部调用持有。
 
+use authz::{Action, Permission, Resource};
 use chrono::{DateTime, FixedOffset, TimeZone, Utc};
 use entity::{subscription, tenant};
 use fred::interfaces::KeysInterface;
+use identity::{TenantId, UserId};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
     QueryOrder, Set,
 };
 use uuid::Uuid;
-
-use authz::{Action, Permission, Resource};
-use identity::{TenantId, UserId};
 
 use crate::clients::redis::RedisPool;
 use crate::configures::configure::Configure;
@@ -31,7 +30,7 @@ use crate::filters::exception::Exception;
 use crate::guards::tenant::{TenantCtx, TenantScope};
 use crate::services::subscription::schema::{QuotaR, SubscribeP, SubscriptionR};
 use crate::services::tenant::schema::TenantType;
-use crate::utils::code::{business, external, request, resource};
+use crate::utils::code::{business, request, resource};
 use crate::utils::db::is_unique_violation;
 
 /// 看订阅与配额：租户内任何有效成员都可以（含 MEMBER）。
@@ -89,10 +88,7 @@ impl From<SubscriptionError> for Exception {
                 business::payment::PLAN_NOT_PURCHASABLE,
                 "该档位需通过支付开通",
             ),
-            SubscriptionError::Db(msg) => {
-                tracing::error!(error = %msg, "subscription database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            SubscriptionError::Db(msg) => Exception::database(msg),
         }
     }
 }

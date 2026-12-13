@@ -155,19 +155,19 @@ impl AuthController {
     }
 
     /// 获取当前用户 profile
-    pub async fn toRead(db: web::Data<Arc<Storage>>, http: HttpRequest) -> Result<HttpResponse> {
+    pub async fn to_read(db: web::Data<Arc<Storage>>, http: HttpRequest) -> Result<HttpResponse> {
         let Some(session) = Session::of(&http) else {
             return Exception::unauthorized("用户未登录").transform();
         };
 
-        match AuthService::toRead(&db, &session.user_id().to_string()).await {
+        match AuthService::to_read(&db, &session.user_id().to_string()).await {
             Ok(response) => Envelope::success(response, "获取个人信息成功").transform(),
             Err(err) => Exception::from(err).transform(),
         }
     }
 
     /// 更新当前用户 profile
-    pub async fn toUpdate(
+    pub async fn to_update(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         req: web::Json<ProfileP>,
@@ -176,7 +176,7 @@ impl AuthController {
             return Exception::unauthorized("用户未登录").transform();
         };
 
-        match AuthService::toUpdate(&db, &session.user_id().to_string(), req.into_inner()).await {
+        match AuthService::to_update(&db, &session.user_id().to_string(), req.into_inner()).await {
             Ok(response) => Envelope::success(response, "更新个人信息成功").transform(),
             Err(err) => Exception::from(err).transform(),
         }

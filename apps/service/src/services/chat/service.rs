@@ -119,7 +119,8 @@ fn parse_batch(body: ChatSyncP) -> Result<chat::PushBatch, ChatError> {
         return Err(ChatError::BatchInvalid("baseRevision 不能为负".to_owned()));
     }
 
-    let rows = body.upserts.sessions.len() + body.upserts.messages.len() + body.upserts.usages.len();
+    let rows =
+        body.upserts.sessions.len() + body.upserts.messages.len() + body.upserts.usages.len();
     if rows > MAX_BATCH_ROWS {
         return Err(ChatError::BatchInvalid(format!(
             "一批最多 {MAX_BATCH_ROWS} 行，收到 {rows} 行"
@@ -362,12 +363,34 @@ mod tests {
     #[test]
     fn cursor_defaults_and_bounds() {
         assert_eq!(
-            validate_cursor(&ChangesQuery { since: 0, limit: None }).unwrap(),
+            validate_cursor(&ChangesQuery {
+                since: 0,
+                limit: None
+            })
+            .unwrap(),
             DEFAULT_LIMIT
         );
-        assert!(validate_cursor(&ChangesQuery { since: -1, limit: None }).is_err());
-        assert!(validate_cursor(&ChangesQuery { since: 0, limit: Some(0) }).is_err());
-        assert!(validate_cursor(&ChangesQuery { since: 0, limit: Some(MAX_LIMIT + 1) }).is_err());
+        assert!(
+            validate_cursor(&ChangesQuery {
+                since: -1,
+                limit: None
+            })
+            .is_err()
+        );
+        assert!(
+            validate_cursor(&ChangesQuery {
+                since: 0,
+                limit: Some(0)
+            })
+            .is_err()
+        );
+        assert!(
+            validate_cursor(&ChangesQuery {
+                since: 0,
+                limit: Some(MAX_LIMIT + 1)
+            })
+            .is_err()
+        );
     }
 
     #[test]

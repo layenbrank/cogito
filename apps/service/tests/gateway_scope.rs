@@ -21,10 +21,6 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use chrono::{Duration as ChronoDuration, Utc};
-use identity::{PlatformRole, Principal, TenantId, UserId};
-use migration::MigratorTrait;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection};
-use serde_json::json;
 use cogito_service::configures::configure::Configure;
 use cogito_service::databases::database::Storage;
 use cogito_service::databases::scope::PLATFORM_ROLE;
@@ -33,7 +29,6 @@ use cogito_service::guards::platform::PlatformScope;
 use cogito_service::guards::session::Session;
 use cogito_service::guards::tenant::{TenantCtx, TenantScope};
 use cogito_service::services::gateway::render;
-use cogito_service::services::gateway::repository::{UsageInput, record_audit, record_usage};
 use cogito_service::services::gateway::schema::{
     AuditExportFormat, AuditFilter, ModelR, ModelWriteP, ProviderUpdateP, ProviderWriteP,
     UsageQueryP,
@@ -41,6 +36,14 @@ use cogito_service::services::gateway::schema::{
 use cogito_service::services::gateway::service::{GatewayError, GatewayService};
 use cogito_service::utils::db::is_row_security_violation;
 use cogito_service::utils::jwt::Claims;
+use gateway::lookup::{find_model, pick_auto_model};
+use gateway::persistence::{UsageInput, record_audit, record_usage};
+use identity::{PlatformRole, Principal, TenantId, UserId};
+use migration::MigratorTrait;
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, EntityTrait,
+};
+use serde_json::json;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -582,6 +585,67 @@ async fn tenant_scope_sees_own_and_global_rows_only() {
         names.iter().any(|n| n == "global-shared"),
         "新增的全局模型应对每个租户可见：{names:?}"
     );
+    ctx.rollback().await.expect("租户只读作用域回滚失败");
+}
+
+/// 自动路由：`auto` 只能在「列表也看得见的那批」里挑，且全局模型优先。
+///
+/// 这条与 `tenant_scope_sees_own_and_global_rows_only` 是一对：列表与 `auto` 必须同源，
+/// 否则客户端在目录里找不到的模型会被 `auto` 选中，或反过来。
+#[tokio::test]
+async fn auto_routing_picks_from_the_visible_catalog() {
+    let _guard = DB_LOCK.lock().await;
+    let Some(fixture) = setup().await else { return };
+
+    // 停用一条本租户模型：它该从列表与 `auto` 里消失，但 `find_model` 仍要查得到
+    // （api 靠「查得到但 enabled=false」回 403「模型已停用」而不是 404「不存在」）
+    let name_a = entity::gateway_model::Entity::find_by_id(fixture.model_a)
+        .one(&fixture.admin)
+        .await
+        .expect("查询种子模型失败")
+        .expect("种子模型不存在")
+        .name;
+    exec(
+        &fixture.admin,
+        &format!(
+            "UPDATE gateway_model SET enabled = false WHERE id = '{}'",
+            fixture.model_a
+        ),
+    )
+    .await;
+
+    let ctx = enter_tenant(&fixture, fixture.owner_a, fixture.tenant_a).await;
+    let principal = ctx.principal();
+
+    let picked = pick_auto_model(ctx.tx(), principal.platform_role(), principal.tenant_role())
+        .await
+        .expect("auto 应挑得出模型");
+    assert_eq!(
+        picked.id, fixture.model_global,
+        "全局模型要排在租户私有模型之前"
+    );
+
+    let visible = model_names(
+        &GatewayService::list_models(ctx.tx(), principal)
+            .await
+            .expect("列举可见模型失败"),
+    );
+    assert!(
+        !visible.contains(&name_a),
+        "停用的模型不该出现在目录里：{visible:?}"
+    );
+    assert!(
+        visible.contains(&picked.name),
+        "`auto` 挑中的模型必须在目录里：{} 不在 {visible:?}",
+        picked.name
+    );
+
+    let found = find_model(ctx.tx(), &name_a, Some(fixture.tenant_a))
+        .await
+        .expect("停用模型仍要能按名字查到");
+    assert_eq!(found.id, fixture.model_a);
+    assert!(!found.enabled, "查到的就是那行停用的模型");
+
     ctx.rollback().await.expect("租户只读作用域回滚失败");
 }
 

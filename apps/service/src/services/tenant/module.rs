@@ -14,18 +14,18 @@ impl TenantModule {
     pub fn configure(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::scope("/tenants")
-                .wrap(Auth::isRequired())
+                .wrap(Auth::is_required())
                 // 订阅 / 配额：相对路径资源注册进本 scope（见 SubscriptionModule 注释）
                 .configure(SubscriptionModule::configure)
                 // 支付订单 / 价格目录：同一套相对路径注册法则
                 .configure(PaymentModule::configure_tenant)
                 // 网关审计（本租户只读）：同一套相对路径注册法则
                 .configure(GatewayModule::configure_tenant)
-                .route("", web::get().to(TenantController::toList))
-                .route("", web::post().to(TenantController::toWrite))
-                .route("/{id}", web::get().to(TenantController::toRead_by_id))
-                .route("/{id}", web::put().to(TenantController::toUpdate))
-                .route("/{id}", web::delete().to(TenantController::toRemove))
+                .route("", web::get().to(TenantController::to_list))
+                .route("", web::post().to(TenantController::to_write))
+                .route("/{id}", web::get().to(TenantController::to_read_by_id))
+                .route("/{id}", web::put().to(TenantController::to_update))
+                .route("/{id}", web::delete().to(TenantController::to_remove))
                 .route("/{id}/members", web::get().to(TenantController::members))
                 .route(
                     "/{id}/members",
@@ -50,12 +50,15 @@ impl TenantModule {
         cfg.service(
             web::scope("/admin/tenants")
                 .wrap(Auth::admin())
-                .route("", web::get().to(AdminTenantController::toList))
-                .route("", web::post().to(AdminTenantController::toWrite))
-                .route("/{id}", web::get().to(AdminTenantController::toRead))
-                .route("/{id}", web::put().to(AdminTenantController::toUpdate))
-                .route("/{id}", web::delete().to(AdminTenantController::toRemove))
-                .route("/{id}/members", web::get().to(AdminTenantController::members))
+                .route("", web::get().to(AdminTenantController::to_list))
+                .route("", web::post().to(AdminTenantController::to_write))
+                .route("/{id}", web::get().to(AdminTenantController::to_read))
+                .route("/{id}", web::put().to(AdminTenantController::to_update))
+                .route("/{id}", web::delete().to(AdminTenantController::to_remove))
+                .route(
+                    "/{id}/members",
+                    web::get().to(AdminTenantController::members),
+                )
                 .route(
                     "/{id}/members",
                     web::post().to(AdminTenantController::member_add),

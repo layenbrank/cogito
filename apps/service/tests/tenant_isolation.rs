@@ -14,6 +14,10 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use cogito_service::databases::scope::{
+    TENANT_SETTING, USER_SETTING, apply_tenant_scope, apply_user_scope,
+};
+use cogito_service::utils::db::{is_row_security_violation, is_unique_violation};
 use entity::consumed_event::ActiveModel as ConsumedEvent;
 use entity::outbox::ActiveModel as Outbox;
 use identity::{TenantId, UserId};
@@ -23,10 +27,6 @@ use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, QueryResult, Statement, TransactionTrait,
 };
-use cogito_service::databases::scope::{
-    TENANT_SETTING, USER_SETTING, apply_tenant_scope, apply_user_scope,
-};
-use cogito_service::utils::db::{is_row_security_violation, is_unique_violation};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -409,6 +409,29 @@ async fn seed(fixture: &Fixture) {
     }
 }
 
+/// 建库脚本与 `entity` 声明必须一致（`bootstrap::schema` 探针的判据）。
+///
+/// 放在这个文件是因为它已经有「`fresh` 重建整个库」的脚手架。这条断言的价值来自
+/// 一次真实事故：v1 脚本加了 `gateway_usage` 的三列，已存在的库跑 `migrate up` 仍是
+/// no-op，于是 best-effort 记账长期静默失败；只有「脚本 vs 实体」直接对话才能挡住它。
+#[tokio::test]
+async fn schema_matches_entity_declarations() {
+    let _guard = DB_LOCK.lock().await;
+    let Some(fixture) = setup().await else { return };
+
+    let storage = cogito_service::databases::database::Storage::new(&fixture.uri)
+        .await
+        .expect("连接测试库失败");
+    let drift = cogito_service::bootstrap::schema::drift(&storage)
+        .await
+        .expect("schema 自检失败");
+    assert!(
+        drift.is_empty(),
+        "建库脚本与 entity 不一致：{:?}",
+        drift.iter().map(|item| item.describe()).collect::<Vec<_>>()
+    );
+}
+
 #[tokio::test]
 async fn scoped_reads_are_limited_to_the_current_tenant() {
     let _guard = DB_LOCK.lock().await;
@@ -518,8 +541,7 @@ async fn user_scope_cannot_write_tenant_data() {
             fixture.user_a
         ))
         .await
-        .err()
-        .expect("账号作用域不得写入租户数据");
+        .expect_err("账号作用域不得写入租户数据");
     assert!(
         is_row_security_violation(&err),
         "错误应被识别为 RLS 违规，实际：{err}"
@@ -603,8 +625,7 @@ async fn tenantless_rows_belong_to_the_account_alone() {
             fixture.user_b
         ))
         .await
-        .err()
-        .expect("账号作用域不得替别的账号记用量");
+        .expect_err("账号作用域不得替别的账号记用量");
     assert!(
         is_row_security_violation(&err),
         "错误应被识别为 RLS 违规，实际：{err}"
@@ -685,8 +706,7 @@ async fn tenant_row_cannot_be_created_outside_its_scope() {
             Uuid::new_v4().simple()
         ))
         .await
-        .err()
-        .expect("不得在当前作用域外插入租户");
+        .expect_err("不得在当前作用域外插入租户");
     assert!(
         is_row_security_violation(&err),
         "错误应被识别为 RLS 违规，实际：{err}"
@@ -709,8 +729,7 @@ async fn cross_tenant_insert_is_rejected() {
             fixture.tenant_b
         ))
         .await
-        .err()
-        .expect("跨租户写入必须被拒绝");
+        .expect_err("跨租户写入必须被拒绝");
     assert!(
         is_row_security_violation(&err),
         "错误应被识别为 RLS 违规，实际：{err}"
@@ -732,8 +751,7 @@ async fn tenant_cannot_write_global_catalog_rows() {
             Uuid::new_v4()
         ))
         .await
-        .err()
-        .expect("普通租户不得写入全局目录行");
+        .expect_err("普通租户不得写入全局目录行");
     assert!(
         is_row_security_violation(&err),
         "错误应被识别为 RLS 违规，实际：{err}"
@@ -1008,8 +1026,7 @@ async fn outbox_and_consumed_event_are_rebuildable() {
     }
     .insert(&tx)
     .await
-    .err()
-    .expect("重复消费必须被幂等键挡住");
+    .expect_err("重复消费必须被幂等键挡住");
     assert!(
         is_unique_violation(&err),
         "错误应被识别为唯一约束冲突，实际：{err}"

@@ -17,7 +17,12 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_name = "tenantID", indexed)]
     pub tenant_id: Uuid,
     /// 客户端生成的批次标识
-    #[sea_orm(primary_key, auto_increment = false, column_name = "clientBatchID", column_type = "Text")]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        column_name = "clientBatchID",
+        column_type = "Text"
+    )]
     pub client_batch_id: String,
     /// 本批占用的同步水位
     pub revision: i64,

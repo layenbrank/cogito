@@ -19,20 +19,17 @@ use crate::utils::code::request;
 pub struct ScheduleController;
 
 impl ScheduleController {
-    /// 列出本租户的任务（含最近一次执行状态）。
-    pub async fn toList(
-        db: web::Data<Arc<Storage>>,
-        http: HttpRequest,
-    ) -> Result<HttpResponse> {
+    /// 列表用普通成功信封：`Envelope::write` 那句「创建成功」会让 GET 的调用方以为发生了写入。
+    pub async fn to_list(db: web::Data<Arc<Storage>>, http: HttpRequest) -> Result<HttpResponse> {
         let session = session(&http)?;
         let ctx = enter(&db, &session, &http).await?;
         let items = Service::list(&ctx).await?;
         ctx.rollback().await?;
-        Envelope::write(items).transform()
+        Envelope::success(items, "获取定时任务列表成功").transform()
     }
 
     /// 新建或整体替换一个任务；cron / 时区在保存时就校验。
-    pub async fn toSave(
+    pub async fn to_save(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         req: web::Json<JobP>,
@@ -45,7 +42,7 @@ impl ScheduleController {
     }
 
     /// 局部更新：只改传入的项；停用会清掉排期。
-    pub async fn toPatch(
+    pub async fn to_patch(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,
@@ -59,7 +56,7 @@ impl ScheduleController {
     }
 
     /// 删除任务（执行历史随行一起消失）。
-    pub async fn toRemove(
+    pub async fn to_remove(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,

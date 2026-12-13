@@ -53,12 +53,11 @@ impl LoggingGuard {
 ///
 /// 返回的手柄必须持有到进程退出。
 pub fn init(logging: &LoggingConfig, telemetry: Option<Telemetry>) -> Result<LoggingGuard> {
-    let log_dir = logging
-        .dir
-        .trim()
-        .is_empty()
-        .then_some(DEFAULT_LOG_DIR)
-        .unwrap_or(logging.dir.as_str());
+    let log_dir = if logging.dir.trim().is_empty() {
+        DEFAULT_LOG_DIR
+    } else {
+        logging.dir.as_str()
+    };
     let log_dir = log_dir.to_string();
     let retention_days = if logging.retention_days == 0 {
         DEFAULT_RETENTION_DAYS

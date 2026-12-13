@@ -26,13 +26,12 @@ use crate::services::tenant::schema::{
     AdminTenantQueryP, MemberUpdateP, MemberWriteP, TenantUpdateP, TenantWriteP,
 };
 use crate::services::tenant::service::TenantService;
-use crate::utils::code::external;
 
 pub struct AdminTenantController;
 
 impl AdminTenantController {
     /// 全平台租户分页列表。
-    pub async fn toList(
+    pub async fn to_list(
         db: web::Data<Arc<Storage>>,
         query: web::Query<AdminTenantQueryP>,
     ) -> Result<HttpResponse> {
@@ -45,7 +44,7 @@ impl AdminTenantController {
     }
 
     /// 创建租户（运维面；创建者成为 OWNER，与租户面 POST 同语义）。
-    pub async fn toWrite(
+    pub async fn to_write(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         req: web::Json<TenantWriteP>,
@@ -63,7 +62,7 @@ impl AdminTenantController {
     }
 
     /// 租户详情聚合。
-    pub async fn toRead(
+    pub async fn to_read(
         db: web::Data<Arc<Storage>>,
         config: web::Data<Arc<Configure>>,
         redis: web::Data<Arc<RedisPool>>,
@@ -86,7 +85,7 @@ impl AdminTenantController {
         }
     }
 
-    pub async fn toUpdate(
+    pub async fn to_update(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,
@@ -104,7 +103,7 @@ impl AdminTenantController {
         }
     }
 
-    pub async fn toRemove(
+    pub async fn to_remove(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,
@@ -390,8 +389,7 @@ fn parse_user_id(value: &str) -> Result<UserId, Exception> {
 }
 
 fn db_error(err: sea_orm::DbErr) -> Exception {
-    tracing::error!(error = %err, "admin tenant scope transaction failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }
 
 async fn platform_read<T, E, F>(

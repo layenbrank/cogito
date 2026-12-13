@@ -14,13 +14,13 @@ use crate::interceptors::envelope::Envelope;
 use crate::no_content;
 use crate::services::exception::schema::{QueryP, WriteP};
 use crate::services::exception::service::{ExceptionService, ReportError};
-use crate::utils::code::{auth as auth_codes, external};
+use crate::utils::code::auth as auth_codes;
 
 pub struct ExceptionController;
 
 impl ExceptionController {
     /// 客户端上报：可匿名；有 Bearer 时注入 Session 并回填 userID。
-    pub async fn toWrite(
+    pub async fn to_write(
         db: web::Data<Arc<Storage>>,
         config: web::Data<Arc<Configure>>,
         http: HttpRequest,
@@ -29,45 +29,45 @@ impl ExceptionController {
         let session_user = Session::of(&http).map(|session| session.user_id().as_uuid());
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result =
-            ExceptionService::toWrite(&scope, body.into_inner(), session_user, &config.app.env)
+            ExceptionService::to_write(&scope, body.into_inner(), session_user, &config.app.env)
                 .await;
         platform_write(scope, result, |item| created!(item)).await
     }
 
-    pub async fn toList(
+    pub async fn to_list(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         query: web::Query<QueryP>,
     ) -> Result<HttpResponse> {
         require_admin(&http)?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = ExceptionService::toList(&scope, query.into_inner()).await;
+        let result = ExceptionService::to_list(&scope, query.into_inner()).await;
         platform_read(scope, result, |page| {
             Envelope::success(page, "获取异常列表成功").transform()
         })
         .await
     }
 
-    pub async fn toRead(
+    pub async fn to_read(
         db: web::Data<Arc<Storage>>,
         path: web::Path<String>,
     ) -> Result<HttpResponse> {
         let id = parse_id(&path)?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = ExceptionService::toRead(&scope, id).await;
+        let result = ExceptionService::to_read(&scope, id).await;
         platform_read(scope, result, |item| {
             Envelope::success(item, "获取异常详情成功").transform()
         })
         .await
     }
 
-    pub async fn toRemove(
+    pub async fn to_remove(
         db: web::Data<Arc<Storage>>,
         path: web::Path<String>,
     ) -> Result<HttpResponse> {
         let id = parse_id(&path)?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = ExceptionService::toRemove(&scope, id).await;
+        let result = ExceptionService::to_remove(&scope, id).await;
         platform_write(scope, result, |()| no_content!("删除成功")).await
     }
 
@@ -169,6 +169,5 @@ fn parse_id(raw: &str) -> Result<Uuid, Exception> {
 }
 
 fn db_error(err: sea_orm::DbErr) -> Exception {
-    tracing::error!(error = %err, "exception scope transaction failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }

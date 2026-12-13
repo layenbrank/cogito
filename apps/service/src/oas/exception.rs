@@ -1,8 +1,8 @@
 //! 异常上报契约：POST 可匿名；管理面仅平台 ADMIN。
 
 use super::common::{
-    EmptyEnvelope, Exception, ExceptionEnvelope, ExceptionGroupPageEnvelope,
-    ExceptionPageEnvelope, ExceptionSourcesEnvelope, ExceptionSummaryEnvelope,
+    EmptyEnvelope, Exception, ExceptionEnvelope, ExceptionGroupPageEnvelope, ExceptionPageEnvelope,
+    ExceptionSourcesEnvelope, ExceptionSummaryEnvelope,
 };
 use crate::services::exception::schema::WriteP as ExceptionWriteP;
 
@@ -32,7 +32,7 @@ use crate::services::exception::schema::WriteP as ExceptionWriteP;
         (status = "default", description = "业务异常（参数非法或 eventID 冲突）", body = Exception),
     )
 )]
-pub fn toWrite_doc() {}
+pub fn to_write_doc() {}
 
 #[utoipa::path(
     get,
@@ -58,7 +58,7 @@ pub fn toWrite_doc() {}
         (status = "default", description = "业务异常（未登录或权限不足）", body = Exception),
     )
 )]
-pub fn toList_doc() {}
+pub fn to_list_doc() {}
 
 #[utoipa::path(
     get,
@@ -139,7 +139,7 @@ pub fn summary_doc() {}
         (status = "default", description = "业务异常（不存在或权限不足）", body = Exception),
     )
 )]
-pub fn toRead_doc() {}
+pub fn to_read_doc() {}
 
 #[utoipa::path(
     delete,
@@ -157,4 +157,4 @@ pub fn toRead_doc() {}
         (status = "default", description = "业务异常", body = Exception),
     )
 )]
-pub fn toRemove_doc() {}
+pub fn to_remove_doc() {}

@@ -12,6 +12,7 @@ use actix_web::{
     dev::{ServiceRequest, ServiceResponse, Transform},
     web,
 };
+use authz::{Action, Permission, Resource, require};
 use futures::future::{LocalBoxFuture, Ready, ok};
 
 use crate::clients::redis::RedisPool;
@@ -23,7 +24,6 @@ use crate::guards::session::{Session, SessionError};
 use crate::utils::code::{auth as auth_codes, external, system};
 use crate::utils::jwt::{Claims, JwtError, verify_token};
 use crate::utils::token::bearer;
-use authz::{Action, Permission, Resource, require};
 
 /// 鉴权守卫。
 #[derive(Clone, Copy)]
@@ -34,7 +34,7 @@ pub struct Auth {
 
 impl Auth {
     /// 任意有效 JWT（非黑名单）
-    pub fn isRequired() -> Self {
+    pub fn is_required() -> Self {
         Self { admin_only: false }
     }
 
@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn admin_flag() {
         assert!(Auth::admin().admin_only);
-        assert!(!Auth::isRequired().admin_only);
+        assert!(!Auth::is_required().admin_only);
     }
 
     fn claims_with_role(role: &str) -> Claims {
@@ -300,7 +300,7 @@ mod tests {
         );
 
         let broken = identity::PersistError::UnknownLiteral {
-            column: "auth.role".into(),
+            column: "auth.role",
             literal: "SUPERUSER".into(),
         };
         assert_eq!(
@@ -311,7 +311,7 @@ mod tests {
 
     #[actix_web::test]
     async fn required_without_config_returns_internal_envelope() {
-        let app = awtest::init_service(App::new().wrap(Auth::isRequired()).route(
+        let app = awtest::init_service(App::new().wrap(Auth::is_required()).route(
             "/x",
             web::get().to(|| async { HttpResponse::Ok().body("ok") }),
         ))
@@ -344,7 +344,7 @@ mod tests {
         let app = awtest::init_service(
             App::new()
                 .app_data(web::Data::new(Arc::new(cfg)))
-                .wrap(Auth::isRequired())
+                .wrap(Auth::is_required())
                 .route(
                     "/x",
                     web::get().to(|| async { HttpResponse::Ok().body("ok") }),
@@ -366,7 +366,7 @@ mod tests {
 
     #[actix_web::test]
     async fn files_require_auth_fail_closed() {
-        let app = awtest::init_service(App::new().wrap(Auth::isRequired()).route(
+        let app = awtest::init_service(App::new().wrap(Auth::is_required()).route(
             "/api/v1/upload/files/{hash}",
             web::get().to(|| async { HttpResponse::Ok().body("file") }),
         ))
@@ -384,7 +384,7 @@ mod tests {
 
     #[actix_web::test]
     async fn public_asset_get_allows_anonymous() {
-        let app = awtest::init_service(App::new().wrap(Auth::isRequired()).route(
+        let app = awtest::init_service(App::new().wrap(Auth::is_required()).route(
             "/api/v1/upload/asset/{id}",
             web::get().to(|| async { HttpResponse::Ok().body("asset") }),
         ))

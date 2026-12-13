@@ -31,7 +31,7 @@ pub fn catalog_doc() {}
         (status = "default", description = "业务异常（权限不足）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toList_doc() {}
+pub fn to_list_doc() {}
 
 #[utoipa::path(
     post,
@@ -50,7 +50,7 @@ pub fn toList_doc() {}
         (status = "default", description = "业务异常（档位不可购买 / 渠道未配置 / 上游下单失败）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toWrite_doc() {}
+pub fn to_write_doc() {}
 
 #[utoipa::path(
     get,
@@ -68,7 +68,7 @@ pub fn toWrite_doc() {}
         (status = "default", description = "业务异常（订单不存在）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRead_by_no_doc() {}
+pub fn to_read_by_no_doc() {}
 
 #[utoipa::path(
     post,

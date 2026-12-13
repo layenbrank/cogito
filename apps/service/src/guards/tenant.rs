@@ -19,7 +19,7 @@ use sea_orm::DatabaseTransaction;
 use crate::databases::database::Storage;
 use crate::filters::exception::Exception;
 use crate::guards::session::Session;
-use crate::utils::code::{auth, external};
+use crate::utils::code::auth;
 
 /// 已进入租户作用域的事务：只有「哪一段代码在哪个租户里跑」，没有请求身份。
 ///
@@ -229,12 +229,10 @@ impl TenantCtx {
 
 /// 数据库错误：日志留因，响应只给码。
 fn db_error(err: sea_orm::DbErr) -> Exception {
-    tracing::error!(error = %err, "tenant scope transaction failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }
 
 /// 身份数据不可读或不可识别：一律 500，不回退到「当成成员」。
 fn persist_error(err: identity::PersistError) -> Exception {
-    tracing::error!(error = %err, "tenant scope identity lookup failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }

@@ -3,3 +3,12 @@ name              = "gateway"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[dependencies]
+chrono     = { workspace = true } # 用量/审计行的时间戳、目录的有效期筛选
+entity     = { workspace = true } # gateway_model / gateway_provider / gateway_usage / gateway_audit
+identity   = { workspace = true } # 角色可见性（allow_roles 比对平台/租户角色）
+sea-orm    = { workspace = true } # 目录查询与用量/审计落库（事务由调用方提供）
+serde_json = { workspace = true } # capabilities 声明与 usage 字段的形状
+thiserror  = { workspace = true }
+uuid       = { workspace = true }

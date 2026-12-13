@@ -84,7 +84,7 @@ OpenAI 兼容的**模型网关**：转发对话补全请求到上游供应商，
 它不是一条数据库记录，而是网关承诺的一个入口，所以：
 
 - `POST /chat/completions` 传 `model = "auto"`（大小写不敏感）时走 `pick_auto_model`：
-  平台或租户内 `enabled` → `role_allowed` 过滤 → 排序取首个，排序键依次为
+  平台或租户内 `enabled` **且未归档、未过期** → `role_allowed` 过滤 → 排序取首个，排序键依次为
   `tenantID.is_some()`（租户内优先）、`!supports_tools`（支持工具优先）、`created_at`、`name`；无候选回 `400001 模型不存在`。
 - `capabilities.tools` 缺省视为**支持工具**（与客户端 opt-out 口径一致），所以自动路由不会因为模型没声明能力就把它排除掉。
 - 命中后按普通模型走完整解析链路（配额、用量、审计都记在**被选中的那条模型**上），并把实际用的模型名写回响应里的 `model`。
@@ -301,7 +301,8 @@ actix 的 `ResourceMap` 只在第一个匹配节点内继续查找，后注册�
 
 ```
 Target::enter（X-Tenant-ID → 租户作用域 / 账号作用域；作用域即行可见性）
-  → find_model（同名时租户私有行优先，其次全局行）；model = "auto" 时先 pick_auto_model 补全成具体模型名
+  → find_model（同名时租户私有行优先，其次全局行；归档 / 过期行一律当不存在）；
+    model = "auto" 时先 pick_auto_model 补全成具体模型名
   → 校验 enabled / allow_roles / provider.status
   → 取 provider.api_key_enc 并解密
   → resolve_quota（模型覆盖 > 订阅档位 > 免费档 > 全局兜底）
@@ -322,3 +323,14 @@ Target::enter（X-Tenant-ID → 租户作用域 / 账号作用域；作用域即
 | 500204          | 资产不存在或对本租户不可见（不暴露存在性）        |
 | 600001          | 数据库错误                                        |
 | 600003          | 配额缓存异常                                      |
+
+## 与能力 crate 的分工
+
+目录规则（`role_allowed` / 能力声明）、**带作用域的目录查询**（`find_model` / `visible_models` /
+`pick_auto_model` / `provider_names`）、用量字段解析、用量与审计落库都在
+[`crates/gateway`](../../../crates/gateway/README.md)（B4a + B4b 已迁）。
+
+本目录保留 HTTP 边界：出站编排（`prepare` / `assemble`：配置、Redis 配额、密钥解密）、
+SSE 直传、契约类型（`schema.rs`）、运维管理面的写操作。
+`LookupError` → `GatewayError` 的映射（404 / 403 / 500）在 [`service.rs`](service.rs) 里，
+crate 只负责判出「不存在 / 已停用 / 无权」。

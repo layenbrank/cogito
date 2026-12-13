@@ -1,9 +1,10 @@
 //! go-captcha-service HTTP 客户端（get-data / check-data）。
 
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
 use crate::configures::configure::Configure;
 
@@ -300,7 +301,7 @@ fn truncate(value: &str, max: usize) -> String {
     if value.len() <= max {
         value.to_string()
     } else {
-        format!("{}...", value[..max].to_string())
+        format!("{}...", &value[..max])
     }
 }
 

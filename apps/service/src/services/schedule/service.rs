@@ -7,6 +7,9 @@
 //!    比 `SELECT ... FOR UPDATE` 更省锁（认领本身是毫秒级，冲突重试即可）；
 //! 4. **跨租户扫描走平台事务**：worker 不认识「当前租户」，与 outbox 发布器同一通道。
 
+use std::str::FromStr;
+
+use authz::{Action, Permission, Resource};
 use chrono::{DateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use cron::Schedule;
@@ -14,15 +17,12 @@ use entity::scheduled_job::{self, Entity as Jobs};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
-use std::str::FromStr;
 use uuid::Uuid;
-
-use authz::{Action, Permission, Resource};
 
 use crate::databases::database::Storage;
 use crate::filters::exception::Exception;
 use crate::guards::tenant::TenantCtx;
-use crate::services::schedule::schema::{JobPatchP, JobP, JobR};
+use crate::services::schedule::schema::{JobP, JobPatchP, JobR};
 
 /// `scheduled_job.lastStatus`（dict 001 / automation_run_status）
 const LAST_STATUS_RUNNING: &str = "015";
@@ -61,9 +61,10 @@ impl Service {
             .single()
             .ok_or_else(|| Exception::custom(code::SCHEDULE_INVALID, "时间戳不合法"))?
             .with_timezone(&zone);
-        let next = parsed.after(&local).next().ok_or_else(|| {
-            Exception::custom(code::SCHEDULE_INVALID, "这个表达式不会再触发")
-        })?;
+        let next = parsed
+            .after(&local)
+            .next()
+            .ok_or_else(|| Exception::custom(code::SCHEDULE_INVALID, "这个表达式不会再触发"))?;
         Ok(next.timestamp_millis())
     }
 
@@ -72,7 +73,9 @@ impl Service {
         let rows = Jobs::find()
             .filter(scheduled_job::Column::TenantId.eq(ctx.tenant_id().as_uuid()))
             .order_by_asc(scheduled_job::Column::CreatedAt)
-            .all(ctx.tx()).await.map_err(db_error)?;
+            .all(ctx.tx())
+            .await
+            .map_err(db_error)?;
         Ok(rows.iter().map(JobR::of).collect())
     }
 
@@ -119,10 +122,10 @@ impl Service {
                 let job_id = parse_uuid(&id)?;
                 let existing = Jobs::find_by_id(job_id)
                     .filter(scheduled_job::Column::TenantId.eq(ctx.tenant_id().as_uuid()))
-                    .one(ctx.tx()).await.map_err(db_error)?
-                    .ok_or_else(|| {
-                        Exception::custom(code::JOB_NOT_FOUND, "任务不存在")
-                    })?;
+                    .one(ctx.tx())
+                    .await
+                    .map_err(db_error)?
+                    .ok_or_else(|| Exception::custom(code::JOB_NOT_FOUND, "任务不存在"))?;
                 let mut active: scheduled_job::ActiveModel = existing.into();
                 active.name = Set(name);
                 active.prompt = Set(prompt);
@@ -156,7 +159,9 @@ impl Service {
                     updated_at: now,
                 };
                 scheduled_job::Entity::insert(scheduled_job::ActiveModel::from(model.clone()))
-                    .exec(ctx.tx()).await.map_err(db_error)?;
+                    .exec(ctx.tx())
+                    .await
+                    .map_err(db_error)?;
                 model
             }
         };
@@ -169,7 +174,9 @@ impl Service {
         let job_id = parse_uuid(id)?;
         let existing = Jobs::find_by_id(job_id)
             .filter(scheduled_job::Column::TenantId.eq(ctx.tenant_id().as_uuid()))
-            .one(ctx.tx()).await.map_err(db_error)?
+            .one(ctx.tx())
+            .await
+            .map_err(db_error)?
             .ok_or_else(|| Exception::custom(code::JOB_NOT_FOUND, "任务不存在"))?;
 
         let cron = patch.cron.unwrap_or_else(|| existing.cron.clone());
@@ -216,7 +223,9 @@ impl Service {
         let result = scheduled_job::Entity::delete_many()
             .filter(scheduled_job::Column::Id.eq(job_id))
             .filter(scheduled_job::Column::TenantId.eq(ctx.tenant_id().as_uuid()))
-            .exec(ctx.tx()).await.map_err(db_error)?;
+            .exec(ctx.tx())
+            .await
+            .map_err(db_error)?;
         if result.rows_affected == 0 {
             return Err(Exception::custom(code::JOB_NOT_FOUND, "任务不存在"));
         }
@@ -230,14 +239,19 @@ impl Service {
     ///
     /// # Errors
     /// 库连接或读写失败。
-    pub async fn claim_due(storage: &Storage, now_ms: i64) -> Result<Vec<scheduled_job::Model>, Exception> {
+    pub async fn claim_due(
+        storage: &Storage,
+        now_ms: i64,
+    ) -> Result<Vec<scheduled_job::Model>, Exception> {
         let tx = storage.platform_tx().await.map_err(db_error)?;
         let due = Jobs::find()
             .filter(scheduled_job::Column::Enabled.eq(true))
             .filter(scheduled_job::Column::NextRunAt.lte(now_ms))
             .order_by_asc(scheduled_job::Column::NextRunAt)
             .limit(CLAIM_LIMIT)
-            .all(&tx).await.map_err(db_error)?;
+            .all(&tx)
+            .await
+            .map_err(db_error)?;
 
         let mut claimed = Vec::new();
         for job in due {
@@ -273,7 +287,9 @@ impl Service {
                 .filter(scheduled_job::Column::Id.eq(job.id))
                 // CAS：只有还停在原来那一格才算我们抢到
                 .filter(scheduled_job::Column::NextRunAt.eq(job.next_run_at))
-                .exec(&tx).await.map_err(db_error)?;
+                .exec(&tx)
+                .await
+                .map_err(db_error)?;
             if updated.rows_affected == 0 {
                 continue;
             }
@@ -318,7 +334,10 @@ fn parse_uuid(value: &str) -> Result<Uuid, Exception> {
 
 /// 库错误 → 500：本域没有「部分成功」的读写，一律整体失败
 fn db_error(error: DbErr) -> Exception {
-    Exception::custom(crate::utils::code::system::INTERNAL_ERROR, error.to_string())
+    Exception::custom(
+        crate::utils::code::system::INTERNAL_ERROR,
+        error.to_string(),
+    )
 }
 
 /// `cron` crate 要求带秒（6–7 段），而用户习惯 5 段 crontab：补一个 `0` 秒再解析。
@@ -338,7 +357,11 @@ fn expand(cron: &str) -> Result<String, Exception> {
 #[must_use]
 pub fn to_local(millis: i64, timezone: &str) -> Option<DateTime<Tz>> {
     let zone: Tz = timezone.parse().ok()?;
-    Some(Utc.timestamp_millis_opt(millis).single()?.with_timezone(&zone))
+    Some(
+        Utc.timestamp_millis_opt(millis)
+            .single()?
+            .with_timezone(&zone),
+    )
 }
 
 #[cfg(test)]
@@ -373,10 +396,7 @@ mod tests {
         let next = Service::next_run("30 0 9 * * *", "Asia/Shanghai", at(2026, 10, 27, 0, 0))
             .expect("6 段应接受");
         let local = to_local(next, "Asia/Shanghai").expect("能转回本地");
-        assert_eq!(
-            (local.hour(), local.minute(), local.second()),
-            (9, 0, 30)
-        );
+        assert_eq!((local.hour(), local.minute(), local.second()), (9, 0, 30));
 
         let yearly = Service::next_run("0 0 9 1 1 * 2027", "Asia/Shanghai", at(2026, 10, 27, 0, 0))
             .expect("7 段应接受");

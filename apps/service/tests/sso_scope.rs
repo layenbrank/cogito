@@ -21,13 +21,6 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use entity::sso_connection;
-use identity::{TenantId, UserId};
-use migration::MigratorTrait;
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait,
-};
 use cogito_service::configures::configure::Configure;
 use cogito_service::databases::database::Storage;
 use cogito_service::databases::scope::PLATFORM_ROLE;
@@ -37,6 +30,13 @@ use cogito_service::guards::sso::{SsoConnectionScope, SsoLoginScope};
 use cogito_service::guards::tenant::TenantScope;
 use cogito_service::services::sso::service::SsoService;
 use cogito_service::utils::db::is_row_security_violation;
+use entity::sso_connection;
+use identity::{TenantId, UserId};
+use migration::MigratorTrait;
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait,
+};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 

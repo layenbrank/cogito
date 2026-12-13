@@ -88,6 +88,18 @@ where
 
             let response = service.call(req).await;
             let duration_ms = start_time.elapsed().as_millis();
+            let record = AccessRecord {
+                req_id: &req_id,
+                method: &method,
+                path: &path,
+                query: &query,
+                client_ip: &client_ip,
+                user_agent: &user_agent,
+                content_type: &content_type,
+                content_length: content_length.as_deref(),
+                req_body: req_body.as_deref(),
+                duration_ms,
+            };
 
             match response {
                 Ok(res) => {
@@ -97,19 +109,11 @@ where
                     let skip = skip_response_peek(&path, http_res.headers(), body_max);
                     if skip {
                         log_access(
-                            &req_id,
-                            &method,
-                            &path,
-                            &query,
-                            &client_ip,
-                            &user_agent,
-                            &content_type,
-                            content_length.as_deref(),
-                            req_body.as_deref(),
-                            Some(status),
-                            Some("(skipped)"),
-                            duration_ms,
-                            None,
+                            &record,
+                            AccessOutcome::Response {
+                                status,
+                                res_body: Some("(skipped)"),
+                            },
                         );
                         return Ok(ServiceResponse::new(
                             http_req,
@@ -129,40 +133,18 @@ where
                     let res_body = preview_body(&body_bytes, body_max);
 
                     log_access(
-                        &req_id,
-                        &method,
-                        &path,
-                        &query,
-                        &client_ip,
-                        &user_agent,
-                        &content_type,
-                        content_length.as_deref(),
-                        req_body.as_deref(),
-                        Some(status),
-                        res_body.as_deref(),
-                        duration_ms,
-                        None,
+                        &record,
+                        AccessOutcome::Response {
+                            status,
+                            res_body: res_body.as_deref(),
+                        },
                     );
 
                     Ok(ServiceResponse::new(http_req, builder.body(body_bytes)))
                 }
                 Err(err) => {
                     let err_text = err.to_string();
-                    log_access(
-                        &req_id,
-                        &method,
-                        &path,
-                        &query,
-                        &client_ip,
-                        &user_agent,
-                        &content_type,
-                        content_length.as_deref(),
-                        req_body.as_deref(),
-                        None,
-                        None,
-                        duration_ms,
-                        Some(&err_text),
-                    );
+                    log_access(&record, AccessOutcome::Failed(&err_text));
                     Err(err)
                 }
             }
@@ -178,99 +160,116 @@ fn client_ip(req: &ServiceRequest) -> String {
         .to_string()
 }
 
-fn log_access(
-    req_id: &str,
-    method: &str,
-    path: &str,
-    query: &str,
-    client_ip: &str,
-    user_agent: &str,
-    content_type: &str,
-    content_length: Option<&str>,
-    req_body: Option<&str>,
-    status: Option<u16>,
-    res_body: Option<&str>,
+/// 一条访问记录里与响应无关的部分（请求侧 + 耗时）：三个日志分支共用同一份。
+struct AccessRecord<'a> {
+    req_id: &'a str,
+    method: &'a str,
+    path: &'a str,
+    query: &'a str,
+    client_ip: &'a str,
+    user_agent: &'a str,
+    content_type: &'a str,
+    content_length: Option<&'a str>,
+    req_body: Option<&'a str>,
     duration_ms: u128,
-    error: Option<&str>,
-) {
-    let query = if query.is_empty() { "-" } else { query };
-    let req_body = req_body.unwrap_or("-");
-    let res_body = res_body.unwrap_or("-");
-    let content_length = content_length.unwrap_or("-");
+}
+
+/// 这条记录的结果：要么是一个响应（响应体可能因跳过抓取而标记为 `(skipped)`），
+/// 要么是传输层错误（连接断开、处理 panic 等，没有状态码）。
+enum AccessOutcome<'a> {
+    Response {
+        status: u16,
+        res_body: Option<&'a str>,
+    },
+    Failed(&'a str),
+}
+
+/// 写一条访问日志。级别由结果决定，字段集合固定——1 处定义，避免三个分支各抄一遍。
+/// 写一条访问日志。
+///
+/// `tracing` 的 `event!` 要求级别是**常量**（`Level::ERROR` 这种路径），所以三个级别只能各写一次；
+/// 但字段集合与调用形状通过 [`AccessRecord`] 收成两个参数，调用点不必再排 13 个位置参数。
+fn log_access(record: &AccessRecord<'_>, outcome: AccessOutcome<'_>) {
+    let query = if record.query.is_empty() {
+        "-"
+    } else {
+        record.query
+    };
+    let req_body = record.req_body.unwrap_or("-");
+    let content_length = record.content_length.unwrap_or("-");
     // 链路 ID 由 Trace 中间件放进任务作用域，AccessLog 始终挂在其内侧
     let trace_id = trace::current_trace_id().unwrap_or_else(|| "-".to_string());
 
-    if let Some(err) = error {
-        tracing::error!(
-            reqID = %req_id,
+    match outcome {
+        AccessOutcome::Failed(err) => tracing::error!(
+            reqID = %record.req_id,
             traceID = %trace_id,
-            method = %method,
-            path = %path,
+            method = %record.method,
+            path = %record.path,
             query = %query,
-            clientIP = %client_ip,
-            userAgent = %user_agent,
-            contentType = %content_type,
+            clientIP = %record.client_ip,
+            userAgent = %record.user_agent,
+            contentType = %record.content_type,
             contentLength = %content_length,
             reqBody = %req_body,
-            duration = duration_ms,
             error = %err,
+            duration = record.duration_ms,
             "http request failed"
-        );
-    } else {
-        let status = status.unwrap_or(0);
-        let level_error = status >= 500;
-        let level_warn = (400..500).contains(&status);
-        if level_error {
-            tracing::error!(
-                reqID = %req_id,
-                traceID = %trace_id,
-                method = %method,
-                path = %path,
-                query = %query,
-                status,
-                clientIP = %client_ip,
-                userAgent = %user_agent,
-                contentType = %content_type,
-                contentLength = %content_length,
-                reqBody = %req_body,
-                resBody = %res_body,
-                duration = duration_ms,
-                "http request"
-            );
-        } else if level_warn {
-            tracing::warn!(
-                reqID = %req_id,
-                traceID = %trace_id,
-                method = %method,
-                path = %path,
-                query = %query,
-                status,
-                clientIP = %client_ip,
-                userAgent = %user_agent,
-                contentType = %content_type,
-                contentLength = %content_length,
-                reqBody = %req_body,
-                resBody = %res_body,
-                duration = duration_ms,
-                "http request"
-            );
-        } else {
-            tracing::info!(
-                reqID = %req_id,
-                traceID = %trace_id,
-                method = %method,
-                path = %path,
-                query = %query,
-                status,
-                clientIP = %client_ip,
-                userAgent = %user_agent,
-                contentType = %content_type,
-                contentLength = %content_length,
-                reqBody = %req_body,
-                resBody = %res_body,
-                duration = duration_ms,
-                "http request"
-            );
+        ),
+        AccessOutcome::Response { status, res_body } => {
+            let res_body = res_body.unwrap_or("-");
+            if status >= 500 {
+                tracing::error!(
+                    reqID = %record.req_id,
+                    traceID = %trace_id,
+                    method = %record.method,
+                    path = %record.path,
+                    query = %query,
+                    status,
+                    clientIP = %record.client_ip,
+                    userAgent = %record.user_agent,
+                    contentType = %record.content_type,
+                    contentLength = %content_length,
+                    reqBody = %req_body,
+                    resBody = %res_body,
+                    duration = record.duration_ms,
+                    "http request"
+                );
+            } else if (400..500).contains(&status) {
+                tracing::warn!(
+                    reqID = %record.req_id,
+                    traceID = %trace_id,
+                    method = %record.method,
+                    path = %record.path,
+                    query = %query,
+                    status,
+                    clientIP = %record.client_ip,
+                    userAgent = %record.user_agent,
+                    contentType = %record.content_type,
+                    contentLength = %content_length,
+                    reqBody = %req_body,
+                    resBody = %res_body,
+                    duration = record.duration_ms,
+                    "http request"
+                );
+            } else {
+                tracing::info!(
+                    reqID = %record.req_id,
+                    traceID = %trace_id,
+                    method = %record.method,
+                    path = %record.path,
+                    query = %query,
+                    status,
+                    clientIP = %record.client_ip,
+                    userAgent = %record.user_agent,
+                    contentType = %record.content_type,
+                    contentLength = %content_length,
+                    reqBody = %req_body,
+                    resBody = %res_body,
+                    duration = record.duration_ms,
+                    "http request"
+                );
+            }
         }
     }
 }

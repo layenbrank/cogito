@@ -1,5 +1,5 @@
 use super::common::{Exception, JobEnvelope, JobListEnvelope, JobRemovedEnvelope};
-use crate::services::schedule::schema::{JobPatchP, JobP};
+use crate::services::schedule::schema::{JobP, JobPatchP};
 
 /// `X-Tenant-ID` 在定时任务域是**必填**：任务属于一个租户，`runAsKind=user` 时要按它
 /// 校验执行人仍是该租户成员。缺头直接 400，不猜默认租户。

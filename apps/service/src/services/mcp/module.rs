@@ -15,8 +15,8 @@ impl McpModule {
     pub fn configure(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::scope("/mcp")
-                .wrap(Auth::isRequired())
-                .service(web::resource("").route(web::post().to(McpController::toWrite))),
+                .wrap(Auth::is_required())
+                .service(web::resource("").route(web::post().to(McpController::to_write))),
         );
     }
 }

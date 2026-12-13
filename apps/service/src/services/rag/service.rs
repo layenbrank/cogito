@@ -17,14 +17,13 @@
 
 use std::sync::Arc;
 
+use authz::{Action, Permission, Resource};
 use chrono::{TimeDelta, Utc};
 use durable::{Client, InstanceStatus};
 use entity::rag_index_task;
 use identity::TenantId;
 use sea_orm::EntityTrait;
 use uuid::Uuid;
-
-use authz::{Action, Permission, Resource};
 
 use crate::clients::compute::{
     CallMeta, ComputeClient, ComputeError, INTERNAL_SCHEMA_VERSION, SearchRequest,

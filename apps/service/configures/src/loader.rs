@@ -23,17 +23,17 @@ pub fn config_dir() -> PathBuf {
         return exe_dir;
     }
 
-    if cfg!(debug_assertions) {
-        if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
-            let root = PathBuf::from(manifest);
-            if root.join("config.yaml").exists() {
-                return root;
-            }
-            if let Some(parent) = root.parent() {
-                if parent.join("config.yaml").exists() {
-                    return parent.to_path_buf();
-                }
-            }
+    if cfg!(debug_assertions)
+        && let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR")
+    {
+        let root = PathBuf::from(manifest);
+        if root.join("config.yaml").exists() {
+            return root;
+        }
+        if let Some(parent) = root.parent()
+            && parent.join("config.yaml").exists()
+        {
+            return parent.to_path_buf();
         }
     }
 

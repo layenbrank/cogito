@@ -1,17 +1,15 @@
 use std::sync::Arc;
 
 use actix_multipart::Multipart;
-use actix_web::http::header::{
-    CONTENT_LENGTH, ContentDisposition, DispositionParam, DispositionType,
-};
 use actix_web::{HttpRequest, HttpResponse, Result, web};
+use futures::TryStreamExt;
 
 use crate::{
     databases::database::Storage,
     filters::exception::Exception,
     guards::service::{AssetScope, AssetWriteScope},
     guards::session::Session,
-    interceptors::envelope::Envelope,
+    interceptors::{envelope::Envelope, stream},
     services::upload::{
         multipart,
         schema::{FilesP, FinalizeP, HashP, PrepareP},
@@ -129,7 +127,7 @@ impl UploadController {
     }
 
     /// 本人已上传文件列表（分页）
-    pub async fn toRead_files(
+    pub async fn to_read_files(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         query: web::Query<FilesP>,
@@ -139,7 +137,7 @@ impl UploadController {
         };
         let user_id = session.user_id().to_string();
 
-        match UploadService::toRead_files(&db, &user_id, query.into_inner()).await {
+        match UploadService::to_read_files(&db, &user_id, query.into_inner()).await {
             Ok(response) => Envelope::success(response, "获取文件列表成功").transform(),
             Err(err) => Exception::from(err).transform(),
         }
@@ -257,14 +255,15 @@ impl UploadController {
         chunk_hashes: Vec<String>,
     ) -> Result<HttpResponse> {
         let filename = safe_filename(&asset.name);
-        let stream = storage::stream_cas_chunks(chunk_hashes);
-        Ok(HttpResponse::Ok()
-            .content_type(asset.mime.as_str())
-            .insert_header((CONTENT_LENGTH, asset.size))
-            .insert_header(ContentDisposition {
-                disposition: DispositionType::Attachment,
-                parameters: vec![DispositionParam::Filename(filename)],
-            })
-            .streaming(stream))
+        // 存储层给的是裸字节块（不认识 HTTP），这里换成框架的 `Bytes`
+        let chunks = storage::cas()
+            .stream_chunks(chunk_hashes)
+            .map_ok(actix_web::web::Bytes::from);
+        Ok(stream::attachment_stream(
+            chunks,
+            &filename,
+            &asset.mime,
+            asset.size as u64,
+        ))
     }
 }

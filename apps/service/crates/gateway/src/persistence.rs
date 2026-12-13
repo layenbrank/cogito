@@ -1,6 +1,8 @@
-//! 网关领域的落库（用量/审计）。
+//! 网关领域的落库（用量 / 审计）。
+//!
+//! 事务由调用方提供：这两张表有行级策略，只有**已经带作用域**的事务才写得进去
+//! （租户作用域或账号作用域）。本模块不自己开事务，也不知道请求长什么样。
 
-use anyhow::Result;
 use chrono::Utc;
 use entity::{gateway_audit, gateway_usage};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, Set};
@@ -26,6 +28,9 @@ pub struct UsageInput {
 }
 
 /// 落一行用量；事务由调用方提供（必须是租户或账号作用域，否则策略会挡下写入）。
+///
+/// # Errors
+/// 插入失败（策略拒绝、连接断开）时返回底层数据库错误。
 pub async fn record_usage(
     tx: &DatabaseTransaction,
     input: &UsageInput,
@@ -53,6 +58,9 @@ pub async fn record_usage(
 }
 
 /// 落一行审计；事务由调用方提供（必须是租户或账号作用域）。
+///
+/// # Errors
+/// 插入失败（策略拒绝、连接断开）时返回底层数据库错误。
 pub async fn record_audit(
     tx: &DatabaseTransaction,
     tenant_id: Option<Uuid>,

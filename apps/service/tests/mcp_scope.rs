@@ -30,7 +30,9 @@ use cogito_service::oas::paths::MCP;
 use cogito_service::utils::jwt::generate_token;
 use identity::PlatformRole;
 use migration::MigratorTrait;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
+};
 use serde_json::{Value, json};
 use support::{Script, StubCompute, bypass_proxy_for_local_stubs, test_database_url};
 use tokio::sync::Mutex;
@@ -205,8 +207,14 @@ async fn setup() -> Option<Fixture> {
         .await;
     }
 
-    let token = generate_token(&user.to_string(), "mcp-user", PlatformRole::User, &secret, None)
-        .expect("签发令牌失败");
+    let token = generate_token(
+        &user.to_string(),
+        "mcp-user",
+        PlatformRole::User,
+        &secret,
+        None,
+    )
+    .expect("签发令牌失败");
     let outsider_token = generate_token(
         &outsider.to_string(),
         "mcp-outsider",
@@ -319,7 +327,11 @@ async fn initialize_handshake_declares_protocol_and_server() {
 
     let (status, body) = call!(
         app,
-        mcp_request(Some(&fixture.token), Some(&fixture.tenant.to_string()), &jsonrpc("initialize", Some(1), None))
+        mcp_request(
+            Some(&fixture.token),
+            Some(&fixture.tenant.to_string()),
+            &jsonrpc("initialize", Some(1), None)
+        )
     )
     .await;
 
@@ -341,7 +353,11 @@ async fn tools_list_returns_the_five_tool_catalogue() {
 
     let (status, body) = call!(
         app,
-        mcp_request(Some(&fixture.token), Some(&fixture.tenant.to_string()), &jsonrpc("tools/list", Some(2), None))
+        mcp_request(
+            Some(&fixture.token),
+            Some(&fixture.tenant.to_string()),
+            &jsonrpc("tools/list", Some(2), None)
+        )
     )
     .await;
 
@@ -364,7 +380,10 @@ async fn tools_list_returns_the_five_tool_catalogue() {
     );
     // 写工具也进目录（方案 B：清单完整），inputSchema 都在。
     for tool in body["result"]["tools"].as_array().expect("数组") {
-        assert!(tool["inputSchema"].is_object(), "工具缺 inputSchema：{tool}");
+        assert!(
+            tool["inputSchema"].is_object(),
+            "工具缺 inputSchema：{tool}"
+        );
     }
 }
 
@@ -381,7 +400,14 @@ async fn read_tool_call_forwards_to_compute() {
         mcp_request(
             Some(&fixture.token),
             Some(&fixture.tenant.to_string()),
-            &jsonrpc("tools/call", Some(3), Some(tool_call_params("cogito_knowledge_search", json!({ "query": "退款政策" }))))
+            &jsonrpc(
+                "tools/call",
+                Some(3),
+                Some(tool_call_params(
+                    "cogito_knowledge_search",
+                    json!({ "query": "退款政策" })
+                ))
+            )
         )
     )
     .await;
@@ -390,7 +416,10 @@ async fn read_tool_call_forwards_to_compute() {
     let result = &body["result"];
     assert_eq!(result["isError"], false);
     let text = result["content"][0]["text"].as_str().expect("文本内容");
-    assert!(text.contains("直通执行完成"), "读工具应转发到 compute：{body}");
+    assert!(
+        text.contains("直通执行完成"),
+        "读工具应转发到 compute：{body}"
+    );
 
     // 桩确实收到了直通通道的一次调用，且载荷是剥掉前缀后的工具名。
     let requests = fixture.stub.matching("/tool-invocations");
@@ -413,7 +442,14 @@ async fn write_tool_call_is_rejected_without_touching_compute() {
         mcp_request(
             Some(&fixture.token),
             Some(&fixture.tenant.to_string()),
-            &jsonrpc("tools/call", Some(4), Some(tool_call_params("cogito_memory_write", json!({ "content": "一条结论" }))))
+            &jsonrpc(
+                "tools/call",
+                Some(4),
+                Some(tool_call_params(
+                    "cogito_memory_write",
+                    json!({ "content": "一条结论" })
+                ))
+            )
         )
     )
     .await;
@@ -441,7 +477,11 @@ async fn unknown_tool_and_method_return_jsonrpc_errors() {
         mcp_request(
             Some(&fixture.token),
             Some(&fixture.tenant.to_string()),
-            &jsonrpc("tools/call", Some(5), Some(tool_call_params("cogito_nope", json!({}))))
+            &jsonrpc(
+                "tools/call",
+                Some(5),
+                Some(tool_call_params("cogito_nope", json!({})))
+            )
         )
     )
     .await;
@@ -451,11 +491,18 @@ async fn unknown_tool_and_method_return_jsonrpc_errors() {
     // 不认识的 JSON-RPC 方法 → -32601。
     let (status, body) = call!(
         app,
-        mcp_request(Some(&fixture.token), Some(&fixture.tenant.to_string()), &jsonrpc("nope", Some(6), None))
+        mcp_request(
+            Some(&fixture.token),
+            Some(&fixture.tenant.to_string()),
+            &jsonrpc("nope", Some(6), None)
+        )
     )
     .await;
     assert_eq!(status, 200);
-    assert_eq!(body["error"]["code"], -32601, "未知方法应报方法不存在：{body}");
+    assert_eq!(
+        body["error"]["code"], -32601,
+        "未知方法应报方法不存在：{body}"
+    );
 }
 
 #[actix_web::test]
@@ -490,7 +537,11 @@ async fn http_auth_failures_stay_in_the_rest_envelope() {
     // 未登录 → 401。
     let (status, body) = call!(
         app,
-        mcp_request(None, Some(&fixture.tenant.to_string()), &jsonrpc("ping", Some(7), None))
+        mcp_request(
+            None,
+            Some(&fixture.tenant.to_string()),
+            &jsonrpc("ping", Some(7), None)
+        )
     )
     .await;
     assert_eq!(status, 401, "未登录应 401：{body}");
@@ -536,7 +587,10 @@ async fn parse_error_returns_a_jsonrpc_error_with_null_id() {
     let status = response.status().as_u16();
     let body: Value = test::read_body_json(response).await;
 
-    assert_eq!(status, 200, "解析失败也是 JSON-RPC 错误（HTTP 200）：{body}");
+    assert_eq!(
+        status, 200,
+        "解析失败也是 JSON-RPC 错误（HTTP 200）：{body}"
+    );
     assert_eq!(body["error"]["code"], -32700);
     assert!(body["id"].is_null());
 }

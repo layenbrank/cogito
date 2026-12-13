@@ -147,10 +147,7 @@ mod tests {
 
     #[test]
     fn accepts_plain_http_endpoints_for_in_cluster_downstreams() {
-        for endpoint in [
-            "http://compute:8000/internal/events",
-            "https://a.example/e",
-        ] {
+        for endpoint in ["http://compute:8000/internal/events", "https://a.example/e"] {
             assert_eq!(validate_endpoint(endpoint).expect("合法"), endpoint);
         }
     }

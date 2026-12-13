@@ -19,13 +19,6 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use actix_web::test;
-use durable::{Runtime, RuntimeTuning, Store};
-use identity::PlatformRole;
-use migration::MigratorTrait;
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
-};
-use serde_json::{Value, json};
 use cogito_service::bootstrap::BootstrapOptions;
 use cogito_service::clients::compute::{ComputeClient, INTERNAL_SCHEMA_VERSION};
 use cogito_service::clients::redis::RedisPool;
@@ -37,6 +30,13 @@ use cogito_service::oas::paths;
 use cogito_service::orchestrations;
 use cogito_service::utils::code::{self, auth, business, request as request_codes};
 use cogito_service::utils::jwt::generate_token;
+use durable::{Runtime, RuntimeTuning, Store};
+use identity::PlatformRole;
+use migration::MigratorTrait;
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
+};
+use serde_json::{Value, json};
 use support::{
     Script, StubCompute, bypass_proxy_for_local_stubs, settings, test_database_url, test_schema,
     wait_for_custom_status,

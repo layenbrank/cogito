@@ -1787,10 +1787,9 @@ impl MigrationTrait for Migration {
         // 该分支只放宽 `USING`（且只放行那一行**未归档**连接），`WITH CHECK` 仍是租户限定：
         // 拿到连接 id 也写不进任何一行，后台管理面照旧走平台特权通道。
         // 变量未设置（或不是 uuid）时读取器返回 NULL，条件恒不成立——fail-closed。
-        let sso_connection_using = format!(
-            r#""tenantID" = app_current_tenant_id()
+        let sso_connection_using = r#""tenantID" = app_current_tenant_id()
                OR ("id" = app_current_sso_connection_id() AND "archivedAt" IS NULL)"#
-        );
+            .to_string();
         enable_rls(
             manager,
             "sso_connection",

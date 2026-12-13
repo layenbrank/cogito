@@ -10,8 +10,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use entity::{chat_message, chat_session, chat_sync_batch, chat_usage};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, IntoActiveModel,
-    QueryFilter, QueryOrder, QuerySelect, Set, Statement,
-    prelude::Json,
+    QueryFilter, QueryOrder, QuerySelect, Set, Statement, prelude::Json,
 };
 use uuid::Uuid;
 
@@ -24,9 +23,7 @@ fn encode_conflicts(conflicts: &[SessionSnapshot]) -> Option<Json> {
     if conflicts.is_empty() {
         return None;
     }
-    Some(Json::from(
-        serde_json::to_value(conflicts).unwrap_or_else(|_| serde_json::Value::Array(vec![])),
-    ))
+    Some(serde_json::to_value(conflicts).unwrap_or_else(|_| serde_json::Value::Array(vec![])))
 }
 
 fn decode_conflicts(value: &Option<Json>) -> Vec<SessionSnapshot> {

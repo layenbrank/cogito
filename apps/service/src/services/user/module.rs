@@ -10,11 +10,11 @@ impl UserModule {
         cfg.service(
             web::scope("/users")
                 .wrap(Auth::admin())
-                .route("", web::get().to(UserController::toRead))
-                .route("", web::post().to(UserController::toWrite))
-                .route("/{id}", web::get().to(UserController::toRead))
-                .route("/{id}", web::put().to(UserController::toUpdate))
-                .route("/{id}", web::delete().to(UserController::toRemove))
+                .route("", web::get().to(UserController::to_read))
+                .route("", web::post().to(UserController::to_write))
+                .route("/{id}", web::get().to(UserController::to_read))
+                .route("/{id}", web::put().to(UserController::to_update))
+                .route("/{id}", web::delete().to(UserController::to_remove))
                 // 所属租户联查：须注册在 /{id} 同级更具体路径（actix 按 resource 匹配）
                 .route("/{id}/tenants", web::get().to(UserController::tenants)),
         );

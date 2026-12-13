@@ -18,6 +18,8 @@
 
 租户**不持有配额数字**：配额由「订阅档位 / 免费档 / 全局兜底」表达，优先级见 [`guide/configuration.md`](../../../guide/configuration.md#模型网关配额)。
 
+个人空间只有一处机器入口：[`TenantService::provision_personal`](service.rs)（幂等）。注册、管理建号、SSO 新建与 **`auth.bootstrap_admin` 启动种子**都走它；少调一处，那个账号 `GET /tenants` 就是空数组 —— 客户端解析不到租户，组织模型 / 服务端任务 / MCP 全部降级。
+
 成员响应 `MemberR` 附带展示字段 `username` / `email`（联查 `auth`；账号已删则为 `null`），避免后台只见 UUID。
 
 ## 与同域其他模块的区别

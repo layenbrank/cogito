@@ -44,7 +44,10 @@ pub fn compute_name(mcp_name: &str) -> Option<&'static str> {
         .iter()
         .map(|tool| tool.name)
         .find(|name| *name == mcp_name)
-        .map(|name| name.strip_prefix(TOOL_PREFIX).expect("目录里的工具都带前缀"))
+        .map(|name| {
+            name.strip_prefix(TOOL_PREFIX)
+                .expect("目录里的工具都带前缀")
+        })
 }
 
 /// MCP 工具目录：五个工具（读三写二），顺序稳定（与 compute `tools.py` 的登记顺序一致）。

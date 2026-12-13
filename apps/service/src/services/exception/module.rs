@@ -14,9 +14,9 @@ impl ExceptionModule {
         // POST 可匿名（public 白名单）；GET 列表在 handler 内再验 ADMIN（同 path 合并注册，避免覆盖）
         cfg.service(
             web::resource("/exception")
-                .wrap(Auth::isRequired())
-                .route(web::post().to(ExceptionController::toWrite))
-                .route(web::get().to(ExceptionController::toList)),
+                .wrap(Auth::is_required())
+                .route(web::post().to(ExceptionController::to_write))
+                .route(web::get().to(ExceptionController::to_list)),
         );
 
         // 管理面：静态子路径须在 /{id} 之前
@@ -38,8 +38,8 @@ impl ExceptionModule {
         cfg.service(
             web::resource("/exception/{id}")
                 .wrap(Auth::admin())
-                .route(web::get().to(ExceptionController::toRead))
-                .route(web::delete().to(ExceptionController::toRemove)),
+                .route(web::get().to(ExceptionController::to_read))
+                .route(web::delete().to(ExceptionController::to_remove)),
         );
     }
 }

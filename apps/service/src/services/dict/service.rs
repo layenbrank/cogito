@@ -4,19 +4,19 @@ use chrono::Utc;
 use entity::{dict_item, dict_tenant_item, dict_type, dict_type_item};
 use identity::TenantId;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
 };
 use uuid::Uuid;
 
-use crate::databases::database::Storage;
 use crate::filters::exception::Exception;
+use crate::guards::dictionary::DictionaryScope;
 use crate::guards::platform::PlatformScope;
-use crate::guards::tenant::TenantScope;
 use crate::services::dict::schema::{
-    CatalogR, ClaimP, ItemAllocateP, ItemR, ItemUpdateP, TenantItemP, TenantViewR, TypeItemR, TypeP,
-    TypeR, TypeUpdateP,
+    CatalogR, ClaimP, ItemAllocateP, ItemR, ItemUpdateP, TenantItemP, TenantViewR, TypeItemR,
+    TypeP, TypeR, TypeUpdateP,
 };
-use crate::utils::code::{external, request};
+use crate::utils::code::request;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DictError {
@@ -38,10 +38,7 @@ impl From<DictError> for Exception {
             DictError::Conflict(msg) => {
                 Exception::custom(crate::utils::code::data::DUPLICATE_DATA, msg)
             }
-            DictError::Db(msg) => {
-                tracing::error!(error = %msg, "dict database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            DictError::Db(msg) => Exception::database(msg),
         }
     }
 }
@@ -49,14 +46,14 @@ impl From<DictError> for Exception {
 pub struct DictService;
 
 impl DictService {
-    pub async fn findTypes(scope: &PlatformScope) -> Result<Vec<TypeR>, DictError> {
+    pub async fn find_types(scope: &PlatformScope) -> Result<Vec<TypeR>, DictError> {
         let types = dict_type::Entity::find()
             .order_by_asc(dict_type::Column::Code)
             .all(scope.tx())
             .await
             .map_err(|e| DictError::Db(e.to_string()))?;
-        let pool = load_pool(scope).await?;
-        let claims = load_claims(scope).await?;
+        let pool = load_pool(scope.tx()).await?;
+        let claims = load_claims(scope.tx()).await?;
         let mut out = Vec::with_capacity(types.len());
         for row in types {
             let items = merge_type_items(&claims, &row.code, &pool, None, false);
@@ -70,7 +67,7 @@ impl DictService {
         Ok(out)
     }
 
-    pub async fn createType(
+    pub async fn create_type(
         scope: &PlatformScope,
         actor: Uuid,
         body: TypeP,
@@ -103,7 +100,7 @@ impl DictService {
         })
     }
 
-    pub async fn updateType(
+    pub async fn update_type(
         scope: &PlatformScope,
         actor: Uuid,
         code: &str,
@@ -126,8 +123,8 @@ impl DictService {
             .await
             .map_err(|e| DictError::Db(e.to_string()))?;
 
-        let pool = load_pool(scope).await?;
-        let claims = load_claims(scope).await?;
+        let pool = load_pool(scope.tx()).await?;
+        let claims = load_claims(scope.tx()).await?;
         let items = merge_type_items(&claims, &updated.code, &pool, None, false);
 
         Ok(TypeR {
@@ -138,7 +135,7 @@ impl DictService {
         })
     }
 
-    pub async fn findItems(scope: &PlatformScope) -> Result<Vec<ItemR>, DictError> {
+    pub async fn find_items(scope: &PlatformScope) -> Result<Vec<ItemR>, DictError> {
         let rows = dict_item::Entity::find()
             .order_by_asc(dict_item::Column::Value)
             .all(scope.tx())
@@ -147,7 +144,7 @@ impl DictService {
         Ok(rows.into_iter().map(into_item_r).collect())
     }
 
-    pub async fn allocateItem(
+    pub async fn allocate_item(
         scope: &PlatformScope,
         actor: Uuid,
         body: ItemAllocateP,
@@ -178,7 +175,7 @@ impl DictService {
         Ok(into_item_r(model))
     }
 
-    pub async fn updateItem(
+    pub async fn update_item(
         scope: &PlatformScope,
         actor: Uuid,
         value: &str,
@@ -216,7 +213,7 @@ impl DictService {
         Ok(into_item_r(updated))
     }
 
-    pub async fn claimItems(
+    pub async fn claim_items(
         scope: &PlatformScope,
         code: &str,
         claims: Vec<ClaimP>,
@@ -239,12 +236,12 @@ impl DictService {
             .map_err(map_unique_claim)?;
         }
 
-        let pool = load_pool(scope).await?;
-        let all_claims = load_claims(scope).await?;
+        let pool = load_pool(scope.tx()).await?;
+        let all_claims = load_claims(scope.tx()).await?;
         Ok(merge_type_items(&all_claims, code, &pool, None, false))
     }
 
-    pub async fn removeClaim(
+    pub async fn remove_claim(
         scope: &PlatformScope,
         code: &str,
         value: &str,
@@ -261,7 +258,7 @@ impl DictService {
         Ok(())
     }
 
-    pub async fn upsertTenantItems(
+    pub async fn upsert_tenant_items(
         scope: &PlatformScope,
         tenant_id: TenantId,
         items: Vec<TenantItemP>,
@@ -309,7 +306,7 @@ impl DictService {
         Ok(())
     }
 
-    pub async fn findTenantView(
+    pub async fn find_tenant_view(
         scope: &PlatformScope,
         tenant_id: TenantId,
     ) -> Result<TenantViewR, DictError> {
@@ -319,8 +316,8 @@ impl DictService {
             .all(scope.tx())
             .await
             .map_err(|e| DictError::Db(e.to_string()))?;
-        let pool = load_pool(scope).await?;
-        let claims = load_claims(scope).await?;
+        let pool = load_pool(scope.tx()).await?;
+        let claims = load_claims(scope.tx()).await?;
         let mut merged_types = Vec::with_capacity(types.len());
         let mut revision = 0i32;
         for row in types {
@@ -342,31 +339,21 @@ impl DictService {
         })
     }
 
-    pub async fn findCatalog(
-        storage: &Storage,
-        tenant_id: TenantId,
-    ) -> Result<CatalogR, DictError> {
-        let platform = PlatformScope::open(storage)
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
-        let tenant_scope = TenantScope::open(storage, tenant_id)
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
+    /// 当前租户看到的合并目录：全局词表（平台侧）+ 本租户覆盖（租户侧）。
+    ///
+    /// 两套作用域由 [`DictionaryScope`] 合成，本函数只负责合并语义。
+    pub async fn find_catalog(scope: &DictionaryScope<'_>) -> Result<CatalogR, DictError> {
+        let tenant_id = scope.tenant_id();
+        let platform = scope.platform();
 
         let types = dict_type::Entity::find()
             .order_by_asc(dict_type::Column::Code)
-            .all(platform.tx())
+            .all(platform)
             .await
             .map_err(|e| DictError::Db(e.to_string()))?;
-        let pool = load_pool(&platform).await?;
-        let claims = load_claims(&platform).await?;
-        let overrides = load_tenant_overrides_tx(tenant_scope.tx(), tenant_id).await?;
-
-        platform.rollback().await.map_err(|e| DictError::Db(e.to_string()))?;
-        tenant_scope
-            .rollback()
-            .await
-            .map_err(|e| DictError::Db(e.to_string()))?;
+        let pool = load_pool(platform).await?;
+        let claims = load_claims(platform).await?;
+        let overrides = load_tenant_overrides_tx(scope.tenant(), tenant_id).await?;
 
         let mut merged_types = Vec::with_capacity(types.len());
         let mut revision = 0i32;
@@ -395,25 +382,26 @@ type PoolMap = HashMap<String, dict_item::Model>;
 type ClaimMap = HashMap<String, Vec<dict_type_item::Model>>;
 type TenantOverrideMap = HashMap<(String, String), dict_tenant_item::Model>;
 
-async fn load_pool(scope: &PlatformScope) -> Result<PoolMap, DictError> {
+async fn load_pool(tx: &DatabaseTransaction) -> Result<PoolMap, DictError> {
     let rows = dict_item::Entity::find()
-        .all(scope.tx())
+        .all(tx)
         .await
         .map_err(|e| DictError::Db(e.to_string()))?;
-    Ok(rows.into_iter().map(|row| (row.value.clone(), row)).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.value.clone(), row))
+        .collect())
 }
 
-async fn load_claims(scope: &PlatformScope) -> Result<ClaimMap, DictError> {
+async fn load_claims(tx: &DatabaseTransaction) -> Result<ClaimMap, DictError> {
     let rows = dict_type_item::Entity::find()
         .order_by_asc(dict_type_item::Column::Sort)
-        .all(scope.tx())
+        .all(tx)
         .await
         .map_err(|e| DictError::Db(e.to_string()))?;
     let mut map: ClaimMap = HashMap::new();
     for row in rows {
-        map.entry(row.type_code.clone())
-            .or_default()
-            .push(row);
+        map.entry(row.type_code.clone()).or_default().push(row);
     }
     Ok(map)
 }
@@ -463,8 +451,8 @@ fn merge_type_items(
         let Some(base) = pool.get(&claim.value) else {
             continue;
         };
-        let tenant_row = overrides
-            .and_then(|map| map.get(&(type_code.to_string(), claim.value.clone())));
+        let tenant_row =
+            overrides.and_then(|map| map.get(&(type_code.to_string(), claim.value.clone())));
         let label = tenant_row
             .and_then(|row| row.label.as_deref())
             .or(claim.label.as_deref())

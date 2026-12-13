@@ -23,7 +23,7 @@ use crate::services::engine::schema::QueryP;
         (status = "default", description = "业务异常（未登录或上游失败）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRead_doc() {}
+pub fn to_read_doc() {}
 
 #[allow(dead_code)]
 fn _query_p_ref() -> QueryP {

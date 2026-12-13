@@ -12,7 +12,6 @@ use crate::guards::session::Session;
 use crate::interceptors::envelope::Envelope;
 use crate::services::sso::schema::{SsoCallbackP, SsoConnectionUpdateP, SsoConnectionWriteP};
 use crate::services::sso::service::{SsoError, SsoService};
-use crate::utils::code::external;
 
 pub struct SsoController;
 
@@ -173,6 +172,5 @@ fn parse_id(value: &str) -> Result<Uuid, Exception> {
 }
 
 fn db_error(err: sea_orm::DbErr) -> Exception {
-    tracing::error!(error = %err, "sso scope transaction failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }

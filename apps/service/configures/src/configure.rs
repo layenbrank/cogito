@@ -22,7 +22,8 @@ pub enum Encryption {
 }
 
 impl Encryption {
-    pub fn from_str(s: &str) -> Self {
+    /// 配置字面量 → 算法。无法识别的值落到 `Argon2`（安全默认）。
+    pub fn parse(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "aes" => Encryption::Aes,
             "argon2" => Encryption::Argon2,
@@ -199,21 +200,12 @@ impl Default for AuthRateLimitConfig {
 /// 默认不改密码（除非 `sync_password = true`）。生产禁用占位密码。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct BootstrapAdminConfig {
     pub username: String,
     pub password: String,
     /// 账号已存在时是否把密码同步成配置值（首次起栈改密用；日常保持 false）
     pub sync_password: bool,
-}
-
-impl Default for BootstrapAdminConfig {
-    fn default() -> Self {
-        Self {
-            username: String::new(),
-            password: String::new(),
-            sync_password: false,
-        }
-    }
 }
 
 impl BootstrapAdminConfig {
@@ -226,6 +218,7 @@ impl BootstrapAdminConfig {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct AuthConfig {
     pub captcha: CaptchaConfig,
     pub otp: OtpConfig,
@@ -233,19 +226,6 @@ pub struct AuthConfig {
     pub rate_limit: AuthRateLimitConfig,
     pub trust_proxy: bool,
     pub bootstrap_admin: BootstrapAdminConfig,
-}
-
-impl Default for AuthConfig {
-    fn default() -> Self {
-        Self {
-            captcha: CaptchaConfig::default(),
-            otp: OtpConfig::default(),
-            signin: SigninConfig::default(),
-            rate_limit: AuthRateLimitConfig::default(),
-            trust_proxy: false,
-            bootstrap_admin: BootstrapAdminConfig::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -560,14 +540,9 @@ impl Default for PayConfig {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct CorsConfig {
     pub origins: Vec<String>,
-}
-
-impl Default for CorsConfig {
-    fn default() -> Self {
-        Self { origins: vec![] }
-    }
 }
 
 /// 事件发布（outbox → 下游）。由 `worker` 二进制读取。
@@ -744,6 +719,26 @@ impl Default for AgentConfig {
     }
 }
 
+/// 上传存储（内容寻址库，CAS）。
+///
+/// 资产的**元数据**在 Postgres、**字节**在本地目录，两套存储各有各的寿命：数据库有卷、
+/// 目录没卷时，重建容器就会留下「行说 COMPLETED、字节没了」的空壳资产。所以这一层必须能配，
+/// 部署侧才能把它挂成持久卷（见 `compose.yaml` 的 `cogito-cas`）。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct UploadConfig {
+    /// CAS 根目录。相对路径按进程的当前工作目录解析，落地前会转成绝对路径。
+    pub cas_dir: PathBuf,
+}
+
+impl Default for UploadConfig {
+    fn default() -> Self {
+        Self {
+            cas_dir: PathBuf::from("cas"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Configure {
@@ -763,6 +758,7 @@ pub struct Configure {
     pub durable: DurableConfig,
     pub compute: ComputeConfig,
     pub agent: AgentConfig,
+    pub upload: UploadConfig,
     /// 合并时使用的 profile（`resolve_profile()`）。
     #[serde(skip)]
     pub profile: String,
@@ -790,6 +786,7 @@ impl Default for Configure {
             durable: DurableConfig::default(),
             compute: ComputeConfig::default(),
             agent: AgentConfig::default(),
+            upload: UploadConfig::default(),
             profile: "development".to_string(),
             config_dir: PathBuf::from("."),
         }
@@ -824,7 +821,7 @@ impl Configure {
             bail!("security.jwt_secret must be at least 32 characters");
         }
 
-        let encryption = Encryption::from_str(&self.security.encryption);
+        let encryption = Encryption::parse(&self.security.encryption);
         if encryption == Encryption::Aes
             && self.security.aes_key.as_ref().is_none_or(|k| k.is_empty())
         {
@@ -1268,7 +1265,7 @@ impl Configure {
     }
 
     pub fn encryption(&self) -> Encryption {
-        Encryption::from_str(&self.security.encryption)
+        Encryption::parse(&self.security.encryption)
     }
 
     pub fn aes_key(&self) -> Option<&str> {
@@ -1465,7 +1462,10 @@ mod tests {
         let model = merged
             .get_string("agent.chat_model")
             .expect("agent.chat_model 缺失或不是字符串");
-        assert_eq!(model, "deepseek-chat");
+        assert_eq!(
+            model, "deepseek-flash",
+            "development 要覆盖成网关目录里实际存在的模型，否则服务端任务第一步就 404"
+        );
         let max_steps = merged
             .get_int("agent.max_steps")
             .expect("agent.max_steps 缺失或不是整数");

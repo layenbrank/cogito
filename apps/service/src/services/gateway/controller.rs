@@ -7,9 +7,9 @@
 
 use std::sync::Arc;
 
-use actix_web::http::header::{ContentDisposition, DispositionParam, DispositionType};
 use actix_web::{HttpRequest, HttpResponse, Result, web};
 use entity::tenant;
+use gateway::catalog::ModelCapability;
 use identity::{Principal, TenantId};
 use sea_orm::{DatabaseTransaction, EntityTrait};
 use uuid::Uuid;
@@ -24,6 +24,7 @@ use crate::guards::service::{ChatScope, InternalCaller, ServiceScope};
 use crate::guards::session::Session;
 use crate::guards::tenant::{TenantCtx, TenantScope};
 use crate::interceptors::envelope::{Envelope, Paginated};
+use crate::interceptors::stream;
 use crate::services::agent::error::AgentError;
 use crate::services::gateway::client::Upstream;
 use crate::services::gateway::render;
@@ -32,12 +33,10 @@ use crate::services::gateway::schema::{
     ModelUpdateP, ModelWriteP, ProviderUpdateP, ProviderWriteP, SelfQuotaP, ServiceTokenP,
     ServiceTokenR, UsageQueryP,
 };
-use crate::services::gateway::service::{
-    AuditExport, GatewayError, GatewayService, Prepared, ServiceCapability,
-};
+use crate::services::gateway::service::{AuditExport, GatewayError, GatewayService, Prepared};
 use crate::services::gateway::service_token::{self, Audience};
-use crate::services::upload::{repository, schema::Visibility, service::UploadService, validation};
-use crate::utils::code::{business, external, system};
+use crate::services::upload::{schema::Visibility, service::UploadService};
+use crate::utils::code::{business, system};
 
 pub struct GatewayController;
 
@@ -137,11 +136,7 @@ impl GatewayController {
             )
             .await;
             match stream {
-                Ok(s) => Ok(HttpResponse::Ok()
-                    .content_type("text/event-stream")
-                    .insert_header(("Cache-Control", "no-cache"))
-                    .insert_header(("X-Accel-Buffering", "no"))
-                    .streaming(s)),
+                Ok(s) => Ok(stream::sse(s)),
                 Err(e) => Exception::from(e).transform(),
             }
         } else {
@@ -365,7 +360,7 @@ impl GatewayController {
                 "审批内容自相矛盾：非 RESTRICTED 却给了名单",
             ));
         }
-        let viewers = validation::parse_viewers(visibility.clone(), Some(&arguments.viewers))
+        let viewers = document::validation::parse_viewers(&visibility, Some(&arguments.viewers))
             .map(|ids| ids.iter().map(Uuid::to_string).collect::<Vec<_>>())
             .map_err(|err| {
                 tracing::info!(error = %err, approval_id, "审批里的可见对象名单不合法");
@@ -374,9 +369,13 @@ impl GatewayController {
 
         // 资产行的写策略只认创建者，所以「审批人 = 创建者」不是我们的额外规矩，而是唯一能落地
         // 的写法：别人批了也写不进去。查不到（含跨租户）是 404，不承认它存在过。
-        let asset = repository::find_by_id(tx, asset_id).await?;
-        if asset.creator != Some(actor) {
-            return Err(Self::invalid_approval("这次审批不是资产创建者批的"));
+        // 资产归属由文档域自己回答：网关不持有 `asset` 行，也就不必知道它长什么样
+        match UploadService::ensure_asset_owned_by(tx, actor, asset_id).await {
+            Ok(()) => {}
+            Err(err) => {
+                tracing::info!(error = %err, approval_id, "审批要写的资产不属于批准人");
+                return Err(Self::invalid_approval("这次审批不是资产创建者批的"));
+            }
         }
 
         Ok(VisibilityGrant {
@@ -421,7 +420,7 @@ impl GatewayController {
             &config,
             scope.tenant_id(),
             scope.model(),
-            ServiceCapability::Embeddings,
+            ModelCapability::Embeddings,
         )
         .await?;
 
@@ -462,7 +461,7 @@ impl GatewayController {
             &config,
             scope.tenant_id(),
             scope.model(),
-            ServiceCapability::Chat,
+            ModelCapability::Chat,
         )
         .await?;
 
@@ -800,7 +799,7 @@ async fn prepare_service_call(
     config: &Configure,
     tenant_id: TenantId,
     model: &str,
-    capability: ServiceCapability,
+    capability: ModelCapability,
 ) -> Result<Prepared, Exception> {
     let tenant = TenantScope::open(db, tenant_id).await.map_err(db_error)?;
     let prepared = GatewayService::prepare_for_service(
@@ -821,19 +820,15 @@ async fn prepare_service_call(
 /// `X-Export-*` 两个头是给脚本读的：`rows` 说明拿到多少行，`truncated=true` 说明命中量
 /// 超过硬上限、文件里只有最新的那一批——只看文件内容无法区分「就这么多」和「被截断了」。
 fn audit_download(format: AuditExportFormat, export: &AuditExport) -> HttpResponse {
-    HttpResponse::Ok()
-        .content_type(render::content_type(format))
-        .insert_header(("X-Export-Rows", export.rows.len().to_string()))
-        .insert_header(("X-Export-Truncated", export.truncated.to_string()))
-        .insert_header(ContentDisposition {
-            disposition: DispositionType::Attachment,
-            parameters: vec![DispositionParam::Filename(render::filename(
-                export.from,
-                export.to,
-                format,
-            ))],
-        })
-        .body(render::render(format, &export.rows))
+    stream::attachment_text(
+        render::render(format, &export.rows),
+        &render::filename(export.from, export.to, format),
+        render::content_type(format),
+        &[
+            ("X-Export-Rows", export.rows.len().to_string()),
+            ("X-Export-Truncated", export.truncated.to_string()),
+        ],
+    )
 }
 
 /// 只读处理：成功先归还事务再出响应；失败尽力回滚（回滚失败也不能盖掉原始错误）。
@@ -934,8 +929,7 @@ fn parse_tenant(value: &str) -> Result<TenantId, Exception> {
 }
 
 fn db_error(err: sea_orm::DbErr) -> Exception {
-    tracing::error!(error = %err, "gateway scope transaction failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }
 
 /// 审批台账里「已批准」的字面量。

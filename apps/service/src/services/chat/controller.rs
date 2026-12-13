@@ -37,7 +37,7 @@ impl ChatController {
     /// 推一批改动：会话 / 消息 / 用量 / 删除。
     ///
     /// 幂等由 `clientBatchID` 保证：网络抖动下重发同一批不会重复落库，也不会推高水位。
-    pub async fn toWrite(
+    pub async fn to_write(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         req: web::Json<ChatSyncP>,
@@ -55,7 +55,7 @@ impl ChatController {
     }
 
     /// 拉一个增量窗口：按水位升序返回若干**整批**变更，含删除墓碑。
-    pub async fn toRead(
+    pub async fn to_read(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         query: web::Query<ChatChangesQuery>,

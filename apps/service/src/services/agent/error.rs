@@ -4,7 +4,7 @@
 //! 「同一段校验换一个入口（定时任务、CLI）」就得改业务逻辑。映射只在这一处做。
 
 use crate::filters::exception::Exception;
-use crate::utils::code::{business, external, system};
+use crate::utils::code::business;
 
 /// agent 域的领域错误。
 #[derive(Debug, thiserror::Error)]
@@ -96,14 +96,8 @@ impl From<AgentError> for Exception {
                     "编排服务暂时不可用，请稍后重试",
                 )
             }
-            AgentError::Database(msg) => {
-                tracing::error!(error = %msg, "agent 数据库错误");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
-            AgentError::Ledger(msg) => {
-                tracing::error!(error = %msg, "agent 台账错误");
-                Exception::custom(system::INTERNAL_ERROR, "内部错误")
-            }
+            AgentError::Database(msg) => Exception::database(msg),
+            AgentError::Ledger(msg) => Exception::internal_from(msg),
         }
     }
 }
@@ -111,6 +105,8 @@ impl From<AgentError> for Exception {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::code::external;
+    use crate::utils::code::system;
 
     #[test]
     fn validation_errors_keep_their_own_codes() {

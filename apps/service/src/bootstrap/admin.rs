@@ -1,7 +1,11 @@
-//! 启动时幂等就位平台超级管理员（`auth.role = ADMIN`）。
+//! 启动时幂等就位平台超级管理员（`auth.role = ADMIN`），并给他开通个人空间。
 //!
 //! Backend Console（`apps/backend`）全挂 `Auth::admin()`，公开注册只会建 `USER`，
 //! 没有这条种子就永远进不了管理面。凭据来自 `auth.bootstrap_admin`（YAML / `COGITO__AUTH__BOOTSTRAP_ADMIN__*`）。
+//!
+//! 账号就位后还要 `provision_personal`：没有个人租户，`GET /tenants` 就是空数组，
+//! 客户端解析不到租户 → 组织模型 / 服务端任务 / MCP 全部降级。
+//! 注册、管理建号、SSO 三条路都开了空间，bootstrap 这条不能是例外。
 
 use chrono::Utc;
 use entity::auth;
@@ -11,6 +15,7 @@ use uuid::Uuid;
 
 use crate::configures::configure::Configure;
 use crate::databases::database::Storage;
+use crate::services::tenant::service::TenantService;
 use crate::utils::encryption::encrypt_password;
 
 /// 按配置确保平台 ADMIN 账号存在且可用。
@@ -40,10 +45,11 @@ pub async fn ensure_bootstrap_admin(
         .await
         .map_err(|e| BootstrapAdminError::Database(e.to_string()))?;
 
-    match existing {
+    let user_id = match existing {
         None => {
+            let id = Uuid::new_v4();
             auth::ActiveModel {
-                id: Set(Uuid::new_v4()),
+                id: Set(id),
                 username: Set(username.to_string()),
                 password: Set(encrypted),
                 email: Set(None),
@@ -65,10 +71,8 @@ pub async fn ensure_bootstrap_admin(
             .await
             .map_err(|e| BootstrapAdminError::Database(e.to_string()))?;
 
-            tracing::info!(
-                username,
-                "已创建平台超级管理员（auth.bootstrap_admin）"
-            );
+            tracing::info!(username, "已创建平台超级管理员（auth.bootstrap_admin）");
+            id
         }
         Some(user) => {
             let mut active: auth::ActiveModel = user.clone().into();
@@ -101,8 +105,17 @@ pub async fn ensure_bootstrap_admin(
             } else {
                 tracing::debug!(username, "平台超级管理员已就位，无需变更");
             }
+            user.id
         }
-    }
+    };
+
+    // 平台管理员也必须有自己的空间：`GET /tenants` 为空时，客户端解析不到租户，
+    // 组织模型（goose provider 注册）、服务端任务与 MCP 工具全部降级 —— 桌面上表现成
+    // 「暂无组织模型（需登录）」。注册 / 管理建号 / SSO 三条路都会开个人租户，
+    // 只有 bootstrap 这条漏了，这里补上（幂等：已有 PERSONAL 成员关系直接返回）。
+    TenantService::provision_personal(storage, user_id, username)
+        .await
+        .map_err(|error| BootstrapAdminError::Tenant(error.to_string()))?;
 
     Ok(())
 }
@@ -113,4 +126,6 @@ pub enum BootstrapAdminError {
     Encryption(#[from] crate::utils::encryption::EncryptionError),
     #[error("数据库错误: {0}")]
     Database(String),
+    #[error("开通个人租户失败: {0}")]
+    Tenant(String),
 }

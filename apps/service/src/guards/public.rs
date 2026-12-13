@@ -5,6 +5,8 @@
 use actix_web::dev::ServiceRequest;
 use actix_web::http::Method;
 
+use crate::utils::paths::ASSET_URL_PREFIX;
+
 const PUBLIC_AUTH_POST: &[&str] = &[
     "/api/v1/auth/captcha",
     "/api/v1/auth/otp",
@@ -17,8 +19,6 @@ const PUBLIC_AUTH_POST: &[&str] = &[
     // 异常上报：可匿名；有 Bearer 时 Auth 仍解析 Session 回填 userID
     "/api/v1/exception",
 ];
-
-const PUBLIC_ASSET_PREFIX: &str = "/api/v1/upload/asset/";
 
 /// OIDC 的浏览器往返入口前缀：`/api/v1/sso/{连接 id}/{authorize|callback}`。
 /// IdP 跳回来时没有我们的会话，只能靠回调地址里的连接 id 确权。
@@ -45,7 +45,13 @@ pub fn allows(method: &Method, path: &str) -> bool {
         return true;
     }
     // 按资产 id 下载：可见性在 Handler 内再判（PUBLIC 可匿名）
-    if *method == Method::GET && path.starts_with(PUBLIC_ASSET_PREFIX) {
+    // 按资产 id 下载：可见性在 Handler 内再判（PUBLIC 可匿名）。
+    // 判到段（`/asset/` 之后还有字符），`/upload/assets/x` 之类的邻居不能被一起放行。
+    if *method == Method::GET
+        && path
+            .strip_prefix(ASSET_URL_PREFIX)
+            .is_some_and(|rest| rest.starts_with('/'))
+    {
         return true;
     }
     if *method == Method::GET && is_sso_oidc_path(path) {

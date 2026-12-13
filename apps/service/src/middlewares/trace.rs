@@ -179,11 +179,11 @@ where
         let upstream = TraceContext::from_header(req.headers().get(TRACEPARENT));
 
         let span = telemetry::is_enabled().then(|| server_span(&req));
-        if let Some(span) = &span {
-            if let Some(remote) = telemetry::extract_parent(req.headers()) {
-                // 必须在 span 建成之前设置；这里紧接着创建，失败只会是层缺失
-                let _ = span.set_parent(OtelContext::new().with_remote_span_context(remote));
-            }
+        if let Some(span) = &span
+            && let Some(remote) = telemetry::extract_parent(req.headers())
+        {
+            // 必须在 span 建成之前设置；这里紧接着创建，失败只会是层缺失
+            let _ = span.set_parent(OtelContext::new().with_remote_span_context(remote));
         }
 
         // OTel 开启时用它生成的标识覆盖内置标识，保证日志 / 信封 / 出站头 / 导出 span 同源

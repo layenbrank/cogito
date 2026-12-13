@@ -39,22 +39,26 @@ use std::time::Duration;
 
 use actix_web::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use actix_web::{App, test, web};
-use migration::MigratorTrait;
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
-};
-use serde_json::{Value, json};
 use cogito_service::clients::redis::RedisPool;
 use cogito_service::configures::configure::{Configure, SERVICE_TOKEN_MAX_TTL_SECS};
 use cogito_service::databases::database::Storage;
 use cogito_service::databases::scope::PLATFORM_ROLE;
-use cogito_service::guards::service::{INTERNAL_TOKEN_HEADER, SERVICE_ACTOR_ID, SERVICE_TOKEN_HEADER};
+use cogito_service::guards::service::{
+    INTERNAL_TOKEN_HEADER, SERVICE_ACTOR_ID, SERVICE_TOKEN_HEADER,
+};
 use cogito_service::oas::paths;
 use cogito_service::services::gateway::module::GatewayModule;
 use cogito_service::services::gateway::quota;
 use cogito_service::services::gateway::service_token::{self, Audience, Scope};
 use cogito_service::services::upload::storage;
-use cogito_service::utils::code::{auth, business, external, request as request_codes, resource, system};
+use cogito_service::utils::code::{
+    auth, business, external, request as request_codes, resource, system,
+};
+use migration::MigratorTrait;
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
+};
+use serde_json::{Value, json};
 use support::{StubHttp, StubResponse, bypass_proxy_for_local_stubs, test_database_url};
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -131,7 +135,7 @@ struct SeededAsset {
 impl Drop for Fixture {
     fn drop(&mut self) {
         for hash in self.cas_files.borrow().iter() {
-            let _ = std::fs::remove_file(storage::cas_path(hash));
+            let _ = std::fs::remove_file(storage::cas().path_of(hash));
         }
     }
 }
@@ -276,7 +280,7 @@ async fn seed_owned_asset(fixture: &Fixture, tenant: Uuid, creator: Uuid) -> Uui
           chunk, total, creator, "createdAt", "updatedAt")
        VALUES ('{id}', '{tenant}', 'file', '{}', {}, 0, 'text/plain', 'owned-{id}',
                'COMPLETED', 'PRIVATE', 0, 0, '{creator}', now(), now())"#,
-            storage::calculate_hash(content),
+            storage::content_hash(content),
             content.len() as i64
         ),
     )
@@ -534,7 +538,7 @@ async fn seed_asset(fixture: &Fixture, tenant: Uuid, status: &str, chunks: &[&st
                   chunk, total, "createdAt", "updatedAt")
                VALUES ('{id}', '{tenant}', 'file', '{}', {}, 0, 'text/plain', 'svc-{id}',
                        '{status}', 'PRIVATE', {}, {}, now(), now())"#,
-            storage::calculate_hash(content.as_bytes()),
+            storage::content_hash(content.as_bytes()),
             content.len() as i64,
             chunks.first().map_or(0, |chunk| chunk.len() as i32),
             chunks.len() as i32
@@ -544,8 +548,9 @@ async fn seed_asset(fixture: &Fixture, tenant: Uuid, status: &str, chunks: &[&st
 
     // 分片行带 asset 外键，所以必须排在 asset 之后
     for (index, chunk) in chunks.iter().enumerate() {
-        let hash = storage::calculate_hash(chunk.as_bytes());
-        let reused = storage::store_cas(&hash, chunk.as_bytes())
+        let hash = storage::content_hash(chunk.as_bytes());
+        let reused = storage::cas()
+            .put(&hash, chunk.as_bytes())
             .await
             .expect("写 CAS 失败");
         if !reused {

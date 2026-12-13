@@ -47,6 +47,12 @@ serde_json = "1.0.151"
 thiserror = "2.0.20"
 uuid = { version = "1.24.1", features = ["v4", "serde"] }
 chrono = { version = "0.4.45", features = ["serde"] }
+# 能力 crate 也要留痕（如库里的字面量不认识时），与 service 共用同一个版本
+tracing = "0.1.44"
+# 契约词汇与领域词汇共用同一份定义时，能力 crate 也需要这个 derive（只是编译期元数据）
+utoipa = { version = "5.5.0" }
+# CAS 分片流（`Stream` 组合子）
+futures = "0.3.34"
 chrono-tz = "0.10"
 cron = "0.17"
 entity = { version = "0.1.0", path = "entity" }
@@ -227,7 +233,7 @@ tracing-opentelemetry = "0.34.0" # tracing span → OTel span
 dialoguer = "0.12.0" # generate 交互式菜单
 
 # OpenAPI 文档
-utoipa = { version = "5.5.0", features = ["chrono"] }
+utoipa = { workspace = true, features = ["chrono"] }
 utoipa-swagger-ui = { version = "9.0.2", features = [
   "actix-web",
 ], optional = true }

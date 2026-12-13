@@ -13,14 +13,13 @@
 //!
 //! 窗口一律**左闭右开** `[from, to)`，单位毫秒，与审计导出同一套约定。
 
-use chrono::{DateTime, Duration, FixedOffset, Utc};
-use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr, Statement};
-use uuid::Uuid;
-
 use billing::{
     AppliedPrice, FailedGroup, OrderGroup, OrderRef, ReconcileInput, Reconciliation, UsageGroup,
     reconcile,
 };
+use chrono::{DateTime, Duration, FixedOffset, Utc};
+use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr, Statement};
+use uuid::Uuid;
 
 use crate::filters::exception::Exception;
 use crate::guards::platform::PlatformScope;
@@ -28,7 +27,7 @@ use crate::services::payment::schema::{
     ReconcileExceptionR, ReconcileModelR, ReconcileQueryP, ReconcileR, ReconcileTenantR,
     ReconcileTotalsR,
 };
-use crate::utils::code::{business, external, request};
+use crate::utils::code::{business, request};
 
 /// 缺省窗口：终点往前 24 小时。对账是日常巡检动作，默认给「昨天到现在」最顺手。
 const DEFAULT_WINDOW_HOURS: i64 = 24;
@@ -73,10 +72,7 @@ impl From<ReconcileError> for Exception {
                     "对账合计超出可表示范围，请缩小时间窗口",
                 )
             }
-            ReconcileError::Db(msg) => {
-                tracing::error!(error = %msg, "对账数据库错误");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            ReconcileError::Db(msg) => Exception::database(msg),
         }
     }
 }

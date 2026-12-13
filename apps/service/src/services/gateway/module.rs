@@ -28,7 +28,7 @@ impl GatewayModule {
         cfg.service(
             web::scope("/gateway")
                 // 用户面：模型转发 + 可用模型列表 + 自助配额/档位（登录即可）
-                .wrap(Auth::isRequired())
+                .wrap(Auth::is_required())
                 .route("/chat/completions", web::post().to(GatewayController::chat))
                 .route("/models", web::get().to(GatewayController::models))
                 .route("/quota/me", web::get().to(GatewayController::quota_me))
@@ -38,7 +38,7 @@ impl GatewayModule {
         )
         // 服务身份面：给受信服务进程（compute）用的出站端点。
         //
-        // 单独成一个前缀而不是塞进 `/gateway`：那一层整层挂着 `Auth::isRequired()`，
+        // 单独成一个前缀而不是塞进 `/gateway`：那一层整层挂着 `Auth::is_required()`，
         // 服务进程没有用户会话，套进去只会每个请求都 401。这里的身份由请求头承载，
         // 校验实现为 `FromRequest`（见 `guards::service`），不是中间件——
         // 端点是否受保护由 handler 的形参决定，改一处不会漏掉整层。

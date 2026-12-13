@@ -15,10 +15,9 @@
 //! 那会把数据改脏。`remark` 目前由服务端在金额不符 / 迟到支付 / 关单时写入，
 //! 一旦它变成用户可填字段，必须回来重新评估这条结论。
 
+use billing::{ExceptionKind, Reconciliation};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-
-use billing::{ExceptionKind, Reconciliation};
 
 use crate::services::payment::schema::ReconcileExportFormat;
 

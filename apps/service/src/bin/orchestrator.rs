@@ -1,8 +1,9 @@
-use durable::{DurableSettings, Runtime, RuntimeTuning, Store};
+use std::sync::Arc;
+
 use cogito_service::{
     clients::compute::ComputeClient, configures::configure::Configure, orchestrations, utils,
 };
-use std::sync::Arc;
+use durable::{DurableSettings, Runtime, RuntimeTuning, Store};
 
 /// 可靠执行运行时（orchestrator）：领活、重放历史、执行活动。不监听端口。
 ///
@@ -34,6 +35,8 @@ async fn main() {
         "orchestrator starting"
     );
 
+    cogito_service::services::upload::storage::configure(configure.upload.cas_dir.clone());
+
     let settings = DurableSettings::new(
         durable_url,
         configure.durable.schema.clone(),
@@ -43,8 +46,7 @@ async fn main() {
         .await
         .expect("Failed to connect to the durable store");
 
-    let compute =
-        Arc::new(ComputeClient::new(&configure).expect("Failed to build compute client"));
+    let compute = Arc::new(ComputeClient::new(&configure).expect("Failed to build compute client"));
     let registrations = orchestrations::registrations(
         compute,
         configure.compute.embed_batch_size,

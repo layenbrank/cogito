@@ -12,11 +12,12 @@
 //! 错误分类（`is_retryable`）决定编排是重试还是直接判失败，分类必须在这里定：
 //! 429 与 5xx/超时/传输失败可重试，其它 4xx 是「请求本身有问题」，重试只会重复失败。
 
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
 
 use crate::configures::configure::Configure;
 use crate::middlewares::trace::TraceContext;

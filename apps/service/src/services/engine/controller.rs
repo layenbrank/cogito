@@ -10,7 +10,7 @@ use crate::{
 pub struct EngineController;
 
 impl EngineController {
-    pub async fn toRead(req: HttpRequest) -> impl Responder {
+    pub async fn to_read(req: HttpRequest) -> impl Responder {
         // 手动提取查询参数，以便更好地处理错误
         let params = match web::Query::<QueryP>::from_query(req.query_string()) {
             Ok(query) => {

@@ -9,8 +9,8 @@ impl EngineModule {
     pub fn configure(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::scope("/engine")
-                .wrap(Auth::isRequired())
-                .route("/suggestion", web::get().to(EngineController::toRead)),
+                .wrap(Auth::is_required())
+                .route("/suggestion", web::get().to(EngineController::to_read)),
         );
     }
 }

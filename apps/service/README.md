@@ -32,7 +32,8 @@ Copy-Item config.local.yaml.example config.local.yaml
 cargo run -p migration -- up
 ```
 
-详见 [`migration/README.md`](migration/README.md)。
+详见 [`migration/README.md`](migration/README.md)。改了建库脚本必须 `fresh`——已存在的库
+`up` 是 no-op，启动期 schema 自检会报 drift（同一份文档的「启动期自检」一节）。
 
 ### 启动服务
 
@@ -118,7 +119,19 @@ pnpm docs
 pnpm arch
 cargo test --lib -p cogito
 cargo test --test oas_consistency
+```
 
+本地质量门禁（与 `.github/workflows/service-ci.yaml` 一致）：
+
+```bash
+pnpm arch                        # 能力边界 / 作用域入口 / 表所有权（scripts/arch.ts）
+cargo fmt --all -- --check       # 格式
+pnpm imports:check               # use 分组（组内顺序归 cargo fmt）
+cargo clippy --workspace --all-targets -- -D warnings   # 硬门禁（CI 同款）
+cargo test --workspace --lib     # 单元测试
+```
+
+```bash
 # 长任务（需要独立测试库，见 tests/orchestration.rs 头部）
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/cogito_service_test \
   cargo test --test orchestration -- --test-threads=1
@@ -130,6 +143,8 @@ cargo test --test rag_fault_injection -- --test-threads=1
 cargo test --test agent_scope -- --test-threads=1
 cargo test --test agent_fault_injection -- --test-threads=1
 ```
+
+工具链钉在 `rust-toolchain.toml`（`1.98`，含 rustfmt/clippy）。CI 的 `toolchain:` 与 `docker/cogito/Dockerfile` 的基础镜像必须同 minor；该文件**不进镜像**（`.dockerignore`），否则 rustup 会在构建期按 channel 名再下一份。
 
 ## 项目结构
 

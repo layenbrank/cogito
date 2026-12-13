@@ -13,6 +13,7 @@
     "docs": "cargo run --bin docs",
     "format": "prettier --write \"scripts/**/*.ts\"",
     "imports": "node ./scripts/imports.ts",
+    "imports:check": "node ./scripts/imports.ts --check",
     "migrate:fresh": "cargo run -p migration -- fresh",
     "upload": "node ./scripts/upload.ts"
   },

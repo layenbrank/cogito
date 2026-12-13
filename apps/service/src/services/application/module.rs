@@ -4,9 +4,8 @@ use crate::middlewares::rate_limit::AuthGovernor;
 use crate::services::{
     agent::module::AgentModule, application::controller::ApplicationController,
     auth::module::AuthModule, chat::module::ChatModule, console::module::ConsoleModule,
-    engine::module::EngineModule, exception::module::ExceptionModule,
-    dict::module::DictModule, gateway::module::GatewayModule, mcp::module::McpModule,
-    payment::module::PaymentModule,
+    dict::module::DictModule, engine::module::EngineModule, exception::module::ExceptionModule,
+    gateway::module::GatewayModule, mcp::module::McpModule, payment::module::PaymentModule,
     rag::module::RagModule, schedule::module::ScheduleModule, sso::module::SsoModule,
     tenant::module::TenantModule, upload::module::UploadModule, user::module::UserModule,
 };
@@ -48,7 +47,7 @@ impl ApplicationModule {
                 .configure(PaymentModule::configure_billing)
                 .service(
                     web::scope("/application")
-                        .route("/toRead", web::get().to(ApplicationController::toRead)),
+                        .route("/toRead", web::get().to(ApplicationController::to_read)),
                 ),
         );
     }

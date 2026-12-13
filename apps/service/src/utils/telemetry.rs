@@ -252,10 +252,7 @@ mod tests {
 
     #[test]
     fn service_name_combines_prefix_with_role() {
-        assert_eq!(
-            service_name("cogito", "service"),
-            "cogito-service"
-        );
+        assert_eq!(service_name("cogito", "service"), "cogito-service");
         assert_eq!(service_name("  ", "worker"), "worker");
         assert_eq!(
             service_name(" cogito ", "orchestrator"),

@@ -5,9 +5,9 @@ use aes_gcm::{
 use argon2::password_hash::{SaltString, rand_core::OsRng};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use configures::runtime;
 
 use crate::configures::configure::Encryption;
-use configures::runtime;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EncryptionError {

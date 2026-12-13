@@ -14,18 +14,17 @@
 
 use std::sync::Arc;
 
+use authz::{Action, Permission, Resource};
 use chrono::{DateTime, TimeDelta, Utc};
 use durable::{Client, InstanceStatus};
 use entity::agent_task;
 use identity::TenantId;
 use uuid::Uuid;
 
-use authz::{Action, Permission, Resource};
-
 use crate::configures::configure::Configure;
 use crate::databases::database::Storage;
 use crate::filters::exception::Exception;
-use crate::guards::tenant::TenantCtx;
+use crate::guards::tenant::{TenantCtx, TenantScope};
 use crate::orchestrations::agent::{
     AGENT_RUN, APPROVAL_QUEUE, AgentRunInput, ApprovalDecisionEvent, ApprovalState,
     pending_approval, steps_from_progress,
@@ -83,7 +82,32 @@ impl AgentService {
         req: TaskP,
     ) -> Result<Prepared, Exception> {
         ctx.require(WRITE_AGENT_TASK)?;
+        let user_id = ctx.principal().user_id().as_uuid();
+        Self::prepare_in_scope(ctx.scope(), config, req, Some(user_id)).await
+    }
 
+    /// 机器路径起任务（定时任务 `runAsKind=tenant`）：只有租户作用域，没有请求身份。
+    ///
+    /// 确权发生在**任务创建时**（`schedule::Service::save` 要求该租户的 `AgentTask/Write`），
+    /// 到这里是服务主体的执行动作，因此不再做角色判定（与 `TenantScope` 的语义一致）。
+    /// 账本的 `userID` 记 `NULL`：这次执行不属于任何一个账号。
+    ///
+    /// # Errors
+    /// 入参不合法 422；库错 500。
+    pub async fn prepare_as_service(
+        scope: &TenantScope,
+        config: &Configure,
+        req: TaskP,
+    ) -> Result<Prepared, Exception> {
+        Self::prepare_in_scope(scope, config, req, None).await
+    }
+
+    async fn prepare_in_scope(
+        scope: &TenantScope,
+        config: &Configure,
+        req: TaskP,
+        user_id: Option<Uuid>,
+    ) -> Result<Prepared, Exception> {
         let objective = req.objective.trim().to_owned();
         if objective.is_empty() {
             return Err(AgentError::ObjectiveInvalid("任务目标不能为空".into()).into());
@@ -99,16 +123,15 @@ impl AgentService {
         let allowed_tools = requested_tools(&config.agent.allowed_tools, req.tools.as_deref())?;
 
         let task_id = Uuid::new_v4();
-        let tenant_id = ctx.tenant_id();
-        let user_id = ctx.principal().user_id().as_uuid();
+        let tenant_id = scope.tenant_id();
         let instance_id = format!("agent-{task_id}");
 
         let row = agent::persistence::create(
-            ctx.tx(),
+            scope.tx(),
             &agent::NewTask {
                 id: task_id,
                 tenant_id: tenant_id.as_uuid(),
-                user_id: Some(user_id),
+                user_id,
                 objective: objective.clone(),
                 model: config.agent.chat_model.clone(),
                 max_steps,
@@ -122,7 +145,7 @@ impl AgentService {
         let input = AgentRunInput {
             task_id: task_id.to_string(),
             tenant_id: tenant_id.as_uuid().to_string(),
-            user_id: Some(user_id.to_string()),
+            user_id: user_id.map(|id| id.to_string()),
             objective,
             model: config.agent.chat_model.clone(),
             embed_model: config.compute.embed_model.clone(),

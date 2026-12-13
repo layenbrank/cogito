@@ -92,6 +92,30 @@ OR ("hash" = app_current_asset_hash() AND "status" = 'COMPLETED')  -- 秒传借�
 返回 `500204`（FILE_NOT_FOUND，HTTP 404）；只有**看得见但没权限**（如 `RESTRICTED` 而不在白名单）才返回
 `400004`（ACCESS_RESTRICTED，HTTP 403）。旧实现先判 ACL 再读行，任何行都能被探测出「存在」，已修正。
 
+## 存储落点（CAS 目录）
+
+元数据（`asset` / `chunk`）在 Postgres，**字节**在本地目录：`upload.cas_dir`，默认 `cas`，
+相对路径按进程的当前工作目录转绝对路径（[`storage::configure`](./storage.rs) 在启动时定一次）。
+环境变量 `COGITO__UPLOAD__CAS_DIR` 可覆盖；compose 把它固定为 `/app/cas` 并挂命名卷 `cogito-cas`。
+
+字节读写本身在能力 crate 里：[`document::blob::CasStore`](../../../crates/document/src/blob.rs)
+（根目录是构造参数，可单测）；本模块的 [`storage`](./storage.rs) 只做进程级装配
+（`configure` 定一次 + `cas()` 取共用实例）与下载文件名清洗。
+
+这条「两套存储各自寿命」的事实决定了下面三条规则，缺一条就会出现「头像/附件打不开」：
+
+1. **目录必须持久化**。不挂卷时，重建容器（改代码后 `up -d --build` 就是重建）只剩数据库里的行：
+   状态写着 `COMPLETED`，字节没了。镜像里必须存在归 `app` 所有的 `/app/cas`，否则命名卷初始化为
+   `root:root`，以 `app` 运行的服务进程一个字节也写不进去。
+2. **秒传与克隆以内容为准**，不能只看数据库（`content_intact`）：命中一个空壳完成行时，
+   `prepare` / `bind_hash` 会清掉这条行（连分片登记）并回到正常上传，让重传真的重传字节。
+   否则同一个文件永远「秒传成功」、永远打不开，用户重传再多次也没用。
+3. **内容缺失是 404 不是 400**（`ContentMissing` → `500204`）。`<img>` / 下载器拿到 404 才知道
+   该重新上传，而不是「参数错误」这种重试无意义的结论。
+
+`chunk` 登记同样不能当「字节在」的证据：已登记分片但 CAS 缺对象时，`chunk` 会丢掉这条登记并要求
+本次带上数据；`finalize` 与 `check_avatar` 都会在绑定/完成前验一遍内容。
+
 ## 数据表 — asset
 
 | 列                          | 用途                                                    |

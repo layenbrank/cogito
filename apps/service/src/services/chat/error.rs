@@ -6,7 +6,7 @@
 use uuid::Uuid;
 
 use crate::filters::exception::Exception;
-use crate::utils::code::{business, external};
+use crate::utils::code::business;
 
 /// 会话同步域的领域错误。
 #[derive(Debug, thiserror::Error)]
@@ -44,10 +44,7 @@ impl From<ChatError> for Exception {
                 format!("消息引用的会话不存在：{id}"),
             ),
             ChatError::CursorInvalid(msg) => Exception::custom(business::chat::CURSOR_INVALID, msg),
-            ChatError::Database(msg) => {
-                tracing::error!(error = %msg, "会话同步数据库错误");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            ChatError::Database(msg) => Exception::database(msg),
         }
     }
 }
@@ -55,6 +52,7 @@ impl From<ChatError> for Exception {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::code::external;
 
     #[test]
     fn each_variant_keeps_its_own_code() {

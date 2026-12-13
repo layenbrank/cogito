@@ -6,6 +6,9 @@
 //! 唯一的例外是秒传：克隆自己的行与标记本会话 SUPERSEDED 必须同一次提交，否则会留下
 //! 「指向不存在目标」的会话。
 
+use document::persistence;
+use document::validation;
+use document::viewers_to_json;
 use entity::asset;
 use identity::{TenantId, UserId};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -19,10 +22,22 @@ use crate::services::upload::error::UploadError;
 use crate::services::upload::repository;
 use crate::services::upload::schema::{
     AssetR, ChunkR, FilesP, FilesR, FinalizeR, HashP, HashR, PrepareP, PrepareR, ProgressR,
-    UploadStatus, Visibility, viewers_to_json,
+    UploadStatus, Visibility,
 };
 use crate::services::upload::storage;
-use crate::services::upload::validation::{self, normalize_hash};
+
+/// 请求形状校验：契约字段（`PrepareP`）→ 领域规则（`document::validation`）。
+///
+/// 顺序即报错优先级，与规则本身一致：布局 → 文件名 → 哈希 → 可见性。
+fn validate_prepare(req: &PrepareP) -> Result<(), UploadError> {
+    validation::validate_layout(req.size, req.chunk)?;
+    validation::validate_name(&req.name)?;
+    if let Some(hash) = validation::normalize_hash(req.hash.as_deref()) {
+        validation::validate_hash_hex(hash)?;
+    }
+    validation::parse_viewers(&req.visibility(), req.viewers.as_deref())?;
+    Ok(())
+}
 
 pub struct UploadService;
 
@@ -32,9 +47,10 @@ impl UploadService {
         req: PrepareP,
         user_id: &str,
     ) -> Result<PrepareR, UploadError> {
-        validation::validate_prepare(&req)?;
+        validate_prepare(&req)?;
+        let uid = UploadError::parse_user_id(user_id)?;
 
-        if let Some(hash) = normalize_hash(req.hash.as_deref()) {
+        if let Some(hash) = validation::normalize_hash(req.hash.as_deref()) {
             // ① 自己已经有同布局的完成资产：这次上传本来就已经完成过。
             if let Some(response) = Self::reuse_own(db, user_id, hash, &req).await? {
                 return Ok(response);
@@ -42,26 +58,26 @@ impl UploadService {
 
             // ② 内容寻址：这份字节别人（可能是别的租户）已经有 → 克隆出自己的行（秒传）。
             //    克隆需要先看清内容，而「看清内容」只能靠 hash 能力键，与我的身份无关。
-            if let Some(source) = {
+            let source = {
                 let scope = AssetContentScope::open(db, hash).await.map_err(db_error)?;
-                let source = repository::find_completed(scope.tx(), hash).await?;
+                let source = persistence::find_completed(scope.tx(), hash).await?;
                 scope.rollback().await.map_err(db_error)?;
                 source
-            } {
-                if Self::prepare_layout_ok(&req, &source) {
-                    let scope = account(db, user_id).await?;
-                    let cloned =
-                        repository::clone_completed_for(scope.tx(), &source, user_id, &req.name)
-                            .await?;
-                    let response = repository::prepare_response(scope.tx(), &cloned, true).await?;
-                    scope.commit().await.map_err(db_error)?;
-                    return Ok(response);
-                }
+            };
+            if let Some(source) = source
+                && Self::prepare_layout_ok(&req, &source)
+            {
+                let scope = account(db, user_id).await?;
+                let cloned =
+                    persistence::clone_completed_for(scope.tx(), &source, uid, &req.name).await?;
+                let response = repository::prepare_response(scope.tx(), &cloned, true).await?;
+                scope.commit().await.map_err(db_error)?;
+                return Ok(response);
             }
 
             // ③ 未完成会话：续传。会话永远属于创建者，所以只可能是我自己的行。
             let scope = account(db, user_id).await?;
-            let pending = repository::find_pending(scope.tx(), hash, Some(user_id)).await?;
+            let pending = persistence::find_pending(scope.tx(), hash, Some(uid)).await?;
             if let Some(pending) = pending {
                 let response = repository::prepare_response(scope.tx(), &pending, false).await?;
                 scope.rollback().await.map_err(db_error)?;
@@ -71,22 +87,23 @@ impl UploadService {
         }
 
         // ④ 新建会话：CAS 目录属于存储而不是数据库，先落地再开事务。
-        storage::ensure_cas_dir().await?;
+        storage::cas().ensure_dir().await?;
         let scope = account(db, user_id).await?;
-        let record = repository::build_record(req, Some(user_id.to_string()))?;
-        let inserted = repository::insert(scope.tx(), record).await?;
+        let inserted = repository::create_session(scope.tx(), &req, Some(uid)).await?;
         let response = repository::prepare_response(scope.tx(), &inserted, false).await?;
         scope.commit().await.map_err(db_error)?;
         Ok(response)
     }
 
     pub async fn bind_hash(db: &Storage, req: HashP, user_id: &str) -> Result<HashR, UploadError> {
+        let uid = UploadError::parse_user_id(user_id)?;
         validation::validate_hash_hex(&req.hash)?;
 
         // ① 会话终态幂等：SUPERSEDED / COMPLETED 都已结束，重放直接给结果。
         let asset = {
             let scope = account(db, user_id).await?;
-            let asset = Self::load_owned(scope.tx(), &req.id, user_id).await?;
+            let asset =
+                Self::load_owned(scope.tx(), UploadError::parse_asset_id(&req.id)?, uid).await?;
             let status = UploadStatus::from_db(&asset.status);
             let done = match status {
                 UploadStatus::Superseded => {
@@ -110,9 +127,9 @@ impl UploadService {
         // ② 自己的完成资产同布局 → 本会话被秒传（标记与读取同一次提交）。
         {
             let scope = account(db, user_id).await?;
-            let mine = repository::find_completed_owned(scope.tx(), &req.hash, user_id).await?;
-            if let Some(mine) = mine.filter(|mine| repository::layout_matches(&asset, mine)) {
-                repository::mark_superseded(scope.tx(), asset.clone(), mine.id).await?;
+            let mine = persistence::find_completed_owned(scope.tx(), &req.hash, uid).await?;
+            if let Some(mine) = mine.filter(|mine| validation::layout_matches(&asset, mine)) {
+                persistence::mark_superseded(scope.tx(), asset.clone(), mine.id).await?;
                 let response = Self::hash_r_from_completed(scope.tx(), &mine).await?;
                 scope.commit().await.map_err(db_error)?;
                 return Ok(response);
@@ -125,15 +142,15 @@ impl UploadService {
             let scope = AssetContentScope::open(db, &req.hash)
                 .await
                 .map_err(db_error)?;
-            let source = repository::find_completed(scope.tx(), &req.hash).await?;
+            let source = persistence::find_completed(scope.tx(), &req.hash).await?;
             scope.rollback().await.map_err(db_error)?;
             source
         };
-        if let Some(source) = source.filter(|source| repository::layout_matches(&asset, source)) {
+        if let Some(source) = source.filter(|source| validation::layout_matches(&asset, source)) {
             let scope = account(db, user_id).await?;
             let cloned =
-                repository::clone_completed_for(scope.tx(), &source, user_id, &asset.name).await?;
-            repository::mark_superseded(scope.tx(), asset.clone(), cloned.id).await?;
+                persistence::clone_completed_for(scope.tx(), &source, uid, &asset.name).await?;
+            persistence::mark_superseded(scope.tx(), asset.clone(), cloned.id).await?;
             let response = Self::hash_r_from_completed(scope.tx(), &cloned).await?;
             scope.commit().await.map_err(db_error)?;
             return Ok(response);
@@ -147,14 +164,12 @@ impl UploadService {
 
         // ④ 绑定：同 hash 另有未完成会话时丢掉*空闲*旧会话，保留当前正在传的会话。
         let scope = account(db, user_id).await?;
-        if let Some(pending) =
-            repository::find_pending(scope.tx(), &req.hash, Some(user_id)).await?
+        if let Some(pending) = persistence::find_pending(scope.tx(), &req.hash, Some(uid)).await?
+            && pending.id != asset.id
         {
-            if pending.id != asset.id {
-                repository::discard_session(scope.tx(), pending).await?;
-            }
+            persistence::discard_session(scope.tx(), pending).await?;
         }
-        let updated = repository::bind_hash(scope.tx(), asset, &req.hash).await?;
+        let updated = persistence::bind_hash(scope.tx(), asset, &req.hash).await?;
         let uploaded = repository::uploaded_list(scope.tx(), updated.id).await?;
         scope.commit().await.map_err(db_error)?;
 
@@ -174,10 +189,11 @@ impl UploadService {
         hash: &str,
         user_id: &str,
     ) -> Result<ChunkR, UploadError> {
+        let uid = UploadError::parse_user_id(user_id)?;
         // ① 会话与已有分片：全部读完就释放，后面要写 CAS。
         let asset = {
             let scope = account(db, user_id).await?;
-            let asset = Self::load_owned(scope.tx(), id, user_id).await?;
+            let asset = Self::load_owned(scope.tx(), UploadError::parse_asset_id(id)?, uid).await?;
             if UploadStatus::from_db(&asset.status).is_terminal_ok() {
                 scope.rollback().await.map_err(db_error)?;
                 return Ok(instant_chunk_response(index));
@@ -186,7 +202,7 @@ impl UploadService {
             validation::validate_hash_hex(hash)?;
             validation::expected_chunk_size(&asset, index)?;
 
-            let existing = repository::find_chunk(scope.tx(), asset.id, index).await?;
+            let existing = persistence::find_chunk(scope.tx(), asset.id, index).await?;
             scope.rollback().await.map_err(db_error)?;
             if let Some(existing) = existing {
                 if existing.hash == hash {
@@ -205,15 +221,15 @@ impl UploadService {
         };
 
         // ② CAS：内容寻址存储，命中即秒传，未命中才落盘。
-        let (reused, size) = if storage::cas_exists(hash).await {
-            let len = storage::cas_len(hash).await? as usize;
+        let (reused, size) = if storage::cas().exists(hash) {
+            let len = storage::cas().len(hash).await? as usize;
             validation::validate_chunk_size(&asset, index, len)?;
-            if let Some(ref bytes) = data {
-                if !bytes.is_empty() {
-                    let calculated = storage::calculate_hash(bytes);
-                    validation::validate_chunk_hash(hash, &calculated)?;
-                    validation::validate_chunk_size(&asset, index, bytes.len())?;
-                }
+            if let Some(ref bytes) = data
+                && !bytes.is_empty()
+            {
+                let calculated = storage::content_hash(bytes);
+                validation::validate_chunk_hash(hash, &calculated)?;
+                validation::validate_chunk_size(&asset, index, bytes.len())?;
             }
             (true, len as i64)
         } else {
@@ -222,15 +238,15 @@ impl UploadService {
                     "分片在 CAS 中不存在，必须上传 chunk 数据".into(),
                 ));
             };
-            let calculated = storage::calculate_hash(&bytes);
+            let calculated = storage::content_hash(&bytes);
             validation::validate_chunk(&asset, index, &bytes, hash, &calculated)?;
-            let reused = storage::store_cas(hash, &bytes).await?;
+            let reused = storage::cas().put(hash, &bytes).await?;
             (reused, bytes.len() as i64)
         };
 
         // ③ 登记分片（并把会话推进到 UPLOADING）。
         let scope = account(db, user_id).await?;
-        repository::upsert_chunk(scope.tx(), &asset, index, hash, size, Some(user_id)).await?;
+        persistence::upsert_chunk(scope.tx(), &asset, index, hash, size, Some(uid)).await?;
         scope.commit().await.map_err(db_error)?;
 
         Ok(ChunkR {
@@ -246,10 +262,11 @@ impl UploadService {
     }
 
     pub async fn finalize(db: &Storage, id: &str, user_id: &str) -> Result<FinalizeR, UploadError> {
+        let uid = UploadError::parse_user_id(user_id)?;
         // ① 终态幂等 + 分片清单：读完释放，后面要做完整性校验。
         let (asset, chunk_hashes) = {
             let scope = account(db, user_id).await?;
-            let asset = Self::load_owned(scope.tx(), id, user_id).await?;
+            let asset = Self::load_owned(scope.tx(), UploadError::parse_asset_id(id)?, uid).await?;
             let status = UploadStatus::from_db(&asset.status);
             if status == UploadStatus::Superseded {
                 let target = Self::resolve_superseded(scope.tx(), &asset).await?;
@@ -271,20 +288,20 @@ impl UploadService {
                 return Ok(response);
             }
 
-            let uploaded = repository::count_chunks(scope.tx(), asset.id).await?;
+            let uploaded = persistence::count_chunks(scope.tx(), asset.id).await?;
             validation::validate_completion(&asset, uploaded)?;
-            let chunk_hashes = repository::ordered_chunk_hashes(scope.tx(), &asset).await?;
+            let chunk_hashes = persistence::ordered_chunk_hashes(scope.tx(), &asset).await?;
             scope.rollback().await.map_err(db_error)?;
             (asset, chunk_hashes)
         };
 
         // ② 逐分片对账（读 CAS 文件）。
-        storage::ensure_cas_present(&chunk_hashes).await?;
-        let sha = storage::verify_chunks_integrity(&chunk_hashes, &asset.hash).await?;
+        storage::cas().ensure_present(&chunk_hashes)?;
+        let sha = storage::cas().verify(&chunk_hashes, &asset.hash).await?;
 
         // ③ 落完成状态。
         let scope = account(db, user_id).await?;
-        repository::mark_completed(scope.tx(), &asset, &sha).await?;
+        persistence::mark_completed(scope.tx(), &asset, &sha).await?;
         scope.commit().await.map_err(db_error)?;
 
         Ok(FinalizeR {
@@ -295,8 +312,9 @@ impl UploadService {
     }
 
     pub async fn progress(db: &Storage, id: &str, user_id: &str) -> Result<ProgressR, UploadError> {
+        let uid = UploadError::parse_user_id(user_id)?;
         let scope = account(db, user_id).await?;
-        let asset = Self::load_owned(scope.tx(), id, user_id).await?;
+        let asset = Self::load_owned(scope.tx(), UploadError::parse_asset_id(id)?, uid).await?;
         let status = UploadStatus::from_db(&asset.status);
         if status == UploadStatus::Superseded {
             let response = Self::progress_superseded(scope.tx(), id, &asset).await;
@@ -325,27 +343,29 @@ impl UploadService {
     }
 
     pub async fn cancel(db: &Storage, id: &str, user_id: &str) -> Result<(), UploadError> {
+        let uid = UploadError::parse_user_id(user_id)?;
         let scope = account(db, user_id).await?;
-        let asset = Self::load_owned(scope.tx(), id, user_id).await?;
+        let asset = Self::load_owned(scope.tx(), UploadError::parse_asset_id(id)?, uid).await?;
         if UploadStatus::from_db(&asset.status) == UploadStatus::Completed {
             return Err(UploadError::BadRequest("已完成的资产不能取消".into()));
         }
-        repository::discard_session(scope.tx(), asset).await?;
+        persistence::discard_session(scope.tx(), asset).await?;
         scope.commit().await.map_err(db_error)?;
         Ok(())
     }
 
-    pub async fn toRead_files(
+    pub async fn to_read_files(
         db: &Storage,
         user_id: &str,
         query: FilesP,
     ) -> Result<FilesR, UploadError> {
+        let uid = UploadError::parse_user_id(user_id)?;
         let page = query.page.unwrap_or(1).max(1);
         let size = query.size.unwrap_or(20).clamp(1, 100);
 
         let scope = account(db, user_id).await?;
         let (items, count) =
-            repository::list_owned(scope.tx(), user_id, page, size, query.status.as_ref()).await?;
+            repository::list_owned(scope.tx(), uid, page, size, query.status.as_ref()).await?;
         scope.rollback().await.map_err(db_error)?;
 
         Ok(FilesR::from_page(items, count, page, size))
@@ -357,7 +377,12 @@ impl UploadService {
         user_id: &str,
     ) -> Result<Option<asset::Model>, UploadError> {
         let scope = account(db, user_id).await?;
-        let found = repository::find_file_for_download(scope.tx(), hash, user_id).await?;
+        let found = persistence::find_completed_owned(
+            scope.tx(),
+            hash,
+            UploadError::parse_user_id(user_id)?,
+        )
+        .await?;
         scope.rollback().await.map_err(db_error)?;
         Ok(found)
     }
@@ -372,17 +397,16 @@ impl UploadService {
         user_id: Option<&str>,
     ) -> Result<asset::Model, UploadError> {
         let scope = reader(db, user_id).await?;
-        let asset = repository::find_by_id(scope.tx(), id).await?;
+        let user = user_id.map(UploadError::parse_user_id).transpose()?;
+        let asset = persistence::find_by_id(scope.tx(), UploadError::parse_asset_id(id)?).await?;
         let status = UploadStatus::from_db(&asset.status);
 
         if status == UploadStatus::Superseded {
             // 会话 id 仅创建者可用；跟随目标后再做下载 ACL
-            let Some(user_id) = user_id else {
-                return Err(UploadError::Forbidden);
-            };
-            validation::ensure_owner(&asset, user_id)?;
+            let creator = user.ok_or(UploadError::Forbidden)?;
+            validation::ensure_owner(&asset, creator)?;
             let target = Self::resolve_superseded(scope.tx(), &asset).await?;
-            validation::ensure_can_download(&target, Some(user_id))?;
+            validation::ensure_can_download(&target, Some(creator))?;
             if UploadStatus::from_db(&target.status) != UploadStatus::Completed {
                 return Err(UploadError::BadRequest("文件尚未完成上传".into()));
             }
@@ -390,7 +414,7 @@ impl UploadService {
             return Ok(target);
         }
 
-        validation::ensure_can_download(&asset, user_id)?;
+        validation::ensure_can_download(&asset, user)?;
         if status != UploadStatus::Completed {
             return Err(UploadError::BadRequest("文件尚未完成上传".into()));
         }
@@ -404,9 +428,9 @@ impl UploadService {
         user_id: Option<&str>,
     ) -> Result<Vec<String>, UploadError> {
         let scope = reader(db, user_id).await?;
-        let hashes = repository::ordered_chunk_hashes(scope.tx(), asset).await?;
+        let hashes = persistence::ordered_chunk_hashes(scope.tx(), asset).await?;
         scope.rollback().await.map_err(db_error)?;
-        storage::ensure_cas_present(&hashes).await?;
+        storage::cas().ensure_present(&hashes)?;
         Ok(hashes)
     }
 
@@ -426,7 +450,7 @@ impl UploadService {
         scope.rollback().await.map_err(db_error)?;
         let (asset, hashes) = loaded?;
         // 跨事务的文件 I/O 绝不持连接：CAS 就位校验放在事务外。
-        storage::ensure_cas_present(&hashes).await?;
+        storage::cas().ensure_present(&hashes)?;
         Ok((asset, hashes))
     }
 
@@ -438,11 +462,11 @@ impl UploadService {
         tx: &DatabaseTransaction,
         asset_id: &str,
     ) -> Result<(asset::Model, Vec<String>), UploadError> {
-        let asset = repository::find_by_id(tx, asset_id).await?;
+        let asset = persistence::find_by_id(tx, UploadError::parse_asset_id(asset_id)?).await?;
         if UploadStatus::from_db(&asset.status) != UploadStatus::Completed {
             return Err(UploadError::BadRequest("文件尚未完成上传".into()));
         }
-        let hashes = repository::ordered_chunk_hashes(tx, &asset).await?;
+        let hashes = persistence::ordered_chunk_hashes(tx, &asset).await?;
         Ok((asset, hashes))
     }
 
@@ -480,6 +504,29 @@ impl UploadService {
         Ok(repository::asset_to_r(asset))
     }
 
+    /// 审批通道的前置校验：这张审批要写的资产确实归批准人所有。
+    ///
+    /// 收的是**调用方已开好的事务**：网关那边审批读取与校验必须在同一个作用域里发生，
+    /// 这里再开一个作用域就会与它不一致（甚至看不见那行）。资产行的形状留在本域，
+    /// 网关只拿到「是 / 不是」。
+    ///
+    /// 真正的写仍由 [`service_asset_visibility`](Self::service_asset_visibility) 再做一次
+    /// 归属判定 —— 这条只是让调用方在**签发令牌之前**就能拒掉不合规的审批。
+    ///
+    /// # Errors
+    /// 资产不存在（[`UploadError::NotFound`]）、创建者不是该用户（[`UploadError::AssetForbidden`]）。
+    pub async fn ensure_asset_owned_by(
+        tx: &DatabaseTransaction,
+        actor: Uuid,
+        asset_id: &str,
+    ) -> Result<(), UploadError> {
+        let asset = persistence::find_by_id(tx, UploadError::parse_asset_id(asset_id)?).await?;
+        if asset.creator != Some(actor) {
+            return Err(UploadError::AssetForbidden);
+        }
+        Ok(())
+    }
+
     /// 短事务里的那一次写：读一行 → 核归属 → 改可见性。
     ///
     /// 归属在领域层再核一次：策略挡人的方式是「改 0 行」，那看起来会像写成功了（响应还是那一行），
@@ -491,7 +538,7 @@ impl UploadService {
         visibility: &Visibility,
         viewers: &[Uuid],
     ) -> Result<asset::Model, UploadError> {
-        let asset = repository::find_by_id(tx, asset_id).await?;
+        let asset = persistence::find_by_id(tx, UploadError::parse_asset_id(asset_id)?).await?;
         if asset.creator != Some(actor) {
             return Err(UploadError::AssetForbidden);
         }
@@ -501,7 +548,7 @@ impl UploadService {
             // 悄悄沿用上一批人，而名单必须是每次显式给的。
             _ => None,
         };
-        repository::update_visibility(tx, asset, visibility.as_str(), viewers, actor).await
+        Ok(persistence::update_visibility(tx, asset, visibility.as_str(), viewers, actor).await?)
     }
 
     /// 自己已有同布局的完成资产：上传其实早就完成了，给回同一行（幂等）。
@@ -512,7 +559,12 @@ impl UploadService {
         req: &PrepareP,
     ) -> Result<Option<PrepareR>, UploadError> {
         let scope = account(db, user_id).await?;
-        let mine = repository::find_completed_owned(scope.tx(), hash, user_id).await?;
+        let mine = persistence::find_completed_owned(
+            scope.tx(),
+            hash,
+            UploadError::parse_user_id(user_id)?,
+        )
+        .await?;
         let Some(mine) = mine.filter(|mine| Self::prepare_layout_ok(req, mine)) else {
             scope.rollback().await.map_err(db_error)?;
             return Ok(None);
@@ -528,11 +580,11 @@ impl UploadService {
 
     async fn load_owned(
         tx: &DatabaseTransaction,
-        id: &str,
-        user_id: &str,
+        id: Uuid,
+        user: Uuid,
     ) -> Result<asset::Model, UploadError> {
-        let asset = repository::find_by_id(tx, id).await?;
-        validation::ensure_owner(&asset, user_id)?;
+        let asset = persistence::find_by_id(tx, id).await?;
+        validation::ensure_owner(&asset, user)?;
         Ok(asset)
     }
 
@@ -543,7 +595,7 @@ impl UploadService {
         let Some(target) = asset.superseded else {
             return Err(UploadError::BadRequest("秒传目标缺失".into()));
         };
-        repository::find_by_id(tx, &target.to_string()).await
+        Ok(persistence::find_by_id(tx, target).await?)
     }
 
     async fn hash_r_from_completed(

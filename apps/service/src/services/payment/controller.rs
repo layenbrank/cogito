@@ -58,7 +58,7 @@ impl PaymentController {
     /// 订单列表（最近 20 条）。
     ///
     /// 领域层会顺手关闭本租户的超时订单，所以读路径也要提交。
-    pub async fn toList(
+    pub async fn to_list(
         db: web::Data<Arc<Storage>>,
         config: web::Data<Arc<Configure>>,
         http: HttpRequest,
@@ -77,7 +77,7 @@ impl PaymentController {
     }
 
     /// 下单：返回 `codeUrl` 供客户端渲染二维码。
-    pub async fn toWrite(
+    pub async fn to_write(
         db: web::Data<Arc<Storage>>,
         config: web::Data<Arc<Configure>>,
         http: HttpRequest,

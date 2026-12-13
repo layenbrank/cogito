@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::databases::database::Storage;
 use crate::filters::exception::Exception;
+use crate::guards::dictionary::DictionaryScope;
 use crate::guards::platform::PlatformScope;
 use crate::guards::session::Session;
 use crate::guards::tenant::TenantCtx;
@@ -14,35 +15,35 @@ use crate::services::dict::schema::{
     ClaimP, ItemAllocateP, ItemUpdateP, TenantItemP, TypeP, TypeUpdateP,
 };
 use crate::services::dict::service::{DictError, DictService};
-use crate::utils::code::{external, request};
+use crate::utils::code::request;
 
 pub struct DictController;
 
 impl DictController {
-    pub async fn findTypes(
+    pub async fn find_types(
         db: web::Data<Arc<Storage>>,
         _http: HttpRequest,
     ) -> Result<HttpResponse> {
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = DictService::findTypes(&scope).await;
+        let result = DictService::find_types(&scope).await;
         platform_read(scope, result, |items| {
             Envelope::success(items, "获取字典类型成功").transform()
         })
         .await
     }
 
-    pub async fn createType(
+    pub async fn create_type(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         body: web::Json<TypeP>,
     ) -> Result<HttpResponse> {
         let actor = actor(&http)?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = DictService::createType(&scope, actor, body.into_inner()).await;
+        let result = DictService::create_type(&scope, actor, body.into_inner()).await;
         platform_write(scope, result, |item| Envelope::write(item).transform()).await
     }
 
-    pub async fn updateType(
+    pub async fn update_type(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,
@@ -51,34 +52,34 @@ impl DictController {
         let actor = actor(&http)?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result =
-            DictService::updateType(&scope, actor, &path.into_inner(), body.into_inner()).await;
+            DictService::update_type(&scope, actor, &path.into_inner(), body.into_inner()).await;
         platform_write(scope, result, |item| Envelope::write(item).transform()).await
     }
 
-    pub async fn findItems(
+    pub async fn find_items(
         db: web::Data<Arc<Storage>>,
         _http: HttpRequest,
     ) -> Result<HttpResponse> {
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = DictService::findItems(&scope).await;
+        let result = DictService::find_items(&scope).await;
         platform_read(scope, result, |items| {
             Envelope::success(items, "获取字典池成功").transform()
         })
         .await
     }
 
-    pub async fn allocateItem(
+    pub async fn allocate_item(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         body: web::Json<ItemAllocateP>,
     ) -> Result<HttpResponse> {
         let actor = actor(&http)?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = DictService::allocateItem(&scope, actor, body.into_inner()).await;
+        let result = DictService::allocate_item(&scope, actor, body.into_inner()).await;
         platform_write(scope, result, |item| Envelope::write(item).transform()).await
     }
 
-    pub async fn updateItem(
+    pub async fn update_item(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,
@@ -87,34 +88,33 @@ impl DictController {
         let actor = actor(&http)?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
         let result =
-            DictService::updateItem(&scope, actor, &path.into_inner(), body.into_inner()).await;
+            DictService::update_item(&scope, actor, &path.into_inner(), body.into_inner()).await;
         platform_write(scope, result, |item| Envelope::write(item).transform()).await
     }
 
-    pub async fn claimItems(
+    pub async fn claim_items(
         db: web::Data<Arc<Storage>>,
         _http: HttpRequest,
         path: web::Path<String>,
         body: web::Json<Vec<ClaimP>>,
     ) -> Result<HttpResponse> {
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result =
-            DictService::claimItems(&scope, &path.into_inner(), body.into_inner()).await;
+        let result = DictService::claim_items(&scope, &path.into_inner(), body.into_inner()).await;
         platform_write(scope, result, |items| Envelope::write(items).transform()).await
     }
 
-    pub async fn removeClaim(
+    pub async fn remove_claim(
         db: web::Data<Arc<Storage>>,
         _http: HttpRequest,
         path: web::Path<(String, String)>,
     ) -> Result<HttpResponse> {
         let (code, value) = path.into_inner();
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = DictService::removeClaim(&scope, &code, &value).await;
+        let result = DictService::remove_claim(&scope, &code, &value).await;
         platform_write(scope, result, |_| Envelope::write(()).transform()).await
     }
 
-    pub async fn upsertTenantItems(
+    pub async fn upsert_tenant_items(
         db: web::Data<Arc<Storage>>,
         _http: HttpRequest,
         path: web::Path<String>,
@@ -122,29 +122,31 @@ impl DictController {
     ) -> Result<HttpResponse> {
         let tenant_id = parse_tenant_id(&path.into_inner())?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = DictService::upsertTenantItems(&scope, tenant_id, body.into_inner()).await;
+        let result = DictService::upsert_tenant_items(&scope, tenant_id, body.into_inner()).await;
         platform_write(scope, result, |_| Envelope::write(()).transform()).await
     }
 
-    pub async fn findTenantView(
+    pub async fn find_tenant_view(
         db: web::Data<Arc<Storage>>,
         _http: HttpRequest,
         path: web::Path<String>,
     ) -> Result<HttpResponse> {
         let tenant_id = parse_tenant_id(&path.into_inner())?;
         let scope = PlatformScope::open(&db).await.map_err(db_error)?;
-        let result = DictService::findTenantView(&scope, tenant_id).await;
+        let result = DictService::find_tenant_view(&scope, tenant_id).await;
         platform_read(scope, result, |view| Envelope::write(view).transform()).await
     }
 
-    pub async fn findCatalog(
+    pub async fn find_catalog(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
     ) -> Result<HttpResponse> {
         let session = session(&http)?;
         let ctx = enter(&db, &session, &http).await?;
-        let tenant_id = ctx.tenant_id();
-        let result = DictService::findCatalog(&db, tenant_id).await;
+        // 合并目录要同时读全局词表与租户覆盖，作用域组合收在 guards 里（R7/R8）
+        let scope = DictionaryScope::open(&db, &ctx).await.map_err(db_error)?;
+        let result = DictService::find_catalog(&scope).await;
+        scope.rollback().await.map_err(db_error)?;
         ctx.rollback().await?;
         match result {
             Ok(catalog) => Envelope::write(catalog).transform(),
@@ -233,6 +235,5 @@ fn parse_tenant_id(raw: &str) -> Result<TenantId, Exception> {
 }
 
 fn db_error(err: sea_orm::DbErr) -> Exception {
-    tracing::error!(error = %err, "dict scope transaction failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }

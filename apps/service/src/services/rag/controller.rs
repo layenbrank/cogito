@@ -22,7 +22,7 @@ use crate::guards::session::Session;
 use crate::guards::tenant::TenantCtx;
 use crate::interceptors::envelope::Envelope;
 use crate::services::rag::schema::{IndexQueryP, IndexTaskP, SearchP};
-use crate::services::rag::service::{admin_indexes, IndexService, SearchService};
+use crate::services::rag::service::{IndexService, SearchService, admin_indexes};
 use crate::utils::code::request;
 
 pub struct IndexController;
@@ -33,7 +33,7 @@ impl IndexController {
     /// 之所以是异步而不是「调到跑完再返回」：一份文档的索引可能跑几分钟（抽取、分批嵌入、
     /// 落索引），同步等待会把一个 HTTP 请求拖成分钟级，还把重试语义搞乱（客户端超时重发
     /// 会撞上「该资产已有任务在跑」的 409——虽然是安全的，但对调用方毫无意义）。
-    pub async fn toWrite(
+    pub async fn to_write(
         db: web::Data<Arc<Storage>>,
         durable: web::Data<Option<Arc<durable::Client>>>,
         http: HttpRequest,
@@ -59,7 +59,7 @@ impl IndexController {
     /// 查任务：进度与结果都从这一处读。
     ///
     /// 还在跑时会顺带问一次编排的当前进度；问不到不影响返回——台账本身就是记录。
-    pub async fn toRead(
+    pub async fn to_read(
         db: web::Data<Arc<Storage>>,
         durable: web::Data<Option<Arc<durable::Client>>>,
         http: HttpRequest,
@@ -108,10 +108,9 @@ impl IndexController {
         db: web::Data<Arc<Storage>>,
         query: web::Query<IndexQueryP>,
     ) -> Result<HttpResponse> {
-        let scope = PlatformScope::open(&db).await.map_err(|err| {
-            tracing::error!(error = %err, "rag admin scope failed");
-            Exception::custom(crate::utils::code::external::DATABASE_ERROR, "数据库错误")
-        })?;
+        let scope = PlatformScope::open(&db)
+            .await
+            .map_err(Exception::database)?;
         let tenant_id = match query.tenant_id.as_deref().filter(|value| !value.is_empty()) {
             Some(raw) => match raw.parse::<uuid::Uuid>() {
                 Ok(id) => Some(id),

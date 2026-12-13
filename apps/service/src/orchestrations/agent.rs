@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::clients::compute::{
     AgentMemoryRequest, AgentMemoryResponse, AgentMessage, AgentStepRequest, AgentStepResponse,
     AgentToolCall, AgentToolExecutionRequest, AgentToolExecutionResponse, AgentToolResult,
-    ComputeClient, ComputeError, CallMeta, INTERNAL_SCHEMA_VERSION,
+    CallMeta, ComputeClient, ComputeError, INTERNAL_SCHEMA_VERSION,
 };
 use crate::orchestrations::retry;
 
@@ -606,7 +606,7 @@ async fn wait_for_decision(
                     // 「超时」是编排等出来的，不是人能给的：真收到这种载荷就是有人在伪造
                     // 或者下游写错了，不能当成一个正常结局吞掉。
                     ApprovalState::Expired => Err(retry::permanent(
-                        "审批决定不能是 EXPIRED：超时由编排自己判定".to_owned(),
+                        "审批决定不能是 EXPIRED：超时由编排自己判定",
                     )),
                 };
             }
@@ -644,7 +644,7 @@ async fn execute_approved(
     };
 
     let response: AgentToolExecutionResponse =
-        decode(&retry::run_activity(&ctx, AGENT_TOOL_EXECUTION, &encode(&activity)?).await?)?;
+        decode(&retry::run_activity(ctx, AGENT_TOOL_EXECUTION, &encode(&activity)?).await?)?;
 
     // 下游必须回的正是我们批的那一次调用。指错了就是契约破了，不能收下当结果——
     // 收下就等于把「另一次调用的后果」记在这次审批头上。
@@ -947,7 +947,8 @@ mod tests {
         let parsed: AgentRunInput = decode(json).expect("decode");
         assert_eq!(parsed.approval_ttl_secs, DEFAULT_APPROVAL_TTL_SECS);
         // 缺省值必须留在等待者预算（3600s）之内，否则任务会先被等待者判超时。
-        assert!(DEFAULT_APPROVAL_TTL_SECS < 3600);
+        // 编译期就要成立：审批等待必须短于等待者的 3600s 预算，否则任务先被判超时
+        const _: () = assert!(DEFAULT_APPROVAL_TTL_SECS < 3600);
     }
 
     #[test]

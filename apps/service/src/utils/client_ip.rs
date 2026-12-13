@@ -7,10 +7,8 @@ use actix_web::dev::ServiceRequest;
 use actix_web::http::header;
 
 pub fn from_http_request(req: &HttpRequest, trust_proxy: bool) -> String {
-    if trust_proxy {
-        if let Some(ip) = forwarded_ip(req) {
-            return ip;
-        }
+    if trust_proxy && let Some(ip) = forwarded_ip(req) {
+        return ip;
     }
     req.connection_info()
         .peer_addr()
@@ -19,10 +17,8 @@ pub fn from_http_request(req: &HttpRequest, trust_proxy: bool) -> String {
 }
 
 pub fn from_service_request(req: &ServiceRequest, trust_proxy: bool) -> String {
-    if trust_proxy {
-        if let Some(ip) = forwarded_ip(req.request()) {
-            return ip;
-        }
+    if trust_proxy && let Some(ip) = forwarded_ip(req.request()) {
+        return ip;
     }
     req.connection_info()
         .peer_addr()

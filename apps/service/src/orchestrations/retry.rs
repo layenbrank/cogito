@@ -39,6 +39,11 @@ pub fn is_permanent(error: &str) -> bool {
 /// 第 `attempt` 次失败后的等待时间（1s、2s、4s、8s 封顶）。
 ///
 /// 必须是**纯函数**：编排重放时会用同一个 `attempt` 再算一次，结果必须一致。
+///
+/// 形状与 `crates/audit` 的 `Publisher::delay`（`base * 2^n`，封顶可配）相同，但**刻意不合并**：
+/// 能力 crate 不许依赖 api 二进制（`scripts/capabilities.ts` 的 `FORBIDDEN_CRATE_DEPS` 含 `service`），
+/// `audit` 的 `dependsOn` 也只有 `identity`。为了三行公式新建 crate 或加一条反向依赖，比重复更糟；
+/// 两边都有钉住行为的单测，改动时请同步改另一处。
 pub fn backoff(attempt: u32) -> Duration {
     let exponent = attempt.saturating_sub(1).min(3);
     Duration::from_secs(1 << exponent).min(MAX_BACKOFF)

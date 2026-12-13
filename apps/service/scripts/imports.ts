@@ -1,7 +1,13 @@
 /**
- * 按约定重排 Rust use 导入：std → 外部 → crate/super/self，组间空一行。
+ * 给 Rust use 导入**分组**：std → 外部 → crate/super/self，组间空一行。
  *
- * 用法: pnpm imports
+ * 只分组、**不排序**：组内顺序归 `cargo fmt`（`reorder_imports`），两边各管一件事才不会互相打架。
+ * 早期版本在这里自己 `localeCompare` 排序，与 rustfmt 的比较规则相反（`dict_type_item` 与
+ * `dict_type`、`serde_json` 与 `serde` 的先后），于是 `pnpm imports` 之后 `cargo fmt --check` 立刻变红。
+ *
+ * 用法:
+ *   pnpm imports          # 就地改写
+ *   pnpm imports:check    # 只检查（CI 用），有差异则退出码 1
  */
 
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -115,11 +121,7 @@ function extractUses(lines: string[]): [string[], string[], string[]] {
   return [prefix, uses, lines.slice(i)]
 }
 
-function sortKey(stmt: string): string {
-  return stmt.replace('pub use ', 'use ').toLowerCase()
-}
-
-function rewrite(path: string): boolean {
+function rewrite(path: string, dryRun: boolean): boolean {
   const text = readFileSync(path, 'utf8')
   let content = text.replace(/\r\n/g, '\n')
   if (!content.endsWith('\n')) content += '\n'
@@ -131,9 +133,6 @@ function rewrite(path: string): boolean {
   const groups: Record<GroupKey, string[]> = { std: [], ext: [], crate: [] }
   for (const u of uses) {
     groups[classify(u)].push(u)
-  }
-  for (const k of Object.keys(groups) as GroupKey[]) {
-    groups[k].sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
   }
 
   const out: string[] = []
@@ -166,7 +165,7 @@ function rewrite(path: string): boolean {
   let oldNorm = text.replace(/\r\n/g, '\n')
   if (!oldNorm.endsWith('\n')) oldNorm += '\n'
   if (newText === oldNorm) return false
-  writeFileSync(path, newText, 'utf8')
+  if (!dryRun) writeFileSync(path, newText, 'utf8')
   return true
 }
 
@@ -190,12 +189,14 @@ function existsSyncDir(dir: string): boolean {
   }
 }
 
+const dryRun = process.argv.includes('--check')
+
 const changed: string[] = []
 for (const root of ROOTS) {
   if (!existsSyncDir(root)) continue
   for (const path of walkRs(root).sort()) {
     try {
-      if (rewrite(path)) {
+      if (rewrite(path, dryRun)) {
         changed.push(relative(ROOT, path))
       }
     } catch (e) {
@@ -204,5 +205,14 @@ for (const root of ROOTS) {
   }
 }
 
-console.log(`changed ${changed.length} files`)
-for (const c of changed) console.log(c)
+if (dryRun) {
+  if (changed.length) {
+    console.log(`use 分组不合规 ${changed.length} 个文件（运行 pnpm imports 修正）:`)
+    for (const c of changed) console.log(c)
+    process.exit(1)
+  }
+  console.log('use 分组检查通过。')
+} else {
+  console.log(`changed ${changed.length} files`)
+  for (const c of changed) console.log(c)
+}

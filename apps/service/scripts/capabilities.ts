@@ -72,18 +72,22 @@ export const CAPABILITIES: readonly Capability[] = [
     title: '模型网关',
     owns: ['gateway_provider', 'gateway_model', 'gateway_usage', 'gateway_audit'],
     dependsOn: ['identity'],
-    publicModules: [],
+    // 目录规则 / 带作用域的目录查询 / 用量解析 / 用量与审计落库已迁入；出站编排与 SSE 留在 api 侧
+    publicModules: ['catalog', 'lookup', 'persistence', 'usage'],
     absorbs: ['src/services/gateway'],
-    status: 'pending'
+    status: 'migrating'
   },
   {
     name: 'document',
     title: '文档与资产',
     owns: ['asset', 'chunk'],
-    dependsOn: ['identity'],
-    publicModules: [],
-    absorbs: ['src/services/upload'],
-    status: 'pending'
+    // 落库与规则都收类型化的 Uuid（字符串解析留在边界层），因此不依赖 identity
+    dependsOn: [],
+    publicModules: ['asset', 'blob', 'error', 'persistence', 'validation'],
+    // 领域逻辑（词汇 / 规则 / 落库 / 字节）全部在本 crate；`src/services/upload` 只剩 HTTP 边界
+    // （路由、multipart、契约形状、进程级 CAS 装配），和每个 `services/<domain>` 一样长期存在
+    absorbs: [],
+    status: 'migrated'
   },
   {
     name: 'audit',
@@ -244,6 +248,10 @@ export const LEGACY_SERVICES: Record<string, { owner: string; note: string }> = 
   exception: {
     owner: 'audit',
     note: '客户端异常上报（新写）：表 exception，HTTP 层留在 api 二进制；管理面走 PlatformScope'
+  },
+  dict: {
+    owner: 'identity',
+    note: '产品状态字典：表 dict_type/dict_item/dict_type_item/dict_tenant_item 归 crates/identity；HTTP 层留在 api 二进制，成员侧合并目录走 guards::dictionary，运维面走 PlatformScope'
   }
 }
 
@@ -267,6 +275,17 @@ export const FORBIDDEN_CRATE_DEPS = [
  * 与角色字面量的比较。引用 identity 的领域类型（如 `PlatformRole::User`）是允许的——
  * 词汇只定义在 `crates/identity`，判定只写在 `crates/authz`。
  */
+/**
+ * R12：跨模块故障的固定构造只允许出现在 `src/filters/`。
+ *
+ * 「库出错 → 500 数据库错误」以前在 30 多处各写一遍 `Exception::custom(external::DATABASE_ERROR, ...)`，
+ * 其中只有一半顺手打了日志。现在唯一出口是 `Exception::database(err)`（日志在里），这里保证没人再退回手写。
+ */
+export const FAULT_CONSTRUCTOR_PATTERN = /\bException::custom\(\s*(?:crate::utils::code::)?external::DATABASE_ERROR/
+
+/** R12 允许的归属路径（定义处与测试断言外） */
+export const FAULT_CONSTRUCTOR_OWNER_PATHS = ['src/filters/'] as const
+
 export const ROLE_VOCAB_PATTERN =
   /\b(?:Role|Status)\s*::|\.is_admin\s*\(|(?:==|!=)\s*"(?:OWNER|ADMIN|MEMBER|USER)"/g
 
@@ -334,6 +353,11 @@ export const TENANT_SCOPE_LEGACY: Record<string, { max: number; reason: string }
     max: 1,
     reason:
       'rag 台账收尾的机器路径：等待者与读路径都在请求事务之外跑，收尾时按已记死的租户重开一段短作用域（只写 status/result/error 那一行）'
+  },
+  'src/worker/scheduler.rs': {
+    max: 1,
+    reason:
+      '定时任务 runAsKind=tenant 的机器路径：服务主体没有账号（Session::resolve 必然解析失败），按任务里已记死的租户开 TenantScope；确权在创建任务时完成，台账 userID 记 NULL'
   }
 }
 
@@ -384,24 +408,44 @@ export const PLATFORM_ENTRY_ALLOWED: Record<string, { max: number; reason: strin
       'SSO 连接管理面（平台运维按平台管理员指定的租户建连接、跨租户列连接）：4 个 handler 各开一段特权作用域，业务逻辑在 service.rs 内按 scope.tx() 收口'
   },
   'src/services/console/controller.rs': {
-    max: 2,
+    max: 3,
     reason:
-      'Backend Console 偏好（平台 ADMIN 个人布局）：2 个 handler 各开一段特权作用域；表 RLS 恒假，业务按 actor 过滤本人行'
+      'Backend Console：概览 summary 要跨租户计数（账号/租户/异常/在跑任务与索引），偏好读写 2 个 handler 各开一段特权作用域（表 RLS 恒假，业务按 actor 过滤本人行）——3 个 handler 共 3 处'
   },
   'src/services/tenant/admin_controller.rs': {
-    max: 1,
+    max: 2,
     reason:
-      '平台运维面（/admin/tenants 整体挂 Auth::admin）：全平台租户分页列表要跨租户读全局行，1 个 handler 开 PlatformScope，业务在 TenantService::admin_list 内收口'
+      '平台运维面（/admin/tenants 整体挂 Auth::admin）：① 全平台租户分页列表跨租户读全局行；② 单租户审计（/admin/tenants/{id}/audit）跨网关读该租户的审计行。2 个 handler 各开一段 PlatformScope，业务在 TenantService::admin_list / GatewayService::list_audit 内收口'
   },
   'src/services/user/controller.rs': {
     max: 1,
     reason:
       '平台运维面（/users 整体挂 Auth::admin）：用户所属租户联查要跨租户汇总成员关系，1 个 handler 开 PlatformScope，业务在 TenantService::admin_tenants_of_user 内收口'
   },
+  'src/bootstrap/agent_model.rs': {
+    max: 1,
+    reason:
+      '启动自检：只读全局目录行（"tenantID" IS NULL）判断 agent.chat_model 是否在目录里；查完即回滚，不写任何行'
+  },
   'src/services/exception/controller.rs': {
     max: 7,
     reason:
       '异常上报与运维查询：表 exception RLS 恒假；7 个 handler（上报/列表/详情/删除/groups/sources/summary）各开一段 PlatformScope'
+  },
+  'src/services/dict/controller.rs': {
+    max: 10,
+    reason:
+      '字典运维面（/dict/types、/dict/items、/dict/tenants/{id}/items 等 10 条路由整体挂 Auth::admin）：词表类型、全局取值池、类型认领与租户覆盖都是平台目录的全局行（"tenantID" IS NULL），10 个 handler 各开一段特权作用域；成员侧的合并目录读走 guards::dictionary::DictionaryScope，不经此处'
+  },
+  'src/services/agent/controller.rs': {
+    max: 1,
+    reason:
+      'agent 任务运维列表（/agent/tasks/admin，挂 Auth::admin）：不要求 X-Tenant-ID，要跨租户列出任务，1 个 handler 开 PlatformScope；业务在 admin_tasks 内按 status/tenantID 过滤'
+  },
+  'src/services/rag/controller.rs': {
+    max: 1,
+    reason:
+      'RAG 索引任务运维列表（/rag/index-tasks/admin，挂 Auth::admin）：不要求 X-Tenant-ID，要跨租户列出索引台账，1 个 handler 开 PlatformScope；业务在 admin_indexes 内按 status/tenantID 过滤'
   },
   'src/worker/runner.rs': {
     max: 1,
@@ -437,6 +481,11 @@ export const UNSCOPED_DB_ALLOWED: Record<string, { max: number; reason: string }
   'src/bootstrap/system.rs': {
     max: 1,
     reason: '健康检查：只对连接做 ping，不读任何业务表'
+  },
+  'src/bootstrap/schema.rs': {
+    max: 1,
+    reason:
+      '启动期 schema 自检：查 information_schema 比对「库里的列」与 entity 声明。系统目录不属于任何租户，且在请求管道之前运行'
   },
   'src/bootstrap/admin.rs': {
     max: 3,

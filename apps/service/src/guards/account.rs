@@ -20,7 +20,6 @@ use sea_orm::DatabaseTransaction;
 use crate::databases::database::Storage;
 use crate::filters::exception::Exception;
 use crate::guards::session::Session;
-use crate::utils::code::external;
 
 /// 已进入账号作用域的事务。
 ///
@@ -84,6 +83,5 @@ impl AccountScope {
 
 /// 数据库错误：日志留因，响应只给码。
 fn db_error(err: sea_orm::DbErr) -> Exception {
-    tracing::error!(error = %err, "account scope transaction failed");
-    Exception::custom(external::DATABASE_ERROR, "数据库错误")
+    Exception::database(err)
 }

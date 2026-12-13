@@ -23,7 +23,7 @@ impl SubscriptionController {
     /// 租户订阅历史（含已取消 / 已到期）。
     ///
     /// 领域层会顺手把过期订阅标为 EXPIRED，所以读路径也要提交。
-    pub async fn toList(
+    pub async fn to_list(
         db: web::Data<Arc<Storage>>,
         http: HttpRequest,
         path: web::Path<String>,
@@ -41,7 +41,7 @@ impl SubscriptionController {
     }
 
     /// 开通 / 续订：重复调用即续订（旧订阅作废）。
-    pub async fn toWrite(
+    pub async fn to_write(
         db: web::Data<Arc<Storage>>,
         config: web::Data<Arc<Configure>>,
         redis: web::Data<Arc<RedisPool>>,
@@ -62,7 +62,7 @@ impl SubscriptionController {
     }
 
     /// 取消订阅（立即失效）。
-    pub async fn toRemove(
+    pub async fn to_remove(
         db: web::Data<Arc<Storage>>,
         redis: web::Data<Arc<RedisPool>>,
         http: HttpRequest,

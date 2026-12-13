@@ -14,6 +14,12 @@ auth:
     password: Li33333.
     sync_password: false
 
+# 本机网关目录（gateway_model 表）里的对话模型是 deepseek-flash。
+# 基线默认值 deepseek-chat 不在本机目录里：服务端 agent / 定时任务会在第一步
+# 404（400001 模型不存在）、落成台账 017（见 bootstrap/agent_model.rs 的启动自检）。
+agent:
+  chat_model: deepseek-flash
+
 logging:
   format: pretty
 

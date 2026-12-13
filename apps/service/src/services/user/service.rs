@@ -1,8 +1,9 @@
+use std::str::FromStr;
+
 use chrono::Utc;
 use entity::auth;
 use identity::{AccountStatus, PlatformRole};
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
-use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::{
@@ -61,10 +62,7 @@ impl From<UserError> for Exception {
             }
             UserError::Profile(e) => Exception::from(e),
             UserError::EncryptionError(_) => Exception::internal_error("加密服务异常"),
-            UserError::DatabaseError(msg) => {
-                tracing::error!(error = %msg, "user database error");
-                Exception::custom(crate::utils::code::external::DATABASE_ERROR, "数据库错误")
-            }
+            UserError::DatabaseError(msg) => Exception::database(msg),
         }
     }
 }
@@ -77,6 +75,8 @@ fn map_db_err(err: sea_orm::DbErr) -> UserError {
     }
 }
 
+// 两个变体都是一次性返回、立刻序列化成响应；给 `One` 装箱只会多一次分配，没有收益
+#[allow(clippy::large_enum_variant)]
 pub enum ReadR {
     One(UserR),
     Many(Vec<UserR>),
@@ -85,7 +85,7 @@ pub enum ReadR {
 pub struct UserService;
 
 impl UserService {
-    pub async fn toWrite(
+    pub async fn to_write(
         db: &Storage,
         config: &Configure,
         req: WriteP,
@@ -136,7 +136,7 @@ impl UserService {
         Ok(UserR::from_parts(user, None))
     }
 
-    pub async fn toRead(db: &Storage, id: Option<&str>) -> Result<ReadR, UserError> {
+    pub async fn to_read(db: &Storage, id: Option<&str>) -> Result<ReadR, UserError> {
         match id {
             Some(id) => {
                 let user = Self::find_model(db, id).await?;
@@ -171,7 +171,7 @@ impl UserService {
         }
     }
 
-    pub async fn toUpdate(
+    pub async fn to_update(
         db: &Storage,
         config: &Configure,
         id: &str,
@@ -262,7 +262,7 @@ impl UserService {
         Ok(UserR::from_parts(updated, avatar_model))
     }
 
-    pub async fn toRemove(db: &Storage, id: &str) -> Result<(), UserError> {
+    pub async fn to_remove(db: &Storage, id: &str) -> Result<(), UserError> {
         let id = Uuid::parse_str(id).map_err(|_| UserError::InvalidId)?;
         let result = auth::Entity::delete_by_id(id)
             .exec(db.raw())

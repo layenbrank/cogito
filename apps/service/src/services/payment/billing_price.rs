@@ -13,6 +13,7 @@
 //! 金额折算的公式不在这里（见 `billing::amount_cents`）：本模块只负责把行读出来、
 //! 把窗口关系判对，算账口径与 SQL 取价共用同一份内核。
 
+use billing::{PriceDraft, PriceError as DraftError, Window};
 use chrono::{DateTime, Utc};
 use entity::{billing_price, gateway_model};
 use sea_orm::{
@@ -21,13 +22,11 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use billing::{PriceDraft, PriceError as DraftError, Window};
-
 use crate::filters::exception::Exception;
 use crate::guards::platform::PlatformScope;
 use crate::services::payment::schema::{PriceQueryP, PriceR, PriceUpdateP, PriceWriteP};
 use crate::services::payment::service::CURRENCY;
-use crate::utils::code::{business, external, request};
+use crate::utils::code::{business, request};
 
 /// 价目列表的硬上限：价目量级是「型号数 × 改价次数」，一次取全便于核对；
 /// 但仍设上限，避免某天有人批量导入把响应撑爆。
@@ -96,10 +95,7 @@ impl From<PriceError> for Exception {
                 format!("价格币种必须与结算币种一致（{expected}）"),
             ),
             PriceError::BadParam(msg) => Exception::custom(request::INVALID_PARAMETER_VALUE, msg),
-            PriceError::Db(msg) => {
-                tracing::error!(error = %msg, "billing price database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            PriceError::Db(msg) => Exception::database(msg),
         }
     }
 }

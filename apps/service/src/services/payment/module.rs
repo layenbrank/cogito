@@ -15,8 +15,8 @@ impl PaymentModule {
     pub fn configure_tenant(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::resource("/{id}/orders")
-                .route(web::get().to(PaymentController::toList))
-                .route(web::post().to(PaymentController::toWrite)),
+                .route(web::get().to(PaymentController::to_list))
+                .route(web::post().to(PaymentController::to_write)),
         )
         .service(
             web::resource("/{id}/orders/{orderNo}").route(web::get().to(PaymentController::detail)),
@@ -54,7 +54,7 @@ impl PaymentModule {
     pub fn configure_billing(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::scope("/billing")
-                .wrap(Auth::isRequired())
+                .wrap(Auth::is_required())
                 .service(
                     web::resource("/prices")
                         .wrap(Auth::admin())

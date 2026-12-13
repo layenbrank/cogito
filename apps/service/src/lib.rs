@@ -1,9 +1,9 @@
-#![allow(non_snake_case)]
-
 pub mod bootstrap {
     pub mod admin;
+    pub mod agent_model;
     pub mod errors;
     pub mod module;
+    pub mod schema;
     pub mod static_assets;
     pub mod system;
 
@@ -11,7 +11,9 @@ pub mod bootstrap {
     pub mod swagger;
 
     pub use admin::ensure_bootstrap_admin;
+    pub use agent_model::warn_if_agent_model_missing;
     pub use module::{BootstrapModule, BootstrapOptions};
+    pub use schema::{drift as schema_drift, warn_if_drifted as warn_if_schema_drifted};
     pub use static_assets::{IndexFileConfig, StaticAssetsConfig, StaticMount};
 }
 
@@ -50,9 +52,9 @@ macro_rules! bootstrap_app {
 }
 
 pub mod clients {
+    pub mod aliyun;
     pub mod compute;
     pub mod durable;
-    pub mod aliyun;
     pub mod gocaptcha;
     pub mod redis;
 }
@@ -89,6 +91,7 @@ pub mod guards {
     pub mod asset;
     pub mod auth;
     pub mod blacklist;
+    pub mod dictionary;
     pub mod payment;
     pub mod platform;
     pub mod public;
@@ -107,6 +110,7 @@ pub mod filters {
 /// 成功响应信封（Nest Interceptor 角色）
 pub mod interceptors {
     pub mod envelope;
+    pub mod stream;
     pub use envelope::{Envelope, Paginated};
 }
 
@@ -118,6 +122,8 @@ pub mod utils {
     pub mod generate;
     pub mod jwt;
     pub mod logger;
+    pub mod paths;
+    pub mod serde;
     pub mod telemetry;
     pub mod timestamp;
     pub mod token;
@@ -247,7 +253,6 @@ pub mod services {
         pub mod schema;
         pub mod service;
         pub mod storage;
-        pub mod validation;
     }
 
     pub mod tenant {
@@ -264,7 +269,6 @@ pub mod services {
         pub mod module;
         pub mod quota;
         pub mod render;
-        pub mod repository;
         pub mod schema;
         pub mod service;
         pub mod service_token;

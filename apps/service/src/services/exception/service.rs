@@ -15,7 +15,7 @@ use crate::guards::platform::PlatformScope;
 use crate::services::exception::schema::{
     ExceptionR, GroupPageR, GroupR, LEVELS, PageR, QueryP, SummaryR, WriteP,
 };
-use crate::utils::code::{data, external, request, resource};
+use crate::utils::code::{data, request, resource};
 use crate::utils::db::is_unique_violation;
 
 const PAGE_SIZE: u64 = 50;
@@ -41,10 +41,7 @@ impl From<ReportError> for Exception {
             ReportError::DuplicateEvent => {
                 Exception::custom(data::DUPLICATE_DATA, "eventID 已存在")
             }
-            ReportError::Db(msg) => {
-                tracing::error!(error = %msg, "exception database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            ReportError::Db(msg) => Exception::database(msg),
         }
     }
 }
@@ -53,7 +50,7 @@ pub struct ExceptionService;
 
 impl ExceptionService {
     /// 客户端上报（eventID 由客户端提供；fingerprint 可缺省生成）。
-    pub async fn toWrite(
+    pub async fn to_write(
         scope: &PlatformScope,
         body: WriteP,
         session_user: Option<Uuid>,
@@ -66,12 +63,8 @@ impl ExceptionService {
             validated.status,
             validated.fingerprint.as_deref(),
         );
-        let source = validated
-            .source
-            .unwrap_or_else(|| "client".to_string());
-        let level = validated
-            .level
-            .unwrap_or_else(|| "error".to_string());
+        let source = validated.source.unwrap_or_else(|| "client".to_string());
+        let level = validated.level.unwrap_or_else(|| "error".to_string());
         let user_id = match validated.user_id {
             Some(id) if !id.is_empty() => Some(id),
             _ => session_user.map(|id| id.to_string()),
@@ -115,7 +108,7 @@ impl ExceptionService {
         Ok(into_r(inserted))
     }
 
-    pub async fn toList(scope: &PlatformScope, query: QueryP) -> Result<PageR, ReportError> {
+    pub async fn to_list(scope: &PlatformScope, query: QueryP) -> Result<PageR, ReportError> {
         let (take, skip) = page_bounds(&query)?;
         let filter = build_filter(&query, true)?;
         let total = exception::Entity::find()
@@ -137,7 +130,7 @@ impl ExceptionService {
         })
     }
 
-    pub async fn toRead(scope: &PlatformScope, id: Uuid) -> Result<ExceptionR, ReportError> {
+    pub async fn to_read(scope: &PlatformScope, id: Uuid) -> Result<ExceptionR, ReportError> {
         let row = exception::Entity::find_by_id(id)
             .one(scope.tx())
             .await
@@ -146,7 +139,7 @@ impl ExceptionService {
         Ok(into_r(row))
     }
 
-    pub async fn toRemove(scope: &PlatformScope, id: Uuid) -> Result<(), ReportError> {
+    pub async fn to_remove(scope: &PlatformScope, id: Uuid) -> Result<(), ReportError> {
         let result = exception::Entity::delete_by_id(id)
             .exec(scope.tx())
             .await
@@ -218,7 +211,9 @@ impl ExceptionService {
         // 每个 fingerprint 取第一条（已按 fingerprint asc + receivedAt desc；手动去重）
         let mut sample_by = BTreeMap::<String, exception::Model>::new();
         for sample in samples {
-            sample_by.entry(sample.fingerprint.clone()).or_insert(sample);
+            sample_by
+                .entry(sample.fingerprint.clone())
+                .or_insert(sample);
         }
 
         let items = aggregates
@@ -378,7 +373,9 @@ fn validate_write(body: WriteP) -> Result<ValidatedWrite, ReportError> {
     }
 
     if body.timestamp <= 0 {
-        return Err(ReportError::BadParam("timestamp 必须为正数毫秒时间戳".into()));
+        return Err(ReportError::BadParam(
+            "timestamp 必须为正数毫秒时间戳".into(),
+        ));
     }
 
     let url = body.url.trim().to_string();
@@ -481,9 +478,7 @@ fn parse_fingerprint(
 fn page_bounds(query: &QueryP) -> Result<(u64, u64), ReportError> {
     let take = query.take.unwrap_or(PAGE_SIZE);
     if !(1..=MAX_TAKE).contains(&take) {
-        return Err(ReportError::BadParam(format!(
-            "take 须在 1–{MAX_TAKE}"
-        )));
+        return Err(ReportError::BadParam(format!("take 须在 1–{MAX_TAKE}")));
     }
     let skip = query.skip.unwrap_or(0);
     Ok((take, skip))
@@ -506,13 +501,12 @@ fn build_filter(query: &QueryP, include_fingerprint: bool) -> Result<Condition, 
         }
         condition = condition.add(exception::Column::Level.eq(level));
     }
-    if include_fingerprint {
-        if let Some(fp) = query.fingerprint.as_deref().filter(|s| !s.is_empty()) {
-            if fp.len() > 64 {
-                return Err(ReportError::BadParam("fingerprint 过长（≤64）".into()));
-            }
-            condition = condition.add(exception::Column::Fingerprint.eq(fp));
+    if include_fingerprint && let Some(fp) = query.fingerprint.as_deref().filter(|s| !s.is_empty())
+    {
+        if fp.len() > 64 {
+            return Err(ReportError::BadParam("fingerprint 过长（≤64）".into()));
         }
+        condition = condition.add(exception::Column::Fingerprint.eq(fp));
     }
     if let Some(environment) = query.environment.as_deref().filter(|s| !s.is_empty()) {
         if environment.len() > 32 {
@@ -563,9 +557,7 @@ fn filter_sql(query: &QueryP, include_fingerprint: bool) -> Result<String, Repor
         idx += 1;
     }
     if query.q.as_deref().is_some_and(|s| !s.is_empty()) {
-        parts.push(format!(
-            r#"(e.message ILIKE ${idx} OR e.url ILIKE ${idx})"#
-        ));
+        parts.push(format!(r#"(e.message ILIKE ${idx} OR e.url ILIKE ${idx})"#));
         idx += 1;
     }
     if query.received_from.is_some() {
@@ -592,10 +584,9 @@ fn bind_values(
     if let Some(level) = query.level.as_deref().filter(|s| !s.is_empty()) {
         values.push(level.to_ascii_lowercase().into());
     }
-    if include_fingerprint {
-        if let Some(fp) = query.fingerprint.as_deref().filter(|s| !s.is_empty()) {
-            values.push(fp.to_string().into());
-        }
+    if include_fingerprint && let Some(fp) = query.fingerprint.as_deref().filter(|s| !s.is_empty())
+    {
+        values.push(fp.to_string().into());
     }
     if let Some(environment) = query.environment.as_deref().filter(|s| !s.is_empty()) {
         values.push(environment.to_string().into());

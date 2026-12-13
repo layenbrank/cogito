@@ -85,6 +85,7 @@ async fn readiness(
         postgres_status(db.get_ref().as_ref()).await,
         redis_status(redis.get_ref().as_ref()).await,
         compute_status(config.get_ref().as_ref()).await,
+        schema_status(db.get_ref().as_ref()).await,
     ];
 
     readiness_response(checks)
@@ -133,6 +134,25 @@ fn dependency(name: &str, critical: bool, status: &str, detail: Option<String>) 
         critical,
         status: status.into(),
         detail,
+    }
+}
+
+/// schema 自检：库的列与 `entity` 声明不一致时降级。
+///
+/// 故意**不是**关键依赖：drift 让「动到那张表」的接口必然失败，但把它提升成全站 503
+/// 只会把还好用的接口一起摘掉。运维面能看见 `degraded` + 缺哪张表哪几列即可。
+async fn schema_status(db: &Storage) -> DependencyCheck {
+    match crate::bootstrap::schema::drift(db).await {
+        Ok(drift) if drift.is_empty() => dependency("schema", false, "up", None),
+        Ok(drift) => {
+            let detail = drift
+                .iter()
+                .map(crate::bootstrap::schema::Drift::describe)
+                .collect::<Vec<_>>()
+                .join("；");
+            dependency("schema", false, "drift", Some(detail))
+        }
+        Err(error) => dependency("schema", false, "unknown", Some(error.to_string())),
     }
 }
 

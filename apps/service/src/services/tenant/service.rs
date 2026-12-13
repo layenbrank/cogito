@@ -33,7 +33,7 @@ use crate::services::tenant::schema::{
     AdminTenantQueryP, MemberR, MemberUpdateP, MemberWriteP, TenantDetailR, TenantR,
     TenantSummaryR, TenantUpdateP, TenantWriteP, UserTenantR,
 };
-use crate::utils::code::{auth as auth_codes, business, external, request, resource};
+use crate::utils::code::{auth as auth_codes, business, request, resource};
 use crate::utils::db::is_unique_violation;
 
 /// 读租户本身（成员均可）。
@@ -81,10 +81,7 @@ impl From<TenantError> for Exception {
                 Exception::custom(auth_codes::INSUFFICIENT_PERMISSIONS, "权限不足")
             }
             TenantError::BadParam(msg) => Exception::custom(request::INVALID_PARAMETER_VALUE, msg),
-            TenantError::Db(msg) => {
-                tracing::error!(error = %msg, "tenant database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            TenantError::Db(msg) => Exception::database(msg),
         }
     }
 }
@@ -421,7 +418,9 @@ impl TenantService {
     }
 
     /// 平台只读：订阅历史（复用租户面 list，会惰性标 EXPIRED）。
-    pub async fn admin_list_subscriptions(ctx: &TenantCtx) -> Result<Vec<SubscriptionR>, Exception> {
+    pub async fn admin_list_subscriptions(
+        ctx: &TenantCtx,
+    ) -> Result<Vec<SubscriptionR>, Exception> {
         authorize(ctx, READ_TENANT).map_err(Exception::from)?;
         SubscriptionService::list(ctx).await
     }
@@ -539,8 +538,7 @@ async fn enrich_members<C: ConnectionTrait>(
         .all(conn)
         .await
         .map_err(|err| TenantError::Db(err.to_string()))?;
-    let by_id: HashMap<Uuid, auth::Model> =
-        accounts.into_iter().map(|row| (row.id, row)).collect();
+    let by_id: HashMap<Uuid, auth::Model> = accounts.into_iter().map(|row| (row.id, row)).collect();
 
     Ok(members
         .iter()
@@ -560,12 +558,13 @@ async fn enrich_member<C: ConnectionTrait>(
     member: &Member,
 ) -> Result<MemberR, TenantError> {
     let mut rows = enrich_members(conn, std::slice::from_ref(member)).await?;
-    Ok(rows.pop().unwrap_or_else(|| member_to_r(member, None, None)))
+    Ok(rows
+        .pop()
+        .unwrap_or_else(|| member_to_r(member, None, None)))
 }
 
 async fn load_recent_audit(ctx: &TenantCtx) -> Vec<AuditR> {
-    let Ok(filter) =
-        AuditFilter::parse_for_tenant(ctx.tenant_id(), None, None, None, None, None)
+    let Ok(filter) = AuditFilter::parse_for_tenant(ctx.tenant_id(), None, None, None, None, None)
     else {
         return Vec::new();
     };
@@ -597,12 +596,7 @@ fn normalized_name(value: &str) -> Result<String, TenantError> {
 
 /// 个人租户标识：`personal-` + 用户 id 前 16 位十六进制。
 fn personal_slug_from_user(user_id: Uuid) -> String {
-    let stem: String = user_id
-        .as_simple()
-        .to_string()
-        .chars()
-        .take(16)
-        .collect();
+    let stem: String = user_id.as_simple().to_string().chars().take(16).collect();
     format!("personal-{stem}")
 }
 

@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use actix_web::HttpServer;
-use durable::Client;
 use cogito_service::{
     bootstrap::BootstrapOptions, bootstrap_app, clients::compute::ComputeClient,
-    clients::redis::RedisPool, configures::configure::Configure,
-    databases::database::Storage, middlewares::rate_limit::build_auth_governor, utils,
+    clients::redis::RedisPool, configures::configure::Configure, databases::database::Storage,
+    middlewares::rate_limit::build_auth_governor, utils,
 };
+use durable::Client;
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -24,8 +24,12 @@ async fn main() -> std::io::Result<()> {
         port = configure.port(),
         encryption = ?configure.encryption(),
         redis_url = %configure.redis_url(),
+        cas_dir = %configure.upload.cas_dir.display(),
         "configuration loaded"
     );
+
+    // 资产的字节只有这一个落点：先把它定成绝对路径，后面所有读写都用同一个根。
+    cogito_service::services::upload::storage::configure(configure.upload.cas_dir.clone());
 
     let storage = Storage::new(configure.database_uri())
         .await
@@ -34,6 +38,8 @@ async fn main() -> std::io::Result<()> {
     cogito_service::bootstrap::ensure_bootstrap_admin(&storage, &configure)
         .await
         .expect("Failed to ensure bootstrap admin");
+    cogito_service::bootstrap::warn_if_agent_model_missing(&storage, &configure).await;
+    cogito_service::bootstrap::warn_if_schema_drifted(&storage).await;
 
     let redis = RedisPool::new(configure.redis_url(), configure.redis_pool_size())
         .await

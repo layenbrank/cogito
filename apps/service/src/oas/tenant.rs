@@ -16,7 +16,7 @@ use crate::services::tenant::schema::{MemberUpdateP, MemberWriteP, TenantUpdateP
         (status = "default", description = "业务异常（未登录）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toList_doc() {}
+pub fn to_list_doc() {}
 
 #[utoipa::path(
     post,
@@ -31,7 +31,7 @@ pub fn toList_doc() {}
         (status = "default", description = "业务异常（参数错误）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toWrite_doc() {}
+pub fn to_write_doc() {}
 
 #[utoipa::path(
     get,
@@ -46,7 +46,7 @@ pub fn toWrite_doc() {}
         (status = "default", description = "业务异常（未找到）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRead_by_id_doc() {}
+pub fn to_read_by_id_doc() {}
 
 #[utoipa::path(
     put,
@@ -62,7 +62,7 @@ pub fn toRead_by_id_doc() {}
         (status = "default", description = "业务异常（权限不足）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toUpdate_doc() {}
+pub fn to_update_doc() {}
 
 #[utoipa::path(
     delete,
@@ -77,7 +77,7 @@ pub fn toUpdate_doc() {}
         (status = "default", description = "业务异常（权限不足）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRemove_doc() {}
+pub fn to_remove_doc() {}
 
 #[utoipa::path(
     get,

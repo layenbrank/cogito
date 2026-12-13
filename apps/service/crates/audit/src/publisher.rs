@@ -259,6 +259,9 @@ impl<C: PlatformChannel, D: Dispatcher> Publisher<C, D> {
     }
 
     /// 指数退避，封顶 `backoff_max`。
+    ///
+    /// 与 `cogito_service::orchestrations::retry::backoff` 同形（那边固定 1s 起、8s 封顶）：
+    /// 本 crate 不许依赖 api 二进制，所以两份各自保留、各自有单测；改一处请同步另一处。
     fn delay(&self, consecutive_failures: u32) -> Duration {
         let factor = 1_u32 << consecutive_failures.min(20);
         self.options

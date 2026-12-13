@@ -15,7 +15,7 @@ use crate::services::user::schema::{UpdateP, WriteP};
         (status = "default", description = "业务异常（未登录或权限不足）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRead_doc() {}
+pub fn to_read_doc() {}
 
 /// 创建用户
 #[utoipa::path(
@@ -40,7 +40,7 @@ pub fn toRead_doc() {}
         (status = "default", description = "业务异常（用户名已存在等业务错误）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toWrite_doc() {}
+pub fn to_write_doc() {}
 
 /// 获取单个用户
 #[utoipa::path(
@@ -58,7 +58,7 @@ pub fn toWrite_doc() {}
         (status = "default", description = "业务异常（用户不存在（code=500101））：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRead_by_id_doc() {}
+pub fn to_read_by_id_doc() {}
 
 /// 更新用户
 #[utoipa::path(
@@ -90,7 +90,7 @@ pub fn toRead_by_id_doc() {}
         (status = "default", description = "业务异常（用户不存在或参数错误）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toUpdate_doc() {}
+pub fn to_update_doc() {}
 
 /// 删除用户
 #[utoipa::path(
@@ -108,4 +108,4 @@ pub fn toUpdate_doc() {}
         (status = "default", description = "业务异常（用户不存在）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRemove_doc() {}
+pub fn to_remove_doc() {}

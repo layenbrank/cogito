@@ -31,9 +31,9 @@ macro_rules! auth_routes {
             )
             .service(
                 web::scope("")
-                    .wrap(Auth::isRequired())
-                    .route("/profile", web::get().to(AuthController::toRead))
-                    .route("/profile", web::put().to(AuthController::toUpdate))
+                    .wrap(Auth::is_required())
+                    .route("/profile", web::get().to(AuthController::to_read))
+                    .route("/profile", web::put().to(AuthController::to_update))
                     .route("/password", web::put().to(AuthController::password))
                     .route("/signout", web::post().to(AuthController::signout)),
             )

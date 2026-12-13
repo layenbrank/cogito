@@ -16,6 +16,7 @@
 //! 调用后另起一段。出错时由 [`PaymentError::keeps_writes`] 说明「这一段里有没有必须落库的写入」，
 //! 事务持有者据此提交或回滚 —— 已经收到的钱和留下的账务痕迹，不能因为最终返回了错误码就一起丢掉。
 
+use authz::{Action, Permission, Resource};
 use chrono::{Duration, Utc};
 use entity::{payment_order, tenant};
 use identity::{TenantId, UserId};
@@ -24,8 +25,6 @@ use sea_orm::{
     QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
-
-use authz::{Action, Permission, Resource};
 
 use crate::clients::redis::RedisPool;
 use crate::configures::configure::{Configure, PayPlanConfig};
@@ -42,7 +41,7 @@ use crate::services::subscription::service::{
     READ_SUBSCRIPTION, SubscriptionError, SubscriptionService, active_plan_in, cache_invalidate,
 };
 use crate::services::tenant::schema::TenantType;
-use crate::utils::code::{auth as auth_codes, business, external, request, resource};
+use crate::utils::code::{auth as auth_codes, business, request, resource};
 
 /// 待支付。
 pub const PENDING: &str = "PENDING";
@@ -168,14 +167,8 @@ impl From<PaymentError> for Exception {
                 tracing::error!(error = %msg, "payment upstream error");
                 Exception::custom(business::payment::UPSTREAM_ERROR, "支付渠道返回错误")
             }
-            PaymentError::Db(msg) => {
-                tracing::error!(error = %msg, "payment database error");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
-            PaymentError::ActivationFailed(msg) => {
-                tracing::error!(error = %msg, "payment subscription activation failed");
-                Exception::custom(external::DATABASE_ERROR, "数据库错误")
-            }
+            PaymentError::Db(msg) => Exception::database(msg),
+            PaymentError::ActivationFailed(msg) => Exception::database(msg),
             PaymentError::ClosedByFailure(cause) => Exception::from(*cause),
         }
     }

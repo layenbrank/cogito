@@ -26,6 +26,8 @@ macro_rules! envelope {
     ($name:ident, $data:ty) => {
         #[derive(Debug, Serialize, ToSchema)]
         #[serde(rename_all = "camelCase")]
+        // 只为一个字段：`traceID` 是线上 JSON 键，不改名（字段级 allow 对 non_snake_case 无效，只能放 struct 上）
+        #[allow(non_snake_case)]
         pub struct $name {
             /// 业务状态码（200000=成功）
             pub code: i32,

@@ -157,7 +157,7 @@ pub fn cancel_upload_doc() {}
         (status = "default", description = "业务异常（未登录）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRead_files_doc() {}
+pub fn to_read_files_doc() {}
 
 /// 按 hash 下载
 #[utoipa::path(

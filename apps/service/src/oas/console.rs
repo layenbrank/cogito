@@ -16,7 +16,7 @@ use crate::services::console::schema::PreferenceP;
         (status = "default", description = "业务异常（未登录或权限不足）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toRead_doc() {}
+pub fn to_read_doc() {}
 
 #[utoipa::path(
     put,
@@ -41,4 +41,4 @@ pub fn toRead_doc() {}
         (status = "default", description = "业务异常（参数非法或权限不足）：HTTP 状态码按错误码归属返回，响应体为统一错误信封", body = Exception),
     )
 )]
-pub fn toUpdate_doc() {}
+pub fn to_update_doc() {}

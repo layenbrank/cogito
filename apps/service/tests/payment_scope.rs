@@ -21,9 +21,6 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use identity::{TenantId, UserId};
-use migration::MigratorTrait;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection};
 use cogito_service::clients::redis::RedisPool;
 use cogito_service::configures::configure::{Configure, PayPlanConfig};
 use cogito_service::databases::database::Storage;
@@ -33,8 +30,22 @@ use cogito_service::guards::tenant::TenantCtx;
 use cogito_service::services::payment::schema::OrderP;
 use cogito_service::services::payment::service::{PaymentError, PaymentService};
 use cogito_service::utils::jwt::Claims;
+use identity::{TenantId, UserId};
+use migration::MigratorTrait;
+use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection};
 use tokio::sync::Mutex;
 use uuid::Uuid;
+/// 一条待插入的订单：(ID, 租户, 下单人, 状态, 金额, 币种, 外部单号, 渠道)
+type SeedOrder<'a> = (
+    &'a str,
+    Uuid,
+    UserId,
+    &'a str,
+    i64,
+    &'a str,
+    &'a str,
+    &'a str,
+);
 
 /// 隔离断言必须运行在非属主角色下：表属主默认绕过策略（迁移已 FORCE，但角色侧也要对）。
 const APP_ROLE: &str = "cogito_app_test";
@@ -337,7 +348,7 @@ async fn seed(fixture: &Fixture) {
 
     let in_a_day = "now() + interval '1 day'";
     let an_hour_ago = "now() - interval '1 hour'";
-    let orders: [(&str, Uuid, UserId, &str, i64, &str, &str, &str); 6] = [
+    let orders: [SeedOrder<'_>; 6] = [
         (
             &fixture.orders.a_pending,
             fixture.tenant_a,
@@ -401,7 +412,7 @@ async fn seed(fixture: &Fixture) {
     ];
 
     for (order_no, tenant, user, plan, amount, status, expires, paid_at) in orders {
-        let archived_at = if order_no == &fixture.orders.a_archived {
+        let archived_at = if order_no == fixture.orders.a_archived {
             "now()"
         } else {
             "NULL"
