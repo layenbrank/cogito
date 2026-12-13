@@ -211,6 +211,21 @@ spec/                     # OpenAPI 生成物 + cogito↔compute 内部契约（
 （`dict` / `console` / `exception` / `schedule`）自己持有 `repository.rs`——不为「每域一个 crate」造空 crate，
 也不让 crate 去承载只在一个 api 域里存在的台账逻辑。
 
+### 刻意不做
+
+结构审查里逐条讨论过、结论是「不做」的几项，写在这里免得下次又提一遍：
+
+- **不引入 DI 容器**：装配点是 `bin/*.rs` 与 `guards/*`（作用域由类型强制），构造函数显式传参。
+  多一个容器只会把「谁依赖谁」从编译器挪到运行期。
+- **不给每个域造能力 crate**：crate 的门槛是「有跨域复用的领域逻辑或表所有权」，只有 HTTP + 台账的域
+  （`dict` / `console` / `exception` / `schedule`）留在 api 侧。判据见 `scripts/capabilities.ts` 的注释。
+- **不做通用 Repository trait**：各域的行操作签名不一样（`find_order_by_*`、`visible_models`、
+  `list_owned`……），抽成 trait 只会得到一堆 `where T: Row` 的空泛约束。
+- **不为「统一信封」牺牲流式响应**：SSE、附件、CSV/JSONL 导出、JSON-RPC、渠道 ack、302 各走各的形状，
+  排除清单与专用构造在 `src/interceptors/stream.rs`，理由见 [ADR](../../docs/decisions/response-shapes.md)。
+- **不手写状态字面量**：`PAID` / `RUNNING` / `PERSONAL` 这类值由拥有该表的层给出（`OrderStatus::Paid`、
+  `IndexState::Running`、`TenantType::as_str`），调用方不再抄字符串。
+
 ## 模块文档
 
 每个 `src/services/{name}/` 的职责、路由、数据表与错误码见其 README：
