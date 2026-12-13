@@ -62,11 +62,14 @@ export const CAPABILITIES: readonly Capability[] = [
     name: 'billing',
     title: '订阅与计费',
     owns: ['subscription', 'payment_order', 'billing_price'],
-    // 词汇与口径不依赖身份（身份由调用方解析成 Uuid 传进来）；模块都是私有的，只从根部再导出
+    // 词汇与口径不依赖身份（身份由调用方解析成 Uuid 传进来）；`persistence` 是行操作，
+    // 事务由调用方提供
     dependsOn: [],
-    publicModules: [],
-    absorbs: ['src/services/subscription', 'src/services/payment'],
-    status: 'migrating'
+    publicModules: ['persistence'],
+    // 口径与行操作都在本 crate；`src/services/{subscription,payment}` 只剩 HTTP 边界
+    // （路由、契约形状、渠道适配与验签），和每个 `services/<domain>` 一样长期存在
+    absorbs: [],
+    status: 'migrated'
   },
   {
     name: 'gateway',

@@ -21,10 +21,7 @@ use billing::{OrderStatus, order_no};
 use chrono::Utc;
 use entity::{payment_order, tenant};
 use identity::{TenantId, UserId};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
-};
+use sea_orm::{DatabaseTransaction, DbErr, EntityTrait};
 use uuid::Uuid;
 
 use crate::clients::redis::RedisPool;
@@ -263,18 +260,19 @@ impl PaymentService {
 
         let tenant_id = ctx.tenant_id().as_uuid();
         let user_id = ctx.principal().user_id().as_uuid();
-        close_stale(ctx.tx()).await?;
+        billing::persistence::close_stale_orders(ctx.tx(), Utc::now().fixed_offset())
+            .await
+            .map_err(db_err)?;
 
         // 不带 `tenantID` 条件：作用域（`app.tenant_id` + 行级策略）已经把可见行限定在本租户。
-        if let Some(existing) = payment_order::Entity::find()
-            .filter(payment_order::Column::UserId.eq(user_id))
-            .filter(payment_order::Column::Plan.eq(req.plan.as_str()))
-            .filter(payment_order::Column::Channel.eq(channel_code))
-            .filter(payment_order::Column::Status.eq(OrderStatus::Pending.as_str()))
-            .filter(payment_order::Column::ArchivedAt.is_null())
-            .one(ctx.tx())
-            .await
-            .map_err(db_err)?
+        if let Some(existing) = billing::persistence::find_reusable_pending(
+            ctx.tx(),
+            user_id,
+            req.plan.as_str(),
+            channel_code,
+        )
+        .await
+        .map_err(db_err)?
         {
             // 已有二维码直接复用；下单时上游抖动导致无凭证的订单则补一次
             if existing.code_url.is_some() {
@@ -284,30 +282,20 @@ impl PaymentService {
         }
 
         let now = Utc::now().fixed_offset();
-        let order = payment_order::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            order_no: Set(order_no(Utc::now())),
-            tenant_id: Set(tenant_id),
-            user_id: Set(user_id),
-            plan: Set(req.plan),
-            channel: Set(channel_code.to_string()),
-            amount: Set(spec.amount),
-            currency: Set(CURRENCY.to_string()),
-            status: Set(OrderStatus::Pending.as_str().to_string()),
-            duration_days: Set(spec.duration_days),
-            transaction_id: Set(None),
-            code_url: Set(None),
-            subscription_id: Set(None),
-            paid_at: Set(None),
-            expires_at: Set(billing::expiry(now, config.pay_order_ttl_secs() as i64)),
-            remark: Set(None),
-            archived_at: Set(None),
-            created_at: Set(now),
-            creator: Set(Some(user_id)),
-            updated_at: Set(now),
-            updater: Set(Some(user_id)),
-        }
-        .insert(ctx.tx())
+        let order = billing::persistence::insert_order(
+            ctx.tx(),
+            billing::NewOrder {
+                order_no: order_no(Utc::now()),
+                tenant_id,
+                user_id,
+                plan: req.plan,
+                channel: channel_code.to_string(),
+                amount: spec.amount,
+                currency: CURRENCY.to_string(),
+                duration_days: spec.duration_days,
+                expires_at: billing::expiry(now, config.pay_order_ttl_secs() as i64),
+            },
+        )
         .await
         .map_err(db_err)?;
 
@@ -326,7 +314,13 @@ impl PaymentService {
         ctx.require(READ_PAYMENT_ORDER)
             .map_err(|_| PaymentError::Forbidden)?;
 
-        Ok(to_r(load(ctx.tx(), order_no).await?, config))
+        Ok(to_r(
+            billing::persistence::find_order(ctx.tx(), order_no)
+                .await
+                .map_err(db_err)?
+                .ok_or(PaymentError::OrderNotFound)?,
+            config,
+        ))
     }
 
     /// 订单列表（按创建时间倒序）：设置页「订单历史」；顺带惰性关单，展示的状态不会过期。
@@ -341,15 +335,14 @@ impl PaymentService {
         ctx.require(READ_PAYMENT_ORDER)
             .map_err(|_| PaymentError::Forbidden)?;
 
-        close_stale(ctx.tx()).await?;
-
-        let orders = payment_order::Entity::find()
-            .filter(payment_order::Column::ArchivedAt.is_null())
-            .order_by_desc(payment_order::Column::CreatedAt)
-            .limit(limit.clamp(1, ORDER_LIST_MAX))
-            .all(ctx.tx())
+        billing::persistence::close_stale_orders(ctx.tx(), Utc::now().fixed_offset())
             .await
             .map_err(db_err)?;
+
+        let orders =
+            billing::persistence::list_recent_orders(ctx.tx(), limit.clamp(1, ORDER_LIST_MAX))
+                .await
+                .map_err(db_err)?;
         Ok(orders
             .into_iter()
             .map(|order| to_r(order, config))
@@ -375,7 +368,10 @@ impl PaymentService {
         ctx.require(READ_PAYMENT_ORDER)
             .map_err(|_| PaymentError::Forbidden)?;
 
-        let order = load(ctx.tx(), order_no).await?;
+        let order = billing::persistence::find_order(ctx.tx(), order_no)
+            .await
+            .map_err(db_err)?
+            .ok_or(PaymentError::OrderNotFound)?;
 
         if status_is(&order, OrderStatus::Paid) {
             if order.subscription_id.is_some() {
@@ -388,7 +384,9 @@ impl PaymentService {
             return Err(PaymentError::OrderClosed);
         }
         if billing::is_expired(order.expires_at, Utc::now().fixed_offset()) {
-            mark_closed(ctx.tx(), order, "超时未支付", None).await?;
+            billing::persistence::mark_closed(ctx.tx(), order, "超时未支付", None)
+                .await
+                .map_err(db_err)?;
             return Err(PaymentError::OrderExpired);
         }
         if order.code_url.is_none() {
@@ -400,12 +398,17 @@ impl PaymentService {
         ctx.renew(db).await.map_err(scope_err)?;
 
         let remote = channel::query(config, &channel_code, order_no).await?;
-        let order = load(ctx.tx(), order_no).await?;
+        let order = billing::persistence::find_order(ctx.tx(), order_no)
+            .await
+            .map_err(db_err)?
+            .ok_or(PaymentError::OrderNotFound)?;
         if remote.paid {
             return Self::settle(ctx.scope(), config, redis, order, remote.transaction_id).await;
         }
         if remote.closed {
-            mark_closed(ctx.tx(), order, "上游已关单", None).await?;
+            billing::persistence::mark_closed(ctx.tx(), order, "上游已关单", None)
+                .await
+                .map_err(db_err)?;
             return Err(PaymentError::OrderClosed);
         }
         Ok(to_r(order, config))
@@ -423,7 +426,10 @@ impl PaymentService {
         ctx.require(MANAGE_PAYMENT_ORDER)
             .map_err(|_| PaymentError::Forbidden)?;
 
-        let order = load(ctx.tx(), order_no).await?;
+        let order = billing::persistence::find_order(ctx.tx(), order_no)
+            .await
+            .map_err(db_err)?
+            .ok_or(PaymentError::OrderNotFound)?;
         if status_is(&order, OrderStatus::Paid) {
             return Err(PaymentError::BadParam(
                 "订单已支付，无法关闭；如需退款请走原渠道退款流程".to_string(),
@@ -435,7 +441,9 @@ impl PaymentService {
         let updater = ctx.principal().user_id().as_uuid();
 
         Ok(to_r(
-            mark_closed(ctx.tx(), order, "用户取消", Some(updater)).await?,
+            billing::persistence::mark_closed(ctx.tx(), order, "用户取消", Some(updater))
+                .await
+                .map_err(db_err)?,
             config,
         ))
     }
@@ -491,10 +499,7 @@ impl PaymentService {
         outcome: NotifyOutcome,
     ) -> Result<(), PaymentError> {
         let tx = scope.tx();
-        let order = payment_order::Entity::find()
-            .filter(payment_order::Column::OrderNo.eq(outcome.order_no.as_str()))
-            .filter(payment_order::Column::ArchivedAt.is_null())
-            .one(tx)
+        let order = billing::persistence::find_order(tx, outcome.order_no.as_str())
             .await
             .map_err(db_err)?
             .ok_or(PaymentError::OrderNotFound)?;
@@ -529,7 +534,9 @@ impl PaymentService {
                 order.amount, order.currency, outcome.amount, outcome.currency
             );
             tracing::error!(order_no = %order.order_no, remark = %remark, "payment amount mismatch");
-            set_remark(tx, &order, &remark).await?;
+            billing::persistence::set_remark(tx, order.id, &remark)
+                .await
+                .map_err(db_err)?;
             return Err(PaymentError::AmountMismatch);
         }
 
@@ -568,17 +575,22 @@ impl PaymentService {
 
         match channel::prepay(config, &order.channel, &input).await {
             Ok(code_url) => {
-                let now = Utc::now().fixed_offset();
-                let mut active: payment_order::ActiveModel = order.into();
-                active.code_url = Set(Some(code_url));
-                active.updated_at = Set(now);
-                let saved = active.update(ctx.tx()).await.map_err(db_err)?;
+                let saved = billing::persistence::save_code_url(ctx.tx(), order, code_url)
+                    .await
+                    .map_err(db_err)?;
                 Ok(to_r(saved, config))
             }
             Err(err) => {
                 let reason = err.to_string();
                 tracing::error!(order_no = %order.order_no, error = %reason, "prepay failed");
-                mark_closed(ctx.tx(), order, &format!("下单失败：{reason}"), None).await?;
+                billing::persistence::mark_closed(
+                    ctx.tx(),
+                    order,
+                    &format!("下单失败：{reason}"),
+                    None,
+                )
+                .await
+                .map_err(db_err)?;
                 // 关单备注必须留痕（否则用户看到的是一张永远不过期的待支付订单），
                 // 因此保留原错误的映射与文案，只额外声明「本段有写入要保留」。
                 Err(PaymentError::ClosedByFailure(Box::new(err.into())))
@@ -610,34 +622,15 @@ impl PaymentService {
         let order = if status_is(&order, OrderStatus::Paid) {
             order
         } else {
-            let result = payment_order::Entity::update_many()
-                .col_expr(
-                    payment_order::Column::Status,
-                    sea_orm::sea_query::Expr::value(OrderStatus::Paid.as_str()),
-                )
-                .col_expr(
-                    payment_order::Column::PaidAt,
-                    sea_orm::sea_query::Expr::value(now),
-                )
-                .col_expr(
-                    payment_order::Column::UpdatedAt,
-                    sea_orm::sea_query::Expr::value(now),
-                )
-                .filter(payment_order::Column::Id.eq(order.id))
-                .filter(
-                    payment_order::Column::Status
-                        .is_in(OrderStatus::SETTLEABLE.map(|status| status.as_str())),
-                )
-                .exec(tx)
+            let flipped = billing::persistence::flip_to_paid(tx, order.id, now)
                 .await
                 .map_err(db_err)?;
 
-            let latest = payment_order::Entity::find_by_id(order.id)
-                .one(tx)
+            let latest = billing::persistence::find_order_by_id(tx, order.id)
                 .await
                 .map_err(db_err)?
                 .ok_or(PaymentError::OrderNotFound)?;
-            if result.rows_affected == 0 && latest.subscription_id.is_some() {
+            if flipped == 0 && latest.subscription_id.is_some() {
                 return Ok(to_r(latest, config));
             }
             latest
@@ -698,28 +691,25 @@ impl PaymentService {
                 // 备注必须落库，所以返回「伴随写入」的错误，让持有者提交。
                 let remark = format!("已收款，开通订阅失败：{err}");
                 tracing::error!(order_no = %order.order_no, error = %remark, "activate failed");
-                set_remark(scope.tx(), &order, &remark).await?;
+                billing::persistence::set_remark(scope.tx(), order.id, &remark)
+                    .await
+                    .map_err(db_err)?;
                 return Err(PaymentError::ActivationFailed(err.to_string()));
             }
         };
 
         let late_payment = status_is(&order, OrderStatus::Closed);
-        let previous_remark = order.remark.clone();
         let now = Utc::now().fixed_offset();
-        let mut active: payment_order::ActiveModel = order.into();
-        let previous_transaction_id = active.transaction_id.take().flatten();
-        let previous_paid_at = active.paid_at.take().flatten();
-        active.status = Set(OrderStatus::Paid.as_str().to_string());
-        active.transaction_id = Set(transaction_id.or(previous_transaction_id));
-        active.subscription_id = Set(subscription_id);
-        active.remark = Set(if late_payment {
-            Some("迟到支付：订单已关闭后收到成功回调，已开通订阅".to_string())
-        } else {
-            previous_remark
-        });
-        active.paid_at = Set(previous_paid_at.or(Some(now)));
-        active.updated_at = Set(now);
-        let saved = active.update(scope.tx()).await.map_err(db_err)?;
+        let saved = billing::persistence::complete_activation(
+            scope.tx(),
+            order,
+            subscription_id,
+            transaction_id,
+            late_payment.then(|| "迟到支付：订单已关闭后收到成功回调，已开通订阅".to_string()),
+            now,
+        )
+        .await
+        .map_err(db_err)?;
 
         // 订阅变更后立刻失效档位缓存，避免「已付款但配额仍是免费档」的观感问题
         cache_invalidate(redis, saved.tenant_id).await;
@@ -737,84 +727,6 @@ fn subject_of(config: &Configure, order: &payment_order::Model) -> String {
         Some(days) => format!("Cogito {label} {days} 天"),
         None => format!("Cogito {label} 永久"),
     }
-}
-
-/// 按订单号取单：不带 `tenantID` 条件，租户隔离由作用域负责。
-async fn load(
-    tx: &DatabaseTransaction,
-    order_no: &str,
-) -> Result<payment_order::Model, PaymentError> {
-    payment_order::Entity::find()
-        .filter(payment_order::Column::OrderNo.eq(order_no))
-        .filter(payment_order::Column::ArchivedAt.is_null())
-        .one(tx)
-        .await
-        .map_err(db_err)?
-        .ok_or(PaymentError::OrderNotFound)
-}
-
-/// 惰性关单：关闭**本租户**所有已过期的待支付订单。
-async fn close_stale(tx: &DatabaseTransaction) -> Result<(), PaymentError> {
-    let now = Utc::now().fixed_offset();
-    payment_order::Entity::update_many()
-        .col_expr(
-            payment_order::Column::Status,
-            sea_orm::sea_query::Expr::value(OrderStatus::Closed.as_str()),
-        )
-        .col_expr(
-            payment_order::Column::Remark,
-            sea_orm::sea_query::Expr::value("超时未支付"),
-        )
-        .col_expr(
-            payment_order::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(now),
-        )
-        .filter(payment_order::Column::Status.eq(OrderStatus::Pending.as_str()))
-        .filter(payment_order::Column::ExpiresAt.lte(now))
-        .filter(payment_order::Column::ArchivedAt.is_null())
-        .exec(tx)
-        .await
-        .map_err(db_err)?;
-    Ok(())
-}
-
-async fn mark_closed(
-    tx: &DatabaseTransaction,
-    order: payment_order::Model,
-    remark: &str,
-    updater: Option<Uuid>,
-) -> Result<payment_order::Model, PaymentError> {
-    let now = Utc::now().fixed_offset();
-    let mut active: payment_order::ActiveModel = order.into();
-    active.status = Set(OrderStatus::Closed.as_str().to_string());
-    active.remark = Set(Some(remark.to_string()));
-    active.updated_at = Set(now);
-    if updater.is_some() {
-        active.updater = Set(updater);
-    }
-    active.update(tx).await.map_err(db_err)
-}
-
-/// 只写备注，不改状态（用于「已收款但开通失败」「金额不符」这类待人工核对的情况）。
-async fn set_remark(
-    tx: &DatabaseTransaction,
-    order: &payment_order::Model,
-    remark: &str,
-) -> Result<(), PaymentError> {
-    payment_order::Entity::update_many()
-        .col_expr(
-            payment_order::Column::Remark,
-            sea_orm::sea_query::Expr::value(remark),
-        )
-        .col_expr(
-            payment_order::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()),
-        )
-        .filter(payment_order::Column::Id.eq(order.id))
-        .exec(tx)
-        .await
-        .map_err(db_err)?;
-    Ok(())
 }
 
 fn to_r(order: payment_order::Model, config: &Configure) -> OrderR {

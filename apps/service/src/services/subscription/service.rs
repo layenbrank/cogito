@@ -13,15 +13,11 @@
 //! 查完即回滚归还连接，绝不跨外部调用持有。
 
 use authz::{Action, Permission, Resource};
-use billing::{Retirement, SubscriptionStatus, retirement};
 use chrono::{DateTime, FixedOffset, TimeZone, Utc};
 use entity::{subscription, tenant};
 use fred::interfaces::KeysInterface;
 use identity::{TenantId, UserId};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, Set,
-};
+use sea_orm::{DatabaseTransaction, DbErr, EntityTrait};
 use uuid::Uuid;
 
 use crate::clients::redis::RedisPool;
@@ -205,38 +201,20 @@ impl SubscriptionService {
         }
 
         // 读旧订阅与写新订阅在同一事务内，避免并发开通各自读到「无生效订阅」后双开
-        for old in active_rows(tx).await.map_err(db_err)? {
-            // 已过期的按 EXPIRED 归档；未结束的统一截断到当前时间（新订阅即刻接管）。
-            // 两种收尾的判定与 `in_effect` 同源，不会出现「标了 CANCELED 却已失效」的行。
-            let previous_expiry = old.expires_at;
-            let mut active: subscription::ActiveModel = old.into();
-            match retirement(previous_expiry, now) {
-                Retirement::Expired => {
-                    active.status = Set(SubscriptionStatus::Expired.as_str().to_string());
-                }
-                Retirement::Truncated => {
-                    active.status = Set(SubscriptionStatus::Canceled.as_str().to_string());
-                    active.expires_at = Set(Some(now));
-                }
-            }
-            active.updated_at = Set(now);
-            active.updater = Set(Some(actor.as_uuid()));
-            active.update(tx).await.map_err(db_err)?;
-        }
+        // 旧订阅让位：已过期的按 EXPIRED 归档、未结束的截断（判定与 `in_effect` 同源）
+        billing::persistence::retire_active(tx, now, actor.as_uuid())
+            .await
+            .map_err(db_err)?;
 
-        let model = subscription::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant_id.as_uuid()),
-            plan: Set(req.plan),
-            status: Set(SubscriptionStatus::Active.as_str().to_string()),
-            expires_at: Set(expires_at),
-            archived_at: Set(None),
-            created_at: Set(now),
-            creator: Set(Some(actor.as_uuid())),
-            updated_at: Set(now),
-            updater: Set(Some(actor.as_uuid())),
-        }
-        .insert(tx)
+        let model = billing::persistence::insert_subscription(
+            tx,
+            billing::NewSubscription {
+                tenant_id: tenant_id.as_uuid(),
+                plan: req.plan,
+                expires_at,
+            },
+            actor.as_uuid(),
+        )
         .await
         .map_err(|err| {
             if is_unique_violation(&err) {
@@ -262,11 +240,11 @@ impl SubscriptionService {
         ctx.require(READ_SUBSCRIPTION)?;
 
         let tx = ctx.tx();
-        expire_stale(tx).await.map_err(err_db)?;
+        billing::persistence::expire_stale(tx, Utc::now().fixed_offset())
+            .await
+            .map_err(err_db)?;
 
-        let rows = subscription::Entity::find()
-            .order_by_desc(subscription::Column::CreatedAt)
-            .all(tx)
+        let rows = billing::persistence::list_history(tx)
             .await
             .map_err(err_db)?;
 
@@ -285,21 +263,20 @@ impl SubscriptionService {
         ctx.require(MANAGE_SUBSCRIPTION)?;
 
         let tx = ctx.tx();
-        let model = subscription::Entity::find_by_id(subscription_id)
-            .one(tx)
+        let model = billing::persistence::find_subscription(tx, subscription_id)
             .await
             .map_err(err_db)?
             .ok_or(SubscriptionError::NotFound)
             .map_err(Exception::from)?;
 
-        let now = Utc::now().fixed_offset();
-        let expires_at = billing::cancel_expiry(model.expires_at, now);
-        let mut active: subscription::ActiveModel = model.into();
-        active.status = Set(SubscriptionStatus::Canceled.as_str().to_string());
-        active.expires_at = Set(Some(expires_at));
-        active.updated_at = Set(now);
-        active.updater = Set(Some(ctx.principal().user_id().as_uuid()));
-        active.update(tx).await.map_err(err_db)?;
+        billing::persistence::cancel_subscription(
+            tx,
+            model,
+            Utc::now().fixed_offset(),
+            ctx.principal().user_id().as_uuid(),
+        )
+        .await
+        .map_err(err_db)?;
 
         cache_invalidate(redis, ctx.tenant_id().as_uuid()).await;
         Ok(())
@@ -383,7 +360,7 @@ impl SubscriptionService {
     ) -> Result<Option<ActiveSubscription>, DbErr> {
         let now = Utc::now().fixed_offset();
 
-        active_rows(tx).await.map(|rows| {
+        billing::persistence::list_active(tx).await.map(|rows| {
             rows.into_iter()
                 .find(|row| in_effect(row, now))
                 .map(|row| ActiveSubscription {
@@ -516,40 +493,14 @@ pub async fn cache_invalidate(redis: &RedisPool, tenant_id: Uuid) {
     }
 }
 
-/// 本作用域内状态为 ACTIVE 的订阅（未按时间过滤），按创建时间倒序。
-///
-/// 不带 `tenantID` 条件：作用域（`app.tenant_id` + 行级策略）已经把可见行限定在当前租户。
-async fn active_rows(tx: &DatabaseTransaction) -> Result<Vec<subscription::Model>, DbErr> {
-    subscription::Entity::find()
-        .filter(subscription::Column::Status.eq(SubscriptionStatus::Active.as_str()))
-        .filter(subscription::Column::ArchivedAt.is_null())
-        .order_by_desc(subscription::Column::CreatedAt)
-        .all(tx)
-        .await
-}
-
 /// 实查当前生效档位（走 DB，不带缓存）。
 async fn query_active_plan(tx: &DatabaseTransaction) -> Result<Option<String>, DbErr> {
     let now = Utc::now().fixed_offset();
-    let rows = active_rows(tx).await?;
+    let rows = billing::persistence::list_active(tx).await?;
     Ok(rows
         .into_iter()
         .find(|row| in_effect(row, now))
         .map(|row| row.plan))
-}
-
-/// 惰性把已过 `expiresAt` 的 ACTIVE 订阅标记为 EXPIRED。
-async fn expire_stale(tx: &DatabaseTransaction) -> Result<(), DbErr> {
-    let now = Utc::now().fixed_offset();
-    for row in active_rows(tx).await? {
-        if retirement(row.expires_at, now) == Retirement::Expired {
-            let mut active: subscription::ActiveModel = row.into();
-            active.status = Set(SubscriptionStatus::Expired.as_str().to_string());
-            active.updated_at = Set(now);
-            active.update(tx).await?;
-        }
-    }
-    Ok(())
 }
 
 /// 是否仍有效：判定在 [`billing::in_effect`]（到点即失效，永久订阅恒有效）。

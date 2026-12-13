@@ -892,6 +892,8 @@ name = "billing"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "entity",
+ "sea-orm",
  "thiserror 2.0.20",
  "uuid",
 ]

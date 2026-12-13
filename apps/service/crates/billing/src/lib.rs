@@ -29,6 +29,7 @@
 
 mod money;
 mod order;
+pub mod persistence;
 mod plan;
 mod price;
 mod report;
@@ -38,6 +39,7 @@ pub use money::{MoneyError, amount_cents};
 pub use order::{
     Charge, ORDER_NO_RANDOM_LEN, OrderStatus, charge_matches, expiry, is_expired, order_no,
 };
+pub use persistence::{NewOrder, NewSubscription};
 pub use plan::{NotSellable, self_service_allowed, sellability};
 pub use price::{PriceDraft, PriceError, Window};
 pub use report::{

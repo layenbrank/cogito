@@ -37,6 +37,10 @@
 - **对账**：[`reconcile`] 把「用量折算金额」与「订单实收」放到一起，输出每租户合计、每型号明细
   与异常清单（`UNPRICED_USAGE` / `CURRENCY_MISMATCH` / `USAGE_WITHOUT_ORDER` /
   `ORDER_WITHOUT_USAGE` / `PAID_NOT_ACTIVATED` / `REMARKED`）。
+- **行操作**（`persistence` 模块）：`payment_order` / `subscription` 的读写。事务**一律由调用方提供**
+  （两张表都有行级策略，作用域是请求概念）。可复用的待支付订单、惰性关单、条件翻转成 `PAID`
+  （并发回调幂等的基础）、核销收尾、旧订阅让位与惰性到期清理都在这里，规则仍来自
+  `order` / `subscription`。
 
 两条边界**故意方向相反**，不要「顺手统一」：订阅到期用 `expiresAt > now` 才算有效（到点即失效），
 订单超时用 `expiresAt <= now` 即算过期（到点即过期）。理由见 `subscription.rs` 模块注释。
@@ -49,6 +53,8 @@ JOIN 条件里（`modelID` 相等 + `createdAt` 落在窗口内 + 租户专属�
 ## 边界约束
 
 - 不依赖 HTTP 框架；不依赖 `cogito`（R1）。
+- `money` / `price` / `report` / `order` / `subscription` / `plan` **不碰数据库**；
+  `persistence` 是唯一的行操作模块，且从不自己开事务。
 - 金额一律使用最小货币单位的整数，禁止浮点。
 - 不 JOIN 其他 crate 的表：需要身份或用量信息时，通过调用方传入的参数或 `audit` 事件获得。
 - 权限判断调用 `authz`（R3）。
@@ -59,6 +65,6 @@ JOIN 条件里（`modelID` 相等 + `createdAt` 落在窗口内 + 租户专属�
 
 - 已迁入（P7e）：`billing_price` 价目表、金额折算与用量/订单对账（迁移 + entity + 平台面端点）。
 - 已迁入（B6a）：订单词汇与状态机（`order`）、订阅生命周期（`subscription`）、档位可售性（`plan`）。
-- 待迁入（B6b）：`payment_order` / `subscription` 的读写（带作用域事务由调用方提供），
-  渠道适配（`services/payment/channel`）留在 api 侧 —— 它是出站 HTTP + 验签，不是账务口径。
-  迁完后 `src/services/{subscription,payment}` 只剩 HTTP 边界。
+- 已迁入（B6b）：`payment_order` / `subscription` 的行操作（`persistence`，事务由调用方提供）。
+- **已迁完**（P3b）：`src/services/{subscription,payment}` 只剩 HTTP 边界 —— 路由、契约形状、
+  渠道适配（`channel`：出站 HTTP + 验签，不是账务口径）。

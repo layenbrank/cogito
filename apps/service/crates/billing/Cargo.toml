@@ -5,8 +5,11 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-# 只依赖「类型化原语」：本 crate 是纯算账逻辑（无数据库、无 HTTP、无序列化），
-# 因此 SQL 与协议留在 service 层，这里只保证口径本身能被单测钉死。
+# 口径（money / price / report / order / subscription / plan）是纯算账逻辑：无数据库、无 HTTP，
+# 只保证规则本身能被单测钉死。`persistence` 是唯一的例外——它持有 `payment_order` / `subscription`
+# 的行操作，但事务一律由调用方提供（作用域是请求概念，不在 crate 里）。
 chrono    = { workspace = true }
+entity    = { workspace = true } # payment_order / subscription 行
+sea-orm   = { workspace = true } # 行读写（事务由调用方提供）
 thiserror = { workspace = true }
 uuid      = { workspace = true }
