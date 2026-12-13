@@ -20,6 +20,9 @@
  * 纯函数：不碰会话状态，只读「这一轮有没有被取消 / 有没有被重置」两个标记。
  */
 
+import { FAILURE_COPY, isRunFailureCode } from '@cogito/agent-protocol/failure'
+import type { RunFailureCode } from '@cogito/agent-protocol/failure'
+
 interface CancellableRun {
   prompt: { cancelled: boolean }
 }
@@ -42,42 +45,14 @@ const RESET_ERROR_PATTERNS: readonly RegExp[] = [
 ]
 
 /**
- * agentd 在 `status` 事件（`phase: 'settled'`）里带的归因词表，与 agentd 的
- * `src/error-kind.ts` 是同一套。改一边就得改另一边，否则 UI 上的说法会跟日志里的
- * `run.failed` 对不上，排查时反而更乱。
+ * 归因词表与文案的唯一实现在 `@cogito/agent-protocol/failure`。
+ *
+ * 这里不再抄一份：client 与浏览器扩展都要给出同一套说法，抄两份必然漂移，
+ * 表现就是「同一个故障，桌面端说重发即可、扩展说 Failed to fetch」。
  */
-type RunFailureKind =
-  | 'cancelled'
-  | 'timeout'
-  | 'connection'
-  | 'permission'
-  | 'provider'
-  | 'tool'
-  | 'unknown'
+type RunFailureKind = RunFailureCode
 
-/** 失败归因的人话：先说「哪一层坏了」，再说下一步做什么 */
-const RUN_FAILURE_KIND_COPY: Record<RunFailureKind, { label: string; hint: string }> = {
-  cancelled: { label: '已取消', hint: '这一轮是主动停下的，不算失败。' },
-  timeout: {
-    label: '空闲超时',
-    hint: '这一轮很久没有任何事件，已停掉；会长跑的任务可以把步骤拆小后重发。'
-  },
-  connection: { label: '连接中断', hint: '与 goose 的连接断了，工具可能没跑完；重新发送即可继续。' },
-  permission: { label: '授权拒绝', hint: '被权限闸门拦下，工具没有真正执行。' },
-  provider: {
-    label: '模型 / 网关',
-    hint: '模型或网关返回了错误（provider 未配置、配额、上下文超限等），不是工具的问题。'
-  },
-  tool: {
-    label: '工具执行',
-    hint: '工具自己报错了；展开那张失败的工具卡，必要时用同样参数重跑复现。'
-  },
-  unknown: { label: '未分类', hint: '日志里 `run.failed` 那一行有原始错误。' }
-}
-
-function isRunFailureKind(value: unknown): value is RunFailureKind {
-  return typeof value === 'string' && Object.hasOwn(RUN_FAILURE_KIND_COPY, value)
-}
+const isRunFailureKind = isRunFailureCode
 
 /**
  * 把「失败的哪一层」拼到消息前面：`模型 / 网关：Upstream 429 rate limit exceeded`。
@@ -86,7 +61,7 @@ function isRunFailureKind(value: unknown): value is RunFailureKind {
 function annotateRunFailure(message: string, kind: unknown): string {
   const text = message.trim()
   if (!isRunFailureKind(kind) || kind === 'unknown') return text || '这一轮失败了'
-  const copy = RUN_FAILURE_KIND_COPY[kind]
+  const copy = FAILURE_COPY[kind]
   return text ? `${copy.label}：${text}` : `${copy.label}：${copy.hint}`
 }
 
