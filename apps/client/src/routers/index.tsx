@@ -1,3 +1,15 @@
+/**
+ * 路由表与 `router` 单例。
+ *
+ * 同一个模块在两边被用到，这是**故意**的：
+ * - `App.tsx` **静态**引入 `router`（`RouterProvider` 首帧就要它，不能异步）；
+ * - `features/**` 里 5 处（command-bar / magnetic-tile / agent 的跳转与交接）**动态**引入，
+ *   为的是打断 `routers → views → features → routers` 的环。
+ *
+ * 因此 Vite/rolldown 构建会报一条 `INEFFECTIVE_DYNAMIC_IMPORT`——「动态化不了」在这里是
+ * 预期结果（我们从没想让这个模块被拆出去），不是待修的坏味道。反过来把 5 处改成静态引入
+ * 才会真的闭出环。
+ */
 import { lazy } from 'react'
 import { Navigate, createBrowserRouter, useLocation, type RouteObject } from 'react-router-dom'
 import { AppHost } from '@/features/magnetic-tile/host'

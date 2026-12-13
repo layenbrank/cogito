@@ -10,7 +10,7 @@ import { Badge } from '../components/badge'
 import type { ComponentProps } from 'react'
 import { memo } from 'react'
 
-import { CodeBlock } from './code-block'
+import { CodeBlockLazy as CodeBlock } from './code-block.lazy'
 
 export type AgentProps = ComponentProps<'div'>
 

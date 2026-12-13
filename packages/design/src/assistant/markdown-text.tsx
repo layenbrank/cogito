@@ -8,20 +8,15 @@ import {
   unstable_memoizeMarkdownComponents as memoizeMarkdownComponents,
   useIsMarkdownCodeBlock
 } from '@assistant-ui/react-markdown'
-import { type FC, lazy, memo, Suspense, useMemo, useRef } from 'react'
+import { type FC, memo, useMemo, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 import { cn } from 'cn'
 import { useCopyToClipboard } from '../hooks/use-copy-to-clipboard'
+import { CodeBlockLazy } from './code-block.lazy'
 import { useAssistantLabels } from './labels'
 import { TooltipIconButton } from './tooltip-icon-button'
-
-const LazyCodeBlock = lazy(function () {
-  return import('./code-block').then(function (module) {
-    return { default: module.CodeBlock }
-  })
-})
 
 const PRE_CLASS =
   'aui-md-pre border-border/60 bg-card max-h-[min(36vh,20rem)] overflow-auto overscroll-y-contain rounded-t-none rounded-b-xl border border-t-0 p-3.5 font-mono text-sm leading-relaxed shadow-xs'
@@ -273,19 +268,12 @@ const defaultComponents = memoizeMarkdownComponents({
       )
     }
     return (
-      <Suspense
-        fallback={
-          <Pre className={PRE_CLASS}>
-            <Code>{code}</Code>
-          </Pre>
-        }>
-        <LazyCodeBlock
-          code={code}
-          language={language || 'text'}
-          showHeader={false}
-          className="aui-md-pre my-0 rounded-t-none rounded-b-xl border-t-0"
-        />
-      </Suspense>
+      <CodeBlockLazy
+        code={code}
+        language={language || 'text'}
+        showHeader={false}
+        className="aui-md-pre my-0 rounded-t-none rounded-b-xl border-t-0"
+      />
     )
   },
   pre: ({ className, ...props }) => (

@@ -18,7 +18,7 @@ import { isValidElement, useCallback, useEffect, useRef, useState } from 'react'
 import { Badge } from '../components/badge'
 import { Button } from '../components/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/collapsible'
-import { CodeBlock } from './code-block'
+import { CodeBlockLazy as CodeBlock } from './code-block.lazy'
 import type { ToolCallState } from './tool-call-state'
 
 export type ToolProps = ComponentProps<typeof Collapsible>
