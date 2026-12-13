@@ -19,9 +19,9 @@
 use authz::{Action, Permission, Resource};
 use billing::{OrderStatus, order_no};
 use chrono::Utc;
-use entity::{payment_order, tenant};
+use entity::payment_order;
 use identity::{TenantId, UserId};
-use sea_orm::{DatabaseTransaction, DbErr, EntityTrait};
+use sea_orm::{DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
 use crate::clients::redis::RedisPool;
@@ -38,7 +38,6 @@ use crate::services::subscription::schema::SubscribeP;
 use crate::services::subscription::service::{
     READ_SUBSCRIPTION, SubscriptionError, SubscriptionService, active_plan_in, cache_invalidate,
 };
-use crate::services::tenant::schema::TenantType;
 use crate::utils::code::{auth as auth_codes, business, request, resource};
 
 /// 平台结算币种（微信、支付宝当前仅支持人民币）。
@@ -757,15 +756,13 @@ async fn require_personal(
     tx: &DatabaseTransaction,
     tenant_id: TenantId,
 ) -> Result<(), PaymentError> {
-    let tenant = tenant::Entity::find_by_id(tenant_id.as_uuid())
-        .one(tx)
+    match identity::tenant::is_personal(tx, tenant_id)
         .await
-        .map_err(db_err)?
-        .ok_or(PaymentError::TenantNotFound)?;
-    if TenantType::is_personal(&tenant.tenant_type) {
-        Ok(())
-    } else {
-        Err(PaymentError::NotPersonal)
+        .map_err(|err| db_err(err.into_db()))?
+    {
+        None => Err(PaymentError::TenantNotFound),
+        Some(false) => Err(PaymentError::NotPersonal),
+        Some(true) => Ok(()),
     }
 }
 

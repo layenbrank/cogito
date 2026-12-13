@@ -565,19 +565,7 @@ pub async fn admin_tasks(
     status: Option<&str>,
     tenant_id: Option<Uuid>,
 ) -> Result<Vec<TaskR>, AgentError> {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-
-    let mut query = agent_task::Entity::find();
-    if let Some(status) = status.filter(|value| !value.is_empty()) {
-        query = query.filter(agent_task::Column::Status.eq(status));
-    }
-    if let Some(tenant_id) = tenant_id {
-        query = query.filter(agent_task::Column::TenantId.eq(tenant_id));
-    }
-    let rows = query
-        .order_by_desc(agent_task::Column::CreatedAt)
-        .limit(100)
-        .all(scope.tx())
+    let rows = agent::persistence::recent(scope.tx(), status, tenant_id, 100)
         .await
         .map_err(|err| AgentError::Database(err.to_string()))?;
     Ok(rows.iter().map(|row| render(row, None)).collect())

@@ -14,10 +14,10 @@
 
 use authz::{Action, Permission, Resource};
 use chrono::{DateTime, FixedOffset, TimeZone, Utc};
-use entity::{subscription, tenant};
+use entity::subscription;
 use fred::interfaces::KeysInterface;
 use identity::{TenantId, UserId};
-use sea_orm::{DatabaseTransaction, DbErr, EntityTrait};
+use sea_orm::{DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
 use crate::clients::redis::RedisPool;
@@ -26,7 +26,6 @@ use crate::databases::database::Storage;
 use crate::filters::exception::Exception;
 use crate::guards::tenant::{TenantCtx, TenantScope};
 use crate::services::subscription::schema::{QuotaR, SubscribeP, SubscriptionR};
-use crate::services::tenant::schema::TenantType;
 use crate::utils::code::{business, request, resource};
 use crate::utils::db::is_unique_violation;
 
@@ -172,13 +171,13 @@ impl SubscriptionService {
         let tenant_id = scope.tenant_id();
         let tx = scope.tx();
 
-        let tenant = tenant::Entity::find_by_id(tenant_id.as_uuid())
-            .one(tx)
+        match identity::tenant::is_personal(tx, tenant_id)
             .await
-            .map_err(db_err)?
-            .ok_or(SubscriptionError::TenantNotFound)?;
-        if !TenantType::is_personal(&tenant.tenant_type) {
-            return Err(SubscriptionError::NotPersonal);
+            .map_err(|err| db_err(err.into_db()))?
+        {
+            None => return Err(SubscriptionError::TenantNotFound),
+            Some(false) => return Err(SubscriptionError::NotPersonal),
+            Some(true) => {}
         }
 
         // 档位必须在配置里有配额，避免写入无法计费的档位名。
@@ -295,12 +294,16 @@ impl SubscriptionService {
 
         let tx = ctx.tx();
         let tenant_id = ctx.tenant_id();
-        let member = tenant::Entity::find_by_id(tenant_id.as_uuid())
-            .one(tx)
+        match identity::tenant::is_personal(tx, tenant_id)
             .await
-            .map_err(err_db)?
-            .ok_or(SubscriptionError::TenantNotFound)
-            .map_err(Exception::from)?;
+            .map_err(|err| err_db(err.into_db()))?
+        {
+            None => {
+                return Err(Exception::from(SubscriptionError::TenantNotFound));
+            }
+            Some(false) => return Err(Exception::from(SubscriptionError::NotPersonal)),
+            Some(true) => {}
+        }
         let info = quota_in(tx, config, redis, tenant_id)
             .await
             .map_err(err_db)?
@@ -308,7 +311,7 @@ impl SubscriptionService {
 
         Ok(QuotaR {
             tenant_id: tenant_id.to_string(),
-            tenant_type: member.tenant_type,
+            tenant_type: identity::tenant::TenantType::Personal.as_str().to_string(),
             source: info.source.as_str().to_string(),
             plan: info.plan,
             daily_token_quota: info.limit,
@@ -394,14 +397,12 @@ pub(crate) async fn quota_in(
     redis: &RedisPool,
     tenant_id: TenantId,
 ) -> Result<Option<QuotaInfo>, DbErr> {
-    let Some(tenant) = tenant::Entity::find_by_id(tenant_id.as_uuid())
-        .one(tx)
-        .await?
-    else {
-        return Ok(None);
-    };
-    if !TenantType::is_personal(&tenant.tenant_type) {
-        return Ok(None);
+    match identity::tenant::is_personal(tx, tenant_id)
+        .await
+        .map_err(identity::PersistError::into_db)?
+    {
+        Some(true) => {}
+        _ => return Ok(None),
     }
 
     Ok(Some(match active_plan_in(tx, redis, tenant_id).await? {

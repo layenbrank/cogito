@@ -4,7 +4,7 @@ use fred::interfaces::KeysInterface;
 use fred::prelude::*;
 use identity::{PlatformRole, TenantId};
 use reqwest::Client;
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, EntityTrait, Set};
+use sea_orm::DatabaseTransaction;
 use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
@@ -124,10 +124,7 @@ impl SsoService {
     // 领域函数只拿到已经带特权的连接。
 
     pub async fn list_connections(scope: &PlatformScope) -> Result<Vec<SsoConnectionR>, SsoError> {
-        let rows = sso_connection::Entity::find()
-            .all(scope.tx())
-            .await
-            .map_err(db_err)?;
+        let rows = identity::sso::list(scope.tx()).await.map_err(persist_err)?;
         Ok(rows.into_iter().map(connection_to_r).collect())
     }
 
@@ -140,26 +137,21 @@ impl SsoService {
         let tenant_id = Uuid::parse_str(&req.tenant_id)
             .map_err(|_| SsoError::BadParam("tenantID 无效".to_string()))?;
         let client_secret_enc = encrypt_secret(config, req.client_secret.as_deref())?;
-        let now = Utc::now().fixed_offset();
-        let model = sso_connection::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant_id),
-            provider: Set(req.provider),
-            issuer: Set(req.issuer.trim_end_matches('/').to_string()),
-            client_id: Set(req.client_id),
-            client_secret_enc: Set(client_secret_enc),
-            redirect_uri: Set(req.redirect_uri),
-            status: Set(parse_status(req.status.as_deref())?),
-            archived_at: Set(None),
-            created_at: Set(now),
-            creator: Set(Some(actor)),
-            updated_at: Set(now),
-            updater: Set(Some(actor)),
-            expires_at: Set(None),
-        }
-        .insert(scope.tx())
+        let model = identity::sso::insert(
+            scope.tx(),
+            identity::sso::NewConnection {
+                tenant_id,
+                provider: req.provider,
+                issuer: req.issuer.trim_end_matches('/').to_string(),
+                client_id: req.client_id,
+                client_secret_enc,
+                redirect_uri: req.redirect_uri,
+                status: parse_status(req.status.as_deref())?,
+            },
+            actor,
+        )
         .await
-        .map_err(db_err)?;
+        .map_err(persist_err)?;
         Ok(connection_to_r(model))
     }
 
@@ -170,43 +162,44 @@ impl SsoService {
         id: Uuid,
         req: SsoConnectionUpdateP,
     ) -> Result<SsoConnectionR, SsoError> {
-        let model = sso_connection::Entity::find_by_id(id)
-            .one(scope.tx())
+        let model = identity::sso::find(scope.tx(), id)
             .await
-            .map_err(db_err)?
+            .map_err(persist_err)?
             .ok_or(SsoError::NotFound)?;
 
-        let mut active: sso_connection::ActiveModel = model.into();
-        if let Some(provider) = req.provider {
-            active.provider = Set(provider);
-        }
-        if let Some(issuer) = req.issuer {
-            active.issuer = Set(issuer.trim_end_matches('/').to_string());
-        }
-        if let Some(client_id) = req.client_id {
-            active.client_id = Set(client_id);
-        }
-        if let Some(secret) = req.client_secret {
-            active.client_secret_enc = Set(encrypt_secret(config, Some(&secret))?);
-        }
-        if let Some(redirect_uri) = req.redirect_uri {
-            active.redirect_uri = Set(redirect_uri);
-        }
-        if let Some(status) = req.status {
-            active.status = Set(parse_status(Some(&status))?);
-        }
-        active.updated_at = Set(Utc::now().fixed_offset());
-        active.updater = Set(Some(actor));
-
-        let updated = active.update(scope.tx()).await.map_err(db_err)?;
+        let client_secret_enc = match req.client_secret {
+            Some(secret) => Some(encrypt_secret(config, Some(&secret))?),
+            None => None,
+        };
+        let status = match req.status {
+            Some(status) => Some(parse_status(Some(&status))?),
+            None => None,
+        };
+        let updated = identity::sso::save(
+            scope.tx(),
+            model,
+            identity::sso::ConnectionPatch {
+                provider: req.provider,
+                issuer: req
+                    .issuer
+                    .map(|issuer| issuer.trim_end_matches('/').to_string()),
+                client_id: req.client_id,
+                client_secret_enc,
+                redirect_uri: req.redirect_uri,
+                status,
+            },
+            actor,
+            Utc::now().fixed_offset(),
+        )
+        .await
+        .map_err(persist_err)?;
         Ok(connection_to_r(updated))
     }
 
     pub async fn delete_connection(scope: &PlatformScope, id: Uuid) -> Result<(), SsoError> {
-        sso_connection::Entity::delete_by_id(id)
-            .exec(scope.tx())
+        identity::sso::delete(scope.tx(), id)
             .await
-            .map_err(db_err)?;
+            .map_err(persist_err)?;
         Ok(())
     }
 
@@ -358,10 +351,9 @@ async fn load_connection_in(
     tx: &DatabaseTransaction,
     id: Uuid,
 ) -> Result<sso_connection::Model, SsoError> {
-    let conn = sso_connection::Entity::find_by_id(id)
-        .one(tx)
+    let conn = identity::sso::find(tx, id)
         .await
-        .map_err(db_err)?
+        .map_err(persist_err)?
         .ok_or(SsoError::NotFound)?;
     if conn.status != "ACTIVE" {
         return Err(SsoError::NotFound);

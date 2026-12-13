@@ -45,7 +45,7 @@ export const CAPABILITIES: readonly Capability[] = [
       'dict_tenant_item'
     ],
     dependsOn: [],
-    publicModules: ['account', 'persistence', 'tenant'],
+    publicModules: ['account', 'persistence', 'sso', 'tenant'],
     absorbs: ['src/services/auth', 'src/services/user', 'src/services/tenant', 'src/services/sso'],
     status: 'migrating'
   },

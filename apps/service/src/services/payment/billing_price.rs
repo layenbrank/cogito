@@ -15,7 +15,7 @@
 
 use billing::{PriceDraft, PriceError as DraftError, Window};
 use chrono::{DateTime, Utc};
-use entity::{billing_price, gateway_model};
+use entity::billing_price;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
@@ -343,11 +343,9 @@ fn stored_window(row: &billing_price::Model) -> Option<Window> {
 
 /// 型号名的快照源：优先目录里的展示名（`label`），回落技术名（`name`）。
 async fn model_name(scope: &PlatformScope, model_id: Uuid) -> Result<String, PriceError> {
-    let row = gateway_model::Entity::find_by_id(model_id)
-        .filter(gateway_model::Column::ArchivedAt.is_null())
-        .one(scope.tx())
+    let row = gateway::lookup::find_model_by_id(scope.tx(), model_id)
         .await
-        .map_err(db_err)?
+        .map_err(|err| PriceError::Db(err.to_string()))?
         .ok_or_else(|| PriceError::BadParam("modelID 指向的模型不存在或已下线".to_string()))?;
     Ok(if row.label.trim().is_empty() {
         row.name

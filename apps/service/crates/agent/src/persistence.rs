@@ -7,7 +7,7 @@ use chrono::Utc;
 use entity::{agent_approval, agent_task};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
-    QueryFilter, QuerySelect, Set,
+    QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -56,6 +56,30 @@ pub async fn count_running<C: ConnectionTrait>(conn: &C) -> Result<u64, Error> {
     Ok(agent_task::Entity::find()
         .filter(agent_task::Column::Status.eq(TaskState::Running.as_str()))
         .count(conn)
+        .await?)
+}
+
+/// 平台运维：跨租户列出最近 `limit` 行（可按状态 / 租户过滤，不询问编排进度）。
+///
+/// # Errors
+/// 数据库读取失败。
+pub async fn recent<C: ConnectionTrait>(
+    conn: &C,
+    status: Option<&str>,
+    tenant_id: Option<Uuid>,
+    limit: u64,
+) -> Result<Vec<agent_task::Model>, Error> {
+    let mut query = agent_task::Entity::find();
+    if let Some(status) = status.filter(|value| !value.is_empty()) {
+        query = query.filter(agent_task::Column::Status.eq(status));
+    }
+    if let Some(tenant_id) = tenant_id {
+        query = query.filter(agent_task::Column::TenantId.eq(tenant_id));
+    }
+    Ok(query
+        .order_by_desc(agent_task::Column::CreatedAt)
+        .limit(limit)
+        .all(conn)
         .await?)
 }
 

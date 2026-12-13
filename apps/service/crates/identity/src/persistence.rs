@@ -34,6 +34,20 @@ pub enum PersistError {
     },
 }
 
+impl PersistError {
+    /// 降级成 [`DbErr`]：给只关心「库坏了没有」的调用方（例如读失败即回退默认值的路径）用。
+    ///
+    /// 形态语义会退化（`Missing` / `UnknownLiteral` 都变成 `Custom`），所以只该在
+    /// 「本来就要把错误折进 500」的地方调用；需要区分的调用方请继续用 [`PersistError`]。
+    #[must_use]
+    pub fn into_db(self) -> DbErr {
+        match self {
+            Self::Db(err) => err,
+            other => DbErr::Custom(other.to_string()),
+        }
+    }
+}
+
 /// 按账号标识读取账号；账号不存在返回 `None`。
 ///
 /// `auth` 表不受 RLS 约束（账号是全局身份），因此调用方无需租户作用域。

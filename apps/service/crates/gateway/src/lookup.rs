@@ -44,6 +44,22 @@ pub enum LookupError {
 ///
 /// 不看 `enabled`：调用方要区分「已停用」与「不存在」。
 ///
+/// 已上线（未归档）的型号行；不存在返回 `None`。
+///
+/// 按 id 取（不是按名）：价目表存的是 `modelID`，改价时要拿它的展示名做快照。
+///
+/// # Errors
+/// 数据库读取失败。
+pub async fn find_model_by_id(
+    tx: &DatabaseTransaction,
+    id: Uuid,
+) -> Result<Option<gateway_model::Model>, LookupError> {
+    Ok(unarchived(gateway_model::Entity::find())
+        .filter(gateway_model::Column::Id.eq(id))
+        .one(tx)
+        .await?)
+}
+
 /// # Errors
 /// 两种来源都查不到时 [`LookupError::ModelNotFound`]；数据库读取失败时 [`LookupError::Db`]。
 pub async fn find_model(

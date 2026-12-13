@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 pub mod account;
 pub mod persistence;
+pub mod sso;
 pub mod tenant;
 
 pub use account::{Account, AccountStatus};

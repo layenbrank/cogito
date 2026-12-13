@@ -249,6 +249,22 @@ pub async fn find<C: ConnectionTrait>(
     model.map(tenant_from_model).transpose()
 }
 
+/// 租户是不是个人租户。`None` = 租户不存在（或不在作用域内）。
+///
+/// 「充值 / 订阅只对个人开放」这条判断原来在 payment 与 subscription 里各写一遍
+/// （各自 `Entity::find_by_id` 再比 `tenantType` 字面量），判定属于租户语义，收在这里。
+///
+/// # Errors
+/// 数据库读取失败，或 `tenantType` 列有无法识别的字面量。
+pub async fn is_personal<C: ConnectionTrait>(
+    conn: &C,
+    tenant: TenantId,
+) -> Result<Option<bool>, PersistError> {
+    Ok(find(conn, tenant)
+        .await?
+        .map(|row| row.tenant_type().is_personal()))
+}
+
 /// 读取账号**有效成员关系**覆盖到的租户（`tenant_member.status = ACTIVE`）。
 ///
 /// 必须在账号作用域事务（`Storage::user_tx`）内调用：成员表只放行自己的行，

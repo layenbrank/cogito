@@ -58,6 +58,30 @@ pub async fn count_running<C: ConnectionTrait>(conn: &C) -> Result<u64, Error> {
         .await?)
 }
 
+/// 平台运维：跨租户列出最近 `limit` 行（可按状态 / 租户过滤）。
+///
+/// # Errors
+/// 数据库读取失败。
+pub async fn recent<C: ConnectionTrait>(
+    conn: &C,
+    status: Option<&str>,
+    tenant_id: Option<Uuid>,
+    limit: u64,
+) -> Result<Vec<rag_index_task::Model>, Error> {
+    let mut query = rag_index_task::Entity::find();
+    if let Some(status) = status.filter(|value| !value.is_empty()) {
+        query = query.filter(rag_index_task::Column::Status.eq(status));
+    }
+    if let Some(tenant_id) = tenant_id {
+        query = query.filter(rag_index_task::Column::TenantId.eq(tenant_id));
+    }
+    Ok(query
+        .order_by_desc(rag_index_task::Column::CreatedAt)
+        .limit(limit)
+        .all(conn)
+        .await?)
+}
+
 /// 查该资产当前在跑的那一行（同一资产同时只允许一个）。
 ///
 /// 存在的意义是让「重复提交」的 409 能带上已有任务的 id —— 唯一索引只能告诉调用方「撞了」，

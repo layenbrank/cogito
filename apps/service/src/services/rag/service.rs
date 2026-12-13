@@ -22,7 +22,6 @@ use chrono::{TimeDelta, Utc};
 use durable::{Client, InstanceStatus};
 use entity::rag_index_task;
 use identity::TenantId;
-use sea_orm::EntityTrait;
 use uuid::Uuid;
 
 use crate::clients::compute::{
@@ -80,11 +79,11 @@ impl IndexService {
 
         // 非法 id 与「不是我的 id」回同一个 404：分开会让调用方能拿它探测别的资产。
         let asset_id = Uuid::parse_str(req.asset_id.trim()).map_err(|_| RagError::AssetNotFound)?;
-        let asset = entity::asset::Entity::find_by_id(asset_id)
-            .one(ctx.tx())
-            .await
-            .map_err(|err| RagError::Database(err.to_string()))?
-            .ok_or(RagError::AssetNotFound)?;
+        let asset = match document::persistence::find_by_id(ctx.tx(), asset_id).await {
+            Ok(model) => model,
+            Err(document::DocumentError::NotFound) => return Err(RagError::AssetNotFound.into()),
+            Err(err) => return Err(RagError::Database(err.to_string()).into()),
+        };
 
         // 只有 COMPLETED 的资产能被 compute 取到内容（见 `upload::service::service_asset_parts`）：
         // 在途或失败的行就算建了任务也注定在下游失败，不如在这里就说清楚。
@@ -409,19 +408,7 @@ pub async fn admin_indexes(
     status: Option<&str>,
     tenant_id: Option<uuid::Uuid>,
 ) -> Result<Vec<IndexTaskR>, RagError> {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-
-    let mut query = rag_index_task::Entity::find();
-    if let Some(status) = status.filter(|value| !value.is_empty()) {
-        query = query.filter(rag_index_task::Column::Status.eq(status));
-    }
-    if let Some(tenant_id) = tenant_id {
-        query = query.filter(rag_index_task::Column::TenantId.eq(tenant_id));
-    }
-    let rows = query
-        .order_by_desc(rag_index_task::Column::CreatedAt)
-        .limit(100)
-        .all(scope.tx())
+    let rows = rag::persistence::recent(scope.tx(), status, tenant_id, 100)
         .await
         .map_err(|err| RagError::Database(err.to_string()))?;
     Ok(rows.iter().map(|row| render(row, None)).collect())
