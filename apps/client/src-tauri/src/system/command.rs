@@ -3,6 +3,7 @@ use serde_json::json;
 
 use std::time::Duration;
 
+use crate::app::error::AppResult;
 use crate::utils::agentd::{self, AgentdEndpoint, AgentdState};
 use crate::utils::goose_permissions::GoosePermissions;
 use crate::utils::ipc;
@@ -49,13 +50,16 @@ pub fn greet(name: &str) -> String {
 }
 
 #[tauri::command(rename = "system:os")]
-pub fn os() -> Result<OsContext, String> {
+pub fn os() -> AppResult<OsContext> {
     let resp = ipc::invoke_with("scan", Some("os"), json!({}))?;
     if !resp.ok {
-        return Err(resp.error.unwrap_or_else(|| "scan.os 失败".to_string()));
+        return Err(resp
+            .error
+            .unwrap_or_else(|| "scan.os 失败".to_string())
+            .into());
     }
     let data = resp.data.ok_or_else(|| "scan.os 未返回 data".to_string())?;
-    serde_json::from_value(data).map_err(|e| format!("解析 OsContext 失败: {e}"))
+    Ok(serde_json::from_value(data).map_err(|e| format!("解析 OsContext 失败: {e}"))?)
 }
 
 /// 路径是否存在。Rust 侧存在性探测的唯一入口：渲染进程不许再引 `plugin-fs`（S1/1A）。
@@ -124,8 +128,10 @@ pub fn agentd_ready(state: tauri::State<'_, AgentdState>) -> Option<bool> {
 ///
 /// 令牌只经这条 IPC 交给渲染进程（它要自己发 HTTP/SSE）；不再像 goose 那样带在 url 里。
 #[tauri::command(rename = "agentd:endpoint")]
-pub fn agentd_endpoint(state: tauri::State<'_, AgentdState>) -> Result<AgentdEndpoint, String> {
-    state.endpoint().ok_or_else(|| "agentd 未就绪".to_string())
+pub fn agentd_endpoint(state: tauri::State<'_, AgentdState>) -> AppResult<AgentdEndpoint> {
+    Ok(state
+        .endpoint()
+        .ok_or_else(|| "agentd 未就绪".to_string())?)
 }
 
 /// 已发生的自动重启次数（诊断页展示，用来判断是不是在反复崩）。
@@ -136,19 +142,19 @@ pub fn agentd_restarts(state: tauri::State<'_, AgentdState>) -> u32 {
 
 /// 整体重启 agentd（计数清零）。
 #[tauri::command(rename = "agentd:restart")]
-pub async fn agentd_restart(app: tauri::AppHandle) -> Result<(), String> {
-    agentd::restart(&app).await
+pub async fn agentd_restart(app: tauri::AppHandle) -> AppResult<()> {
+    Ok(agentd::restart(&app).await?)
 }
 
 /// 只重启 agentd 内层的 goose（换 provider / 换模型后用）。
 #[tauri::command(rename = "agentd:restart-goose")]
-pub async fn agentd_restart_goose(app: tauri::AppHandle) -> Result<(), String> {
-    agentd::restart_goose(&app).await
+pub async fn agentd_restart_goose(app: tauri::AppHandle) -> AppResult<()> {
+    Ok(agentd::restart_goose(&app).await?)
 }
 
 /// 安装更新前停止 agentd（含内层 goose），并等进程真正退出。
 #[tauri::command(rename = "agentd:shutdown")]
-pub async fn agentd_shutdown(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn agentd_shutdown(app: tauri::AppHandle) -> AppResult<()> {
     tokio::task::spawn_blocking(move || {
         let _ = agentd::shutdown_and_wait(&app, Duration::from_secs(5));
     })
@@ -163,8 +169,8 @@ pub async fn agentd_shutdown(app: tauri::AppHandle) -> Result<(), String> {
 /// 为什么前端需要这个：`user` 段命中后 goose 直接按它执行，**不再发审批请求**，
 /// 于是「工具不弹审批 / 直接被拒」在 UI 上完全无迹可循。
 #[tauri::command(rename = "goose:permissions:read")]
-pub fn goose_permissions_read(app: tauri::AppHandle) -> Result<GoosePermissions, String> {
-    crate::utils::goose_permissions::read(&app)
+pub fn goose_permissions_read(app: tauri::AppHandle) -> AppResult<GoosePermissions> {
+    Ok(crate::utils::goose_permissions::read(&app)?)
 }
 
 /// 重置手动审批偏好：备份后删掉 `permission.yaml`，并重启内层 goose 让新表生效。
@@ -174,7 +180,7 @@ pub fn goose_permissions_read(app: tauri::AppHandle) -> Result<GoosePermissions,
 ///
 /// 返回备份文件路径；原本没有该文件时返回 `None`（也不重启）。
 #[tauri::command(rename = "goose:permissions:reset")]
-pub async fn goose_permissions_reset(app: tauri::AppHandle) -> Result<Option<String>, String> {
+pub async fn goose_permissions_reset(app: tauri::AppHandle) -> AppResult<Option<String>> {
     let backup = crate::utils::goose_permissions::reset(&app)?;
     if backup.is_some() {
         agentd::restart_goose(&app).await?;
