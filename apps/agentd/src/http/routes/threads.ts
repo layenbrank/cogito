@@ -17,7 +17,7 @@ import type { Express, Request, Response } from 'express'
 
 import { asyncHandler } from '@/http/middleware/async-handler'
 import { sendError } from '@/http/errors'
-import { validateThreadID } from '@/validation'
+import { validateThreadID } from '@/domain/validation'
 import type { ThreadRegistry } from '@/application/threads/thread-registry'
 
 interface ThreadRouteDeps {

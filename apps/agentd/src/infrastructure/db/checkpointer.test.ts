@@ -13,8 +13,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { assembleAgentServer } from '@/agent-server'
 import type { CompiledGraphLike } from '@/agent-server'
-import { SqliteSaver } from '@/checkpointer'
-import { openDb } from '@/db'
+import { SqliteSaver } from '@/infrastructure/db/checkpointer'
+import { openDb } from '@/infrastructure/db'
 import { SERVICE_NAME, httpApp } from '@/server'
 import type { AgentdStatus } from '@/server'
 

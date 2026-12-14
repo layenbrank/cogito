@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { openDb } from '../src/db.ts'
+import { openDb } from '../src/infrastructure/db/index.ts'
 
 const DEFAULT_IDENTIFIER = 'com.cogito.client'
 const DB_FILE = 'agentd.db'

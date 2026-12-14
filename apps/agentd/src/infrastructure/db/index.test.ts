@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { openDb } from '@/db'
+import { openDb } from '@/infrastructure/db'
 
 let dirs: string[] = []
 

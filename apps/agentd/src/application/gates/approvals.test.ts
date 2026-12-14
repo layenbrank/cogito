@@ -9,10 +9,10 @@ import type { Server } from 'node:http'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { APPROVAL_TIMEOUT_MS, ApprovalHub } from '@/approvals'
-import type { ApprovalEvent } from '@/approvals'
+import { APPROVAL_TIMEOUT_MS, ApprovalHub } from '@/application/gates/approvals'
+import type { ApprovalEvent } from '@/application/gates/approvals'
 import { assembleAgentServer } from '@/agent-server'
-import { EventHub } from '@/events'
+import { EventHub } from '@/application/events/hub'
 import { SERVICE_NAME, httpApp } from '@/server'
 import type { AgentdStatus } from '@/server'
 

@@ -20,8 +20,8 @@
  * 「回 409 还是 200」是 HTTP 的事。分开之后这里可以脱离 Express 单测。
  */
 
-import { toErrorExcerpt } from '@/error-kind'
-import type { EventHub } from '@/events'
+import { toErrorExcerpt } from '@/domain/failure'
+import type { EventHub } from '@/application/events/hub'
 import type { RunRegistry } from '@/application/runs/run-registry'
 
 /**

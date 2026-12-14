@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { logger } from '@/infrastructure/observability/logger'
-import { METRIC_NAMES, Metrics, Observability } from '@/observability'
+import { METRIC_NAMES, Metrics, Observability } from '@/infrastructure/observability/observability'
 
 describe('计数器', function () {
   it('所有指标初始为 0 且名字已登记', function () {

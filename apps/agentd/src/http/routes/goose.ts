@@ -18,8 +18,8 @@
 import type { Express, Request, Response } from 'express'
 
 import { isAllowedGooseMethod } from '@/goose/allowlist'
-import { isAllowedSessionConfigID, validateCwd, validateMcpServers } from '@/validation'
-import type { ValidationLimits } from '@/validation'
+import { isAllowedSessionConfigID, validateCwd, validateMcpServers } from '@/domain/validation'
+import type { ValidationLimits } from '@/domain/validation'
 import { asyncHandler } from '@/http/middleware/async-handler'
 import { sendError } from '@/http/errors'
 import { GOOSE_CONFIG_BODY, GOOSE_INVOKE_BODY, GOOSE_MODE_BODY } from '@/http/dto/goose'

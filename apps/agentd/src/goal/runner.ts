@@ -19,8 +19,8 @@
 import type { GoalSpec, GoalTask } from '@cogito/agent-protocol/goal'
 import { isGoalRunning } from '@cogito/agent-protocol/goal'
 
-import { classifyRunFailure, toErrorExcerpt } from '@/error-kind'
-import type { GoalRecord, GoalSnapshot, GoalStore } from '@/goal-store'
+import { classifyRunFailure, toErrorExcerpt } from '@/domain/failure'
+import type { GoalRecord, GoalSnapshot, GoalStore } from '@/infrastructure/db/goal-store'
 import {
   buildAuditPrompt,
   buildGoalSystemText,

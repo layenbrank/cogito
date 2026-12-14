@@ -28,7 +28,7 @@ import {
 } from '@cogito/agent-protocol/goal'
 import type { GoalStatus, GoalTaskStatus } from '@cogito/agent-protocol/goal'
 
-import type { GoalStore } from '@/goal-store'
+import type { GoalStore } from '@/infrastructure/db/goal-store'
 import { sendError } from '@/http/errors'
 
 interface GoalRouteDeps {

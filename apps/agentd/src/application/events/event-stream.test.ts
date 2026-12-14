@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { EventHub } from '@/events'
-import type { RunEvent } from '@/events'
+import { EventHub } from '@/application/events/hub'
+import type { RunEvent } from '@/application/events/hub'
 import { RunRegistry } from '@/application/runs/run-registry'
 import { EventStream } from '@/application/events/event-stream'
 import type { SyncFrame } from '@/application/events/event-stream'

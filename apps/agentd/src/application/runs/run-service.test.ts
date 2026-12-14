@@ -8,8 +8,8 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import type { EventHub } from '@/events'
-import type { Metrics } from '@/observability'
+import type { EventHub } from '@/application/events/hub'
+import type { Metrics } from '@/infrastructure/observability/observability'
 import { RunRegistry } from '@/application/runs/run-registry'
 import { RunService } from '@/application/runs/run-service'
 

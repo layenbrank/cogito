@@ -14,7 +14,7 @@
  * 这里从一开始就拿写锁，失败早而明确。
  */
 
-import type { AgentdDb } from '@/db'
+import type { AgentdDb } from '@/infrastructure/db'
 import { childLogger } from '@/infrastructure/observability/logger'
 
 const logger = childLogger({ module: 'db.transaction' })

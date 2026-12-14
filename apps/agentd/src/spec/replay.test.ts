@@ -13,8 +13,8 @@ import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { assembleAgentServer } from '@/agent-server'
-import { EventHub } from '@/events'
-import type { RunEvent } from '@/events'
+import { EventHub } from '@/application/events/hub'
+import type { RunEvent } from '@/application/events/hub'
 import { SERVICE_NAME, httpApp } from '@/server'
 import type { AgentdStatus } from '@/server'
 

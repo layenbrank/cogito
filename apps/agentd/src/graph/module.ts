@@ -18,7 +18,7 @@
 import { END, START, StateGraph } from '@langchain/langgraph'
 
 import type { GooseAcpClient } from '@/goose/client'
-import { BoundedKeySet, BoundedMap } from '@/infrastructure/bounded'
+import { BoundedKeySet, BoundedMap } from '@/domain/bounded'
 import {
   ACP_PROMPT_SET,
   ACP_SET_CONFIG,

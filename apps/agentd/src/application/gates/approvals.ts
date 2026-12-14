@@ -22,7 +22,7 @@
  * - 进程退出时会把所有等待者拒掉，避免 HTTP 侧永远挂起。
  */
 
-import type { GateStore } from '@/gate-store'
+import type { GateStore } from '@/infrastructure/db/gate-store'
 import type { PermissionChoice, PermissionDecision } from '@/goose/client'
 import { GateTable } from '@/application/gates/gate-table'
 

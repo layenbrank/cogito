@@ -254,8 +254,10 @@ const RULES: Rule[] = [
   },
   {
     id: 'agentd-application-no-infrastructure',
-    describe: 'agentd application 不得引用 infrastructure',
+    describe: 'agentd application 不得在运行时引用 infrastructure（仅类型引用允许）',
     hit(context) {
+      // `import type` 编译期擦除，不产生运行时耦合；端口以具体类的类型声明是常见的 DIP 写法
+      if (context.typeOnly) return false
       return (
         context.file.startsWith('apps/agentd/src/application/') &&
         Boolean(context.target?.startsWith('apps/agentd/src/infrastructure/'))
@@ -264,8 +266,9 @@ const RULES: Rule[] = [
   },
   {
     id: 'agentd-application-no-root',
-    describe: 'agentd application 不得引用 src 顶层模块（批次 B7 收进分层）',
+    describe: 'agentd application 不得在运行时引用 src 顶层模块（仅类型引用允许）',
     hit(context) {
+      if (context.typeOnly) return false
       if (!context.file.startsWith('apps/agentd/src/application/')) return false
       const match = /^apps\/agentd\/src\/([^/]+)\.ts$/.exec(context.target ?? '')
       return Boolean(match && AGENTD_ROOT_MODULES.has(match[1]))

@@ -15,7 +15,7 @@ import {
   HASH_HEX_LENGTH,
   MAX_TOOL_CALLS
 } from '@/graph/constant'
-import { toErrorExcerpt } from '@/error-kind'
+import { toErrorExcerpt } from '@/domain/failure'
 import { readTurnUsage } from '@/goose/usage-ledger'
 import type { RunMetricsInput, RunTurnInput, TextChunk, TurnRunResult } from '@/graph/schema'
 

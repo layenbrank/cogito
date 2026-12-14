@@ -5,14 +5,14 @@
 import { Annotation } from '@langchain/langgraph'
 import type { BaseCheckpointSaver } from '@langchain/langgraph'
 
-import type { ApprovalHub } from '@/approvals'
-import type { ElicitationHub } from '@/elicitations'
-import type { EventHub } from '@/events'
+import type { ApprovalHub } from '@/application/gates/approvals'
+import type { ElicitationHub } from '@/application/gates/elicitations'
+import type { EventHub } from '@/application/events/hub'
 import type { GooseAcpClient } from '@/goose/client'
 import type { GooseSupervisor } from '@/goose/supervisor'
-import type { BoundedKeySet } from '@/infrastructure/bounded'
-import type { Metrics } from '@/observability'
-import type { TaskStore } from '@/task-store'
+import type { BoundedKeySet } from '@/domain/bounded'
+import type { Metrics } from '@/infrastructure/observability/observability'
+import type { TaskStore } from '@/infrastructure/db/task-store'
 
 const OrchestrationState = Annotation.Root({
   /** 客户端 `agent_session.id` */

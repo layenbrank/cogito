@@ -84,26 +84,9 @@
       "apps/client/src/features/agent/port/session/service/turn.ts -> @/features/agent/port/session/constant",
       "apps/client/src/features/agent/port/session/service/turn.ts -> @/features/agent/port/session/repository",
       "apps/client/src/features/agent/port/session/service/turn.ts -> @/features/agent/port/session/schema"
-    ],
-    "agentd-application-no-infrastructure": [
-      "apps/agentd/src/application/runs/run-registry.ts -> @/infrastructure/bounded"
-    ],
-    "agentd-application-no-root": [
-      "apps/agentd/src/application/events/event-stream.ts -> @/approvals",
-      "apps/agentd/src/application/events/event-stream.ts -> @/elicitations",
-      "apps/agentd/src/application/events/event-stream.ts -> @/events",
-      "apps/agentd/src/application/events/event-stream.ts -> @/observability",
-      "apps/agentd/src/application/events/replay-service.ts -> @/error-kind",
-      "apps/agentd/src/application/events/replay-service.ts -> @/events",
-      "apps/agentd/src/application/gates/gate-table.ts -> @/gate-store",
-      "apps/agentd/src/application/runs/run-service.ts -> @/error-kind",
-      "apps/agentd/src/application/runs/run-service.ts -> @/events",
-      "apps/agentd/src/application/runs/run-service.ts -> @/observability",
-      "apps/agentd/src/application/runs/run-service.ts -> @/validation"
     ]
   },
   "cycles": [
-    "apps/client/src/features/agent/acp/sync-thread-approval.ts|apps/client/src/features/agent/effective-approval.ts|apps/client/src/features/agent/goal-run.ts|apps/client/src/features/agent/mode.ts",
     "apps/client/src/stores/spaces.ts|apps/client/src/views/knowledge/lib/doc-search.ts|apps/client/src/views/knowledge/lib/search-hybrid.ts|apps/client/src/views/knowledge/lib/vector-store.ts",
     "apps/client/src/views/directive/orchestrator/inspector/condition-node-logic.tsx|apps/client/src/views/directive/orchestrator/inspector/condition-node.tsx",
     "apps/client/src/views/workspace/overlay/file-tree-directory-item.tsx|apps/client/src/views/workspace/overlay/file-tree-item.tsx"

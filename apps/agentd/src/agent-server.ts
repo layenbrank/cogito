@@ -16,14 +16,14 @@
 
 import { randomUUID } from 'node:crypto'
 
-import type { Express, Request, Response } from 'express'
+import type { Express, Response } from 'express'
 import type { Logger } from 'pino'
 
-import type { ApprovalHub } from '@/approvals'
-import type { ElicitationHub } from '@/elicitations'
-import type { EventHub } from '@/events'
-import type { GoalStore } from '@/goal-store'
-import type { TaskStore } from '@/task-store'
+import type { ApprovalHub } from '@/application/gates/approvals'
+import type { ElicitationHub } from '@/application/gates/elicitations'
+import type { EventHub } from '@/application/events/hub'
+import type { GoalStore } from '@/infrastructure/db/goal-store'
+import type { TaskStore } from '@/infrastructure/db/task-store'
 import { GoalLoop } from '@/goal/runner'
 import { GoalTurn } from '@/application/goal/goal-turn'
 import { RunRegistry } from '@/application/runs/run-registry'
@@ -34,6 +34,7 @@ import { SSEConnections } from '@/application/events/sse-connections'
 import { EventStream } from '@/application/events/event-stream'
 import { ReplayService } from '@/application/events/replay-service'
 import { sendError } from '@/http/errors'
+import { toReadClientID, toReadRunID, toReadTakeover } from '@/http/request'
 import { ThreadRegistry } from '@/application/threads/thread-registry'
 import type { ThreadRecord } from '@/application/threads/thread-registry'
 import { runInBackground } from '@/http/middleware/background'
@@ -46,9 +47,9 @@ import { mountTaskRoutes } from '@/http/routes/tasks'
 import { mountRunRoutes } from '@/http/routes/runs'
 import { mountEventRoutes } from '@/http/routes/events'
 import { childLogger } from '@/infrastructure/observability/logger'
-import type { Metrics } from '@/observability'
-import type { SessionRegistry } from '@/session-registry'
-import type { McpServerInput } from '@/validation'
+import type { Metrics } from '@/infrastructure/observability/observability'
+import type { SessionRegistry } from '@/application/threads/session-registry'
+import type { McpServerInput } from '@/domain/validation'
 
 const GRAPH_NAME = 'agent'
 
@@ -354,32 +355,6 @@ function assembleAgentServer(options: AgentServerOptions): AgentServer {
       logger.warn({ err: error, threadID }, '读取补历史所需状态失败')
       return null
     }
-  }
-
-  /** 客户端身份（`x-cogito-client`）：只做长度/字符集归一，不合法就当未知身份 */
-  function toReadClientID(req: Request): string {
-    const raw = (req.get('x-cogito-client') ?? '').trim()
-    if (!raw) return ''
-    const safe = raw.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64)
-    return safe
-  }
-
-  /** 请求体里的 `takeover: true`：用户明确要求接管别的客户端的轮次 */
-  function toReadTakeover(body: unknown): boolean {
-    if (!body || typeof body !== 'object') return false
-    return (body as { takeover?: unknown }).takeover === true
-  }
-
-  /**
-   * 请求体里的 `runID`：取消只允许点对点命中自己那一轮。
-   *
-   * 兼容 `run_id`（线格式）。空串 = 老客户端 / 没带：按「当前这一轮」处理。
-   */
-  function toReadRunID(body: unknown): string {
-    if (!body || typeof body !== 'object') return ''
-    const record = body as { runID?: unknown; run_id?: unknown }
-    const value = record.runID ?? record.run_id
-    return typeof value === 'string' ? value.trim() : ''
   }
 
   /** 409 的统一形状：客户端靠 `code` 字段分支，不用去解析文案 */

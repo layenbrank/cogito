@@ -13,8 +13,8 @@
 import type { Express, Request, Response } from 'express'
 
 import type { EventStream } from '@/application/events/event-stream'
-import type { RunEvent } from '@/events'
-import { parseAfterQuery, validateEpoch } from '@/validation'
+import type { RunEvent } from '@/application/events/hub'
+import { parseAfterQuery, validateEpoch } from '@/domain/validation'
 import { sendError } from '@/http/errors'
 import { writeSse } from '@/http/sse'
 

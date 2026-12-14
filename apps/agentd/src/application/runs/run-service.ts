@@ -22,12 +22,12 @@ import { randomUUID } from 'node:crypto'
 
 import { Command } from '@langchain/langgraph'
 
-import { validateCwd, validateMcpServers } from '@/validation'
-import type { ValidationLimits } from '@/validation'
-import { classifyRunFailure, toErrorExcerpt } from '@/error-kind'
+import { validateCwd, validateMcpServers } from '@/domain/validation'
+import type { ValidationLimits } from '@/domain/validation'
+import { classifyRunFailure, toErrorExcerpt } from '@/domain/failure'
 import type { ErrorCode } from '@/domain/errors'
-import type { EventHub } from '@/events'
-import type { Metrics } from '@/observability'
+import type { EventHub } from '@/application/events/hub'
+import type { Metrics } from '@/infrastructure/observability/observability'
 import type { RunLease, RunRegistry } from '@/application/runs/run-registry'
 
 /** 抢占旧轮时等它落地的上限：超过就继续开新的（宁可丢旧轮，也不要卡在发送中）。 */

@@ -18,10 +18,10 @@
  * 单测可以用数组收集写入序列，直接断言 4 条顺序规则。
  */
 
-import type { ApprovalRequest } from '@/approvals'
-import type { ElicitationRequest } from '@/elicitations'
-import type { EventHub, RunEvent } from '@/events'
-import type { Metrics } from '@/observability'
+import type { ApprovalRequest } from '@/application/gates/approvals'
+import type { ElicitationRequest } from '@/application/gates/elicitations'
+import type { EventHub, RunEvent } from '@/application/events/hub'
+import type { Metrics } from '@/infrastructure/observability/observability'
 import type { RunRegistry } from '@/application/runs/run-registry'
 
 type EventStreamLogEvent = (name: string, fields?: Record<string, unknown>) => void
