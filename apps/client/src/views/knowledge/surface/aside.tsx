@@ -209,7 +209,7 @@ const KnowledgeAside = memo(function KnowledgeAside() {
           aria-hidden={asideTab !== 'assistant'}
           inert={asideTab !== 'assistant' ? true : undefined}>
           <div className="border-border/60 flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
-            <span className="text-muted-foreground shrink-0 text-[11px]">检索</span>
+            <span className="text-muted-foreground shrink-0 text-xs">检索</span>
             <Select
               value={retrievalMode}
               items={RETRIEVAL_MODE_OPTIONS.map(function (option) {

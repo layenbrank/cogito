@@ -179,7 +179,7 @@ function KnowledgeCaptionFinal() {
             />
             文档
             {railTab === 'wiki' ? (
-              <span className="text-muted-foreground ml-auto text-[11px]">当前</span>
+              <span className="text-muted-foreground ml-auto text-xs">当前</span>
             ) : null}
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -211,12 +211,12 @@ function KnowledgeCaptionFinal() {
                 />
                 {item.label}
                 {item.key === 'staging' && stagingCount > 0 ? (
-                  <span className="bg-primary/15 text-primary ml-auto rounded px-1.5 py-px text-[11px] font-semibold tabular-nums">
+                  <span className="bg-primary/15 text-primary ml-auto rounded px-1.5 py-px text-xs font-semibold tabular-nums">
                     {stagingCount > 99 ? '99+' : stagingCount}
                   </span>
                 ) : null}
                 {railTab === item.key ? (
-                  <span className="text-muted-foreground ml-auto text-[11px]">当前</span>
+                  <span className="text-muted-foreground ml-auto text-xs">当前</span>
                 ) : null}
               </DropdownMenuItem>
             )

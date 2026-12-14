@@ -22,7 +22,7 @@ const DocsTabScroll = memo(function DocsTabScroll(props: DocsTabScrollProps) {
     <ScrollArea className="min-h-0 flex-1">
       {props.hits.length > 0 ? (
         <ul className="mb-2 flex flex-col gap-0.5">
-          <li className="px-1 text-[11px] text-muted-foreground">
+          <li className="px-1 text-xs text-muted-foreground">
             命中 {props.hits.length}
           </li>
           {props.hits.map(function (hit) {

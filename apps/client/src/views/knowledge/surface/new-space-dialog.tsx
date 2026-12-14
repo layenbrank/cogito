@@ -145,7 +145,7 @@ function NewSpaceDialog(props: NewSpaceDialogProps) {
                         />
                       ) : null}
                     </span>
-                    <span className="text-muted-foreground line-clamp-2 text-[11px] leading-relaxed">
+                    <span className="text-muted-foreground line-clamp-2 text-xs leading-relaxed">
                       {template.description}
                     </span>
                   </Label>

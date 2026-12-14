@@ -216,7 +216,7 @@ function GraphCanvas(props: {
                 <text
                   y={18 + Math.min(8, node.degree)}
                   textAnchor="middle"
-                  className="fill-foreground text-[10px] font-medium"
+                  className="fill-foreground text-xs font-medium"
                   opacity={isHover ? 1 : 0.85}>
                   {node.title.slice(0, 14)}
                 </text>

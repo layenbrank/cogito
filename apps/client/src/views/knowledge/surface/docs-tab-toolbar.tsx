@@ -159,7 +159,7 @@ function DocsTabToolbar(props: DocsTabState) {
       ) : (
         <div className="border-border/70 bg-muted/20 flex flex-col items-start gap-2 rounded-lg border border-dashed px-3 py-3">
           <p className="text-[13px] font-medium">{t('SPACE_EMPTY')}</p>
-          <p className="text-muted-foreground text-[11px] leading-relaxed">
+          <p className="text-muted-foreground text-xs leading-relaxed">
             空间就是文档的容器，新建后就是一个可写的编辑器。
           </p>
           <Button
@@ -177,7 +177,7 @@ function DocsTabToolbar(props: DocsTabState) {
       )}
 
       {props.error ? (
-        <p className="border-destructive/40 bg-destructive/5 text-destructive rounded-md border px-2 py-1 text-[11px]">
+        <p className="border-destructive/40 bg-destructive/5 text-destructive rounded-md border px-2 py-1 text-xs">
           {props.error}
         </p>
       ) : null}

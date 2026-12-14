@@ -78,7 +78,7 @@ function ActivityCompact() {
           size="xs"
           variant="secondary"
           disabled={isBusy || isPaused}
-          className="h-6 px-2 text-[11px]"
+          className="h-6 px-2 text-xs"
           onClick={function () {
             void runNext()
           }}>
@@ -87,7 +87,7 @@ function ActivityCompact() {
         <Button
           size="xs"
           variant="ghost"
-          className="h-6 px-2 text-[11px]"
+          className="h-6 px-2 text-xs"
           onClick={function () {
             if (isPaused) resume()
             else pause()
@@ -98,7 +98,7 @@ function ActivityCompact() {
           <Button
             size="xs"
             variant="ghost"
-            className="h-6 px-2 text-[11px]"
+            className="h-6 px-2 text-xs"
             onClick={retryAllFailed}>
             重试失败 {failedCount}
           </Button>
@@ -107,20 +107,20 @@ function ActivityCompact() {
           <Button
             size="xs"
             variant="ghost"
-            className="h-6 px-2 text-[11px]"
+            className="h-6 px-2 text-xs"
             onClick={function () {
               void unblockReady()
             }}>
             解阻 {blockedCount}
           </Button>
         ) : null}
-        <span className="text-muted-foreground ml-auto text-[10px] tabular-nums">
+        <span className="text-muted-foreground ml-auto text-xs tabular-nums">
           {isPaused ? '已暂停' : isBusy ? '处理中' : `${items.length} 项`}
         </span>
       </div>
 
       {items.length === 0 && fileSyncTasks.length === 0 ? (
-        <p className="text-muted-foreground px-0.5 py-1 text-[11px] leading-snug">暂无任务</p>
+        <p className="text-muted-foreground px-0.5 py-1 text-xs leading-snug">暂无任务</p>
       ) : (
         <ul className="max-h-40 min-h-0 space-y-0.5 overflow-y-auto overscroll-y-contain">
           {items.map(function (item) {
@@ -130,7 +130,7 @@ function ActivityCompact() {
                 className="bg-background/80 flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-1">
                 <span
                   className={cn(
-                    'shrink-0 rounded px-1 text-[10px] font-medium',
+                    'shrink-0 rounded px-1 text-xs font-medium',
                     item.status === 'failed' || item.status === 'blocked'
                       ? 'bg-destructive/10 text-destructive'
                       : item.status === 'running' || item.status === 'pending'
@@ -139,11 +139,11 @@ function ActivityCompact() {
                   )}>
                   {STATUS_SHORT[item.status] ?? item.status}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-[11px]">{item.path}</span>
+                <span className="min-w-0 flex-1 truncate text-xs">{item.path}</span>
                 {item.status === 'failed' || item.status === 'blocked' ? (
                   <button
                     type="button"
-                    className="text-muted-foreground hover:text-foreground shrink-0 text-[10px] outline-none"
+                    className="text-muted-foreground hover:text-foreground shrink-0 text-xs outline-none"
                     onClick={function () {
                       retry(item.id)
                     }}>
@@ -155,7 +155,7 @@ function ActivityCompact() {
                 item.status === 'blocked' ? (
                   <button
                     type="button"
-                    className="text-muted-foreground hover:text-foreground shrink-0 text-[10px] outline-none"
+                    className="text-muted-foreground hover:text-foreground shrink-0 text-xs outline-none"
                     onClick={function () {
                       cancel(item.id)
                     }}>
@@ -169,7 +169,7 @@ function ActivityCompact() {
             return (
               <li
                 key={task.id}
-                className="text-muted-foreground truncate rounded-md border border-border/50 px-1.5 py-1 text-[10px]">
+                className="text-muted-foreground truncate rounded-md border border-border/50 px-1.5 py-1 text-xs">
                 sync · {task.kind} · {task.path}
               </li>
             )

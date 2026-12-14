@@ -130,7 +130,7 @@ function PageLinks() {
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <section className="mb-2 px-1">
-          <p className="text-muted-foreground mb-1 text-[11px] font-medium">
+          <p className="text-muted-foreground mb-1 text-xs font-medium">
             出链 {links.outbound.length}
           </p>
           <ul className="text-xs">
@@ -140,7 +140,7 @@ function PageLinks() {
           </ul>
         </section>
         <section className="mb-2 px-1">
-          <p className="text-muted-foreground mb-1 text-[11px] font-medium">
+          <p className="text-muted-foreground mb-1 text-xs font-medium">
             反链 {links.inbound.length}
           </p>
           <ul className="text-xs">
@@ -150,7 +150,7 @@ function PageLinks() {
           </ul>
         </section>
         <section className="px-1">
-          <p className="text-muted-foreground mb-1 text-[11px] font-medium">
+          <p className="text-muted-foreground mb-1 text-xs font-medium">
             断链 {links.broken.length}
           </p>
           <ul className="flex flex-col gap-1">

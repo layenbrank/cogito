@@ -34,8 +34,8 @@ function FrontMatterSummary(props: FrontMatterSummaryProps) {
 
   return (
     <div className="border-b border-border px-2 py-2">
-      <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">Frontmatter</p>
-      <dl className="space-y-0.5 text-[11px]">
+      <p className="mb-1.5 text-xs font-medium text-muted-foreground">Frontmatter</p>
+      <dl className="space-y-0.5 text-xs">
         {rows.map(function (row) {
           return (
             <div

@@ -67,7 +67,7 @@ function SidebarSurface() {
             />
             活动
             {ingestPending > 0 ? (
-              <span className="bg-primary/15 text-primary rounded px-1 py-px text-[10px] font-semibold tabular-nums">
+              <span className="bg-primary/15 text-primary rounded px-1 py-px text-xs font-semibold tabular-nums">
                 {ingestPending}
               </span>
             ) : null}

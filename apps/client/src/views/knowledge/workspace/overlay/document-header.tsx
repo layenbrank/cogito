@@ -135,7 +135,7 @@ function DocumentHeader(props: { onToggleFind: () => void }) {
           <h1 className="text-foreground truncate text-[20px] leading-7 font-semibold tracking-tight">
             {title}
           </h1>
-          <p className="text-muted-foreground truncate text-[11px]">
+          <p className="text-muted-foreground truncate text-xs">
             {relPath}
             {relPath ? ' · ' : ''}
             {stats.chars} 字符
