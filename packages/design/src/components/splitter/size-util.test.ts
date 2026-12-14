@@ -44,12 +44,32 @@ describe('autoPtgSizes', function () {
       }, 0)
     ).toBeCloseTo(1)
   })
+
+  it('shrinks proportionally when the explicit panes already overflow', function () {
+    const next = autoPtgSizes([0.6, undefined, 0.6], [0, 0, 0], [1, 1, 1])
+    expect(next[1]!).toBeGreaterThan(0)
+    expect(
+      next.reduce(function (a, b) {
+        return a + b
+      }, 0)
+    ).toBeCloseTo(1)
+  })
 })
 
 describe('fitPtgSizes', function () {
   it('keeps collapsed panes at 0 under min pressure', function () {
     const next = fitPtgSizes([0, 0.4, 0.6], [0.2, 0.2, 0.2], [1, 1, 1])
     expect(next[0]).toBeCloseTo(0)
+  })
+
+  it('normalizes instead of overflowing when the mins do not fit', function () {
+    const next = fitPtgSizes([1.2, 0.4, 0.6], [0.6, 0.5, 0.5], [1, 1, 1])
+    expect(next.every((size) => size > 0)).toBe(true)
+    expect(
+      next.reduce(function (a, b) {
+        return a + b
+      }, 0)
+    ).toBeCloseTo(1)
   })
 })
 

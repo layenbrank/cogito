@@ -10,6 +10,9 @@
  *
  * 最小化/恢复必须回放 applied，不能回放「偏好里的展开比例」再 collapse —— 否则先展开再收起。
  *
+ * 假窄帧（最小化把客户区收成一百多 px）里**不判断 min**：那时 `usable` 连两侧 min 都不够，
+ * 夹出来的「中栏 0 宽」不是真实意图，写回分栏会把中栏永久压死（见 `clampSplitterLayout`）。
+ *
  * `LAYOUT_WIDTH_GUARD`：客户区假窄时冻结拖拽。
  */
 
@@ -110,20 +113,32 @@ function mergePreferredLayout(
 ): SplitterLayout {
   if (open.isAsideMaximized) return preferred
 
-  const session = open.isSidebarOpen
+  let session = open.isSidebarOpen
     ? findPanePreferred(
         dragged[SESSION_ID],
         preferred[SESSION_ID] ?? FALLBACK_LAYOUT[SESSION_ID] ?? 0
       )
     : findPanePreferred(preferred[SESSION_ID], FALLBACK_LAYOUT[SESSION_ID] ?? 0)
-  const plan = open.isAsideOpen
+  let plan = open.isAsideOpen
     ? findPanePreferred(dragged[PLAN_ID], preferred[PLAN_ID] ?? FALLBACK_LAYOUT[PLAN_ID] ?? 0)
     : findPanePreferred(preferred[PLAN_ID], FALLBACK_LAYOUT[PLAN_ID] ?? 0)
-  const main = Math.max(0, 100 - session - plan)
+  const draggedMain = Math.max(0, 100 - session - plan)
+  const main = draggedMain > COLLAPSED_PCT ? draggedMain : (FALLBACK_LAYOUT[MAIN_ID] ?? 0)
+
+  // 两侧加起来吃超一屏（过期的「像素→比例」污染）：按比例让出中栏，别把 >100 的比例存进去
+  if (draggedMain <= COLLAPSED_PCT) {
+    const budget = 100 - main
+    const sides = session + plan
+    if (sides > budget && sides > 0) {
+      const scale = budget / sides
+      session *= scale
+      plan *= scale
+    }
+  }
 
   return {
     [SESSION_ID]: session,
-    [MAIN_ID]: main > COLLAPSED_PCT ? main : (FALLBACK_LAYOUT[MAIN_ID] ?? 0),
+    [MAIN_ID]: main,
     [PLAN_ID]: plan
   }
 }
@@ -184,6 +199,9 @@ function findDefaultLayout(containerPx: number): SplitterLayout {
 function clampSplitterLayout(layout: SplitterLayout, containerPx: number): SplitterLayout {
   const usable = containerPx - HANDLE_TOTAL_PX
   if (!(usable > 0)) return layout
+  // 窄到装不下两侧 min 时，「中栏必须为 0」不是可判断的信息：交给库等比压缩。
+  // 硬夹会把一份退化布局写回分栏 —— 最小化那一帧就是这么把中栏永久压死的。
+  if (usable <= SESSION_MIN + PLAN_MIN) return layout
 
   const sessionPct = layout[SESSION_ID] ?? 0
   const mainPct = layout[MAIN_ID] ?? 0
@@ -299,9 +317,10 @@ function parseSplitterLayout(raw: unknown): SplitterLayout | undefined {
     return (layout[id] ?? 0) > 100
   })
 
-  if (!isPixelLayout) return layout
+  // 总和 ≠ 100 的表同样是脏的（像素存档、以及旧版把「展开偏好」与兜底中栏相加）：
+  // 整表按比例归一回 100，否则 resolve 会走兜底、静默吃掉用户拖过的宽度。
+  if (!isPixelLayout && Math.abs(total - 100) <= 0.5) return layout
 
-  // 旧存档：把 px 当 layout 存，读回时又被 Math.max(PLAN_MIN, pct) 夹成 280 —— 整表按比例迁成 %
   const next: SplitterLayout = {}
   for (const id of PANE_IDS) {
     next[id] = ((layout[id] ?? 0) / total) * 100

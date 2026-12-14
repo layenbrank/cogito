@@ -1,5 +1,8 @@
 /**
  * 百分比尺寸工具（0..1），对标 ant-design Splitter sizeUtil + 容器缩小时 re-clamp。
+ *
+ * 一条硬规则：**装不下时等比缩小，任何栏都不归 0**。0 宽会被当成「用户折叠」，
+ * 容器恢复后就没有份额可回弹（最小化/还原把中栏压成 0 就是这么坏的）。
  */
 
 type SizeUnit = number | undefined
@@ -35,8 +38,24 @@ function fitPtgSizes(sizes: number[], minSizes: SizeUnit[], maxSizes: SizeUnit[]
     return sum + size
   }, 0)
 
-  if (invalidLimits || totalMin > 1 || totalMax < 1) {
+  if (invalidLimits || totalMax < 1) {
     return sizes
+  }
+
+  // 容器装不下所有 min：按现有比例归一。原样返回会让总和 ≠ 1，多出来的部分被裁在右/下边缘。
+  if (totalMin > 1) {
+    const sum = sizes.reduce(function (total, size) {
+      return total + size
+    }, 0)
+    if (sum <= Number.EPSILON) {
+      const avg = 1 / sizes.length
+      return sizes.map(function () {
+        return avg
+      })
+    }
+    return sizes.map(function (size) {
+      return size / sum
+    })
   }
 
   const result = sizes.map(function (size, index) {
@@ -107,9 +126,17 @@ function autoPtgSizes(
   }
 
   if (rest < 0) {
-    const scale = 1 / currentTotal
-    return ptgSizes.map(function (size) {
-      return size === undefined ? 0 : size * scale
+    // 已显式给出的栏已经吃超了一屏：整体等比缩小（未给的按均分参与），
+    // 不能把未给的栏直接归 0 —— 那一栏正是吃伸缩余量的中栏。
+    const share = ptgSizes.map(function (size) {
+      return size === undefined ? 1 / ptgSizes.length : size
+    })
+    const total = share.reduce(function (sum, size) {
+      return sum + size
+    }, 0)
+    if (total <= Number.EPSILON) return share
+    return share.map(function (size) {
+      return size / total
     })
   }
 

@@ -93,6 +93,18 @@ describe('parseSplitterLayout', function () {
   it('rejects incomplete records', function () {
     expect(parseSplitterLayout({ [SESSION_ID]: 20 })).toBeUndefined()
   })
+
+  it('renormalizes a stored map whose total drifted from 100', function () {
+    const parsed = parseSplitterLayout({
+      [SESSION_ID]: 18.7,
+      [MAIN_ID]: 46.4,
+      [PLAN_ID]: 81.3
+    })
+    expect(parsed).toBeDefined()
+    const total = (parsed?.[SESSION_ID] ?? 0) + (parsed?.[MAIN_ID] ?? 0) + (parsed?.[PLAN_ID] ?? 0)
+    expect(total).toBeCloseTo(100, 6)
+    expect(parsed?.[PLAN_ID]).toBeGreaterThan(45)
+  })
 })
 
 describe('preferred vs applied', function () {
@@ -212,10 +224,7 @@ describe('clampSplitterLayout', function () {
   })
 
   it('keeps collapsed panes at zero', function () {
-    const layout = clampSplitterLayout(
-      { [SESSION_ID]: 0, [MAIN_ID]: 36.9, [PLAN_ID]: 46.6 },
-      975
-    )
+    const layout = clampSplitterLayout({ [SESSION_ID]: 0, [MAIN_ID]: 36.9, [PLAN_ID]: 46.6 }, 975)
     expect(layout[SESSION_ID]).toBe(0)
     const px = toPixels(layout, 975)
     expect(px.main + px.plan).toBeCloseTo(975, 0)
@@ -235,5 +244,31 @@ describe('clampSplitterLayout', function () {
 
   it('does nothing before the container is measurable', function () {
     expect(clampSplitterLayout(STORED, 0)).toEqual(STORED)
+  })
+
+  it('does not squeeze the middle pane to zero on a fake-narrow container', function () {
+    // 最小化时客户区只有一两百 px：此时夹出来的「中栏 0」不是真实意图
+    const layout = { [SESSION_ID]: 23.2, [MAIN_ID]: 46.4, [PLAN_ID]: 30.4 }
+    expect(clampSplitterLayout(layout, 300)).toEqual(layout)
+    expect(clampSplitterLayout(layout, 420)).toEqual(layout)
+  })
+})
+
+describe('mergePreferredLayout overflow', function () {
+  it('scales the sides down instead of storing a sum above 100', function () {
+    const preferred = {
+      [SESSION_ID]: 18.7,
+      [MAIN_ID]: 46.4,
+      [PLAN_ID]: 81.3
+    }
+    const merged = mergePreferredLayout(preferred, preferred, {
+      isSidebarOpen: true,
+      isAsideOpen: true,
+      isAsideMaximized: false
+    })
+    const total = (merged[SESSION_ID] ?? 0) + (merged[MAIN_ID] ?? 0) + (merged[PLAN_ID] ?? 0)
+    expect(total).toBeCloseTo(100, 6)
+    expect(merged[MAIN_ID]).toBeCloseTo(46.429, 2)
+    expect(merged[PLAN_ID]).toBeGreaterThan(merged[SESSION_ID])
   })
 })

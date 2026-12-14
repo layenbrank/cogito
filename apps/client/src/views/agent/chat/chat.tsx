@@ -227,6 +227,8 @@ function AgentChatLayout() {
   const isBootstrappedRef = useRef(false)
   /** 容器尺寸变化后延到下一帧再读实际比例（此时库已重算完 ptg） */
   const resizeSyncFrameRef = useRef(0)
+  /** 解冻后的补写：等库的 ResizeObserver 落定一帧再钉 applied */
+  const unfreezeFrameRef = useRef(0)
 
   const showSidebar = isSidebarOpen && !isAsideMaximized
   const showAside = isAsideMaximized || isAsideOpen
@@ -235,11 +237,15 @@ function AgentChatLayout() {
   /** 唯一写回 Splitter 的入口：永远是 applied，不是「偏好展开比例」 */
   const commitAppliedLayout = useCallback(
     function (open: SplitterOpen) {
+      const width = bodyRef.current?.getBoundingClientRect().width ?? 0
+      // 假窄帧（最小化 / 壳层重排）量不出真实几何：保留上一份健康的 applied。
+      // 把「中栏 0 宽」写进分栏会让它在窗口恢复后也回不来 —— 库会把它当成已折叠。
+      if (width > 0 && width < LAYOUT_WIDTH_GUARD) return appliedLayoutRef.current
       // 偏好里存的是比例，min/max 得按**当前**容器宽度换算：直接回放比例会把侧栏压到
       // SESSION_MIN 以下（标题挤成 0 宽、行内按钮重叠），setLayout 自己不管 min。
       const applied = clampSplitterLayout(
         resolveSplitterLayout(open, preferredLayoutRef.current),
-        bodyRef.current?.getBoundingClientRect().width ?? 0
+        width
       )
       appliedLayoutRef.current = applied
       try {
@@ -568,13 +574,23 @@ function AgentChatLayout() {
   )
 
   /**
-   * 假窄进入/离开：回放 applied（已含开合）。
-   * 与「开合变化」effect 合并职责上不重复写分支；此处专盯窗口几何变化。
+   * 最小化 / 假窄结束：回放 applied（已含开合），但要等库自己重算完这一帧。
+   * 同一帧里 `setLayout` 与 ResizeObserver 谁先谁后不确定，提前写会被库的重算覆盖。
    */
   useLayoutEffect(
     function () {
       if (!isBootstrappedRef.current) return
-      commitAppliedLayout(openRef.current)
+      if (isWindowMinimized || isShellNarrow) return
+      if (unfreezeFrameRef.current !== 0) window.cancelAnimationFrame(unfreezeFrameRef.current)
+      unfreezeFrameRef.current = window.requestAnimationFrame(function () {
+        unfreezeFrameRef.current = 0
+        commitAppliedLayout(openRef.current)
+      })
+      return function () {
+        if (unfreezeFrameRef.current === 0) return
+        window.cancelAnimationFrame(unfreezeFrameRef.current)
+        unfreezeFrameRef.current = 0
+      }
     },
     [isWindowMinimized, isShellNarrow, groupRef, commitAppliedLayout]
   )

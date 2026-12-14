@@ -12,9 +12,10 @@ import {
 } from 'react'
 
 import { parseChildren } from './parse-children'
+import { bootstrapPtgSizes, reclampPtgSizes } from './reclamp-util'
 import { SplitterHandleView } from './splitter-handle'
 import { SplitterPaneView } from './splitter-pane'
-import { autoPtgSizes, fitPtgSizes, limitPtgSizes, ptgToLayoutPct, sizeToPtg } from './size-util'
+import { ptgToLayoutPct, sizeToPtg } from './size-util'
 import { webviewChromeProps } from '../../lib/webview-cover'
 import type {
   GroupHandle,
@@ -39,6 +40,12 @@ function assignPaneRef(paneRef: PaneItem['paneRef'], handle: PaneHandle | null) 
   paneRef.current = handle
 }
 
+/**
+ * 自研分栏：比例驱动（ptg 0..1），pane 用 flex-basis 落地。
+ *
+ * 「被挤扁」不等于「已折叠」：折叠意图单独记在 `collapsedIntentRef`，容器窄到装不下时
+ * 按份额等比压缩（`reclamp-util`），窗口恢复后照偏好的像素宽弹回。
+ */
 function Splitter(props: SplitterProps) {
   const {
     id,
@@ -79,6 +86,11 @@ function Splitter(props: SplitterProps) {
   /** 一次拖拽是否已收尾：pointerup / pointercancel / blur / buttons===0 多条路径会同时命中 */
   const dragEndedRef = useRef(false)
   const collapsedCacheRef = useRef<Record<string, number>>({})
+  /**
+   * 折叠意图：只有命令（collapse / expand / setLayout）能改它，**不从当前尺寸推断**。
+   * 用尺寸推断会把「容器窄到把某栏挤成 0」误记成「用户收起」，之后窗口再放大也回不来。
+   */
+  const collapsedIntentRef = useRef<Set<string>>(new Set())
   const pxSnapshotRef = useRef<Record<string, number>>({})
   const panesRef = useRef(panes)
   panesRef.current = panes
@@ -153,123 +165,50 @@ function Splitter(props: SplitterProps) {
     return { min, max }
   }
 
+  /** 折叠意图与布局对齐：bootstrap 与 setLayout 是权威来源，直接覆盖 */
+  function syncCollapsedIntent(flags: readonly boolean[]) {
+    const intent = collapsedIntentRef.current
+    intent.clear()
+    panesRef.current.forEach(function (pane, index) {
+      if (flags[index]) intent.add(pane.id)
+    })
+  }
+
+  function findCollapsedIntent(): boolean[] {
+    const intent = collapsedIntentRef.current
+    return panesRef.current.map(function (pane) {
+      return intent.has(pane.id)
+    })
+  }
+
   function bootstrapSizes(px: number): number[] {
-    const currentPanes = panesRef.current
-    if (currentPanes.length === 0 || px <= 0) return []
-
     const layout = defaultLayoutRef.current ?? defaultLayoutByWidthRef.current?.(px)
-    const fromLayout: (number | undefined)[] = currentPanes.map(function (pane) {
-      const stored = layout?.[pane.id]
-      if (typeof stored === 'number' && Number.isFinite(stored)) {
-        return stored / 100
-      }
-      return sizeToPtg(pane.defaultSize, px)
+    const result = bootstrapPtgSizes({
+      panes: panesRef.current,
+      layout,
+      containerPx: px
     })
-
-    const mins = currentPanes.map(function (pane) {
-      return findMinMaxPtg(pane, px).min
+    syncCollapsedIntent(result.collapsed)
+    if (!(px > 0)) return result.ptgs
+    // 首屏即用户宽度基线：之后被挤窄时不覆盖快照，恢复时才能回到这个像素宽
+    panesRef.current.forEach(function (pane, index) {
+      if (!pane.preservePixel || result.collapsed[index]) return
+      pxSnapshotRef.current[pane.id] = (result.ptgs[index] ?? 0) * px
     })
-    const maxes = currentPanes.map(function (pane) {
-      return findMinMaxPtg(pane, px).max
-    })
-
-    // 折叠态：layout 里接近 0 的保持 0
-    const collapsedFlags = fromLayout.map(function (size, index) {
-      if (size === undefined) return false
-      return size * px <= currentPanes[index]!.collapsedSize + COLLAPSED_EPS_PX
-    })
-
-    let next = autoPtgSizes(fromLayout, mins, maxes)
-    next = limitPtgSizes(next, mins, collapsedFlags)
-    // 夹完 min 后总和可能超过 1（窄窗下三栏 min 就装不下），再按 min/max 拟合回 100%：
-    // pane 是 shrink-0，不拟合的话超出部分会被裁在右/下边缘（右侧栏看起来少一截）。
-    next = fitPtgSizes(next, mins, maxes)
-    // 强制折叠档位
-    next = next.map(function (size, index) {
-      if (!collapsedFlags[index]) return size
-      return currentPanes[index]!.collapsedSize / px
-    })
-    return next
+    return result.ptgs
   }
 
   function reclampOnContainerResize(prevPtgs: number[], nextPx: number, prevPx: number) {
-    const currentPanes = panesRef.current
-    if (currentPanes.length === 0 || nextPx <= 0) return prevPtgs
-
-    const collapsedFlags = findCollapsedFlags(prevPtgs, prevPx || nextPx)
-    let next = [...prevPtgs]
-
-    // preservePixel：按上次像素宽换算新比例
-    const preservedPx: (number | undefined)[] = currentPanes.map(function (pane, index) {
-      if (!pane.preservePixel || collapsedFlags[index]) return undefined
-      const snap = pxSnapshotRef.current[pane.id]
-      if (typeof snap === 'number') return snap
-      return prevPtgs[index]! * (prevPx || nextPx)
+    const result = reclampPtgSizes({
+      panes: panesRef.current,
+      prevPtgs,
+      prevPx,
+      nextPx,
+      collapsed: findCollapsedIntent(),
+      snapshots: pxSnapshotRef.current
     })
-
-    const hasPreserve = preservedPx.some(function (value) {
-      return value !== undefined
-    })
-    if (hasPreserve) {
-      const explicit: (number | undefined)[] = preservedPx.map(function (pxSize, index) {
-        if (collapsedFlags[index]) {
-          return currentPanes[index]!.collapsedSize / nextPx
-        }
-        if (pxSize === undefined) return undefined
-        return pxSize / nextPx
-      })
-      const mins = currentPanes.map(function (pane, index) {
-        return collapsedFlags[index] ? 0 : findMinMaxPtg(pane, nextPx).min
-      })
-      const maxes = currentPanes.map(function (pane, index) {
-        return collapsedFlags[index] ? 0 : findMinMaxPtg(pane, nextPx).max
-      })
-      next = autoPtgSizes(explicit, mins, maxes)
-      // 保像素的栏在窗口变窄时同样要让位：显式像素 + 其余栏 min 可能超过一屏，
-      // 不拟合就会被裁在右边缘（右侧栏看起来少一截）。
-      next = fitPtgSizes(next, mins, maxes)
-      next = next.map(function (size, index) {
-        if (!collapsedFlags[index]) return size
-        return currentPanes[index]!.collapsedSize / nextPx
-      })
-    } else {
-      const mins = currentPanes.map(function (pane, index) {
-        return collapsedFlags[index] ? 0 : findMinMaxPtg(pane, nextPx).min
-      })
-      next = limitPtgSizes(next, mins, collapsedFlags)
-      // 折叠栏钉住 collapsedSize
-      next = next.map(function (size, index) {
-        if (!collapsedFlags[index]) return size
-        return currentPanes[index]!.collapsedSize / nextPx
-      })
-      const maxes = currentPanes.map(function (pane, index) {
-        return collapsedFlags[index] ? 0 : findMinMaxPtg(pane, nextPx).max
-      })
-      next = autoPtgSizes(
-        next.map(function (size) {
-          return size
-        }),
-        mins,
-        maxes
-      )
-      next = next.map(function (size, index) {
-        if (!collapsedFlags[index]) return size
-        return currentPanes[index]!.collapsedSize / nextPx
-      })
-    }
-
-    currentPanes.forEach(function (pane, index) {
-      if (pane.preservePixel && !collapsedFlags[index]) {
-        const fittedPx = next[index]! * nextPx
-        const snapshot = pxSnapshotRef.current[pane.id]
-        // 窄窗被迫压小时不覆盖快照：窗口再放大才回得到原来的像素宽
-        if (typeof snapshot !== 'number' || fittedPx >= snapshot - 0.5) {
-          pxSnapshotRef.current[pane.id] = fittedPx
-        }
-      }
-    })
-
-    return next
+    pxSnapshotRef.current = result.snapshots
+    return result.ptgs
   }
 
   // 容器尺寸
@@ -285,17 +224,20 @@ function Splitter(props: SplitterProps) {
         const nextPx = isVertical ? rect.height : rect.width
         if (nextPx <= 0) return
 
-        updateContainerPx(function (prevPx) {
-          if (Math.abs(prevPx - nextPx) < 0.5) return prevPx
+        const prevPx = containerPxRef.current
+        if (Math.abs(prevPx - nextPx) < 0.5) return
 
-          updatePtgSizes(function (prevPtgs) {
-            if (prevPtgs.length === 0 || prevPtgs.length !== panesRef.current.length) {
-              return bootstrapSizes(nextPx)
-            }
-            return reclampOnContainerResize(prevPtgs, nextPx, prevPx)
-          })
-          return nextPx
-        })
+        const prevPtgs = ptgSizesRef.current
+        const nextPtgs =
+          prevPtgs.length === 0 || prevPtgs.length !== panesRef.current.length
+            ? bootstrapSizes(nextPx)
+            : reclampOnContainerResize(prevPtgs, nextPx, prevPx)
+
+        // 先写 ref 再 setState：ResizeObserver 会连发，下一次 sync 读到的必须是最新几何
+        containerPxRef.current = nextPx
+        ptgSizesRef.current = nextPtgs
+        updateContainerPx(nextPx)
+        if (!isSamePtg(nextPtgs, prevPtgs)) updatePtgSizes(nextPtgs)
       }
 
       sync()
@@ -312,10 +254,10 @@ function Splitter(props: SplitterProps) {
   useEffect(
     function () {
       if (containerPx <= 0) return
-      updatePtgSizes(function (prev) {
-        if (prev.length === panes.length) return prev
-        return bootstrapSizes(containerPx)
-      })
+      if (ptgSizesRef.current.length === panes.length) return
+      const next = bootstrapSizes(containerPx)
+      ptgSizesRef.current = next
+      updatePtgSizes(next)
     },
     [paneIdsKey, containerPx, panes.length]
   )
@@ -363,6 +305,7 @@ function Splitter(props: SplitterProps) {
     if (sizePx <= pane.collapsedSize + COLLAPSED_EPS_PX) return
 
     collapsedCacheRef.current[pane.id] = sizePx
+    collapsedIntentRef.current.add(pane.id)
     const collapsedPtg = pane.collapsedSize / px
     const freed = current[index]! - collapsedPtg
     current[index] = collapsedPtg
@@ -387,6 +330,7 @@ function Splitter(props: SplitterProps) {
     const sizePx = current[index]! * px
     if (sizePx > pane.collapsedSize + COLLAPSED_EPS_PX) return
 
+    collapsedIntentRef.current.delete(pane.id)
     const cached = collapsedCacheRef.current[pane.id]
     const minPtg = findMinMaxPtg(pane, px).min
     const maxPtg = findMinMaxPtg(pane, px).max
@@ -471,6 +415,10 @@ function Splitter(props: SplitterProps) {
       current[index] += delta
       current[donor] -= delta
     }
+    // resize 只会展开：把它从折叠意图里摘掉，否则容器变化时又被钉回 0
+    if (current[index]! * px > currentPanes[index]!.collapsedSize + COLLAPSED_EPS_PX) {
+      collapsedIntentRef.current.delete(currentPanes[index]!.id)
+    }
     writePtgSizes(current, { isUserInteraction: false }, false)
   }
 
@@ -478,6 +426,14 @@ function Splitter(props: SplitterProps) {
   useLayoutEffect(
     function () {
       const currentPanes = panesRef.current
+      const liveIds = new Set(
+        currentPanes.map(function (pane) {
+          return pane.id
+        })
+      )
+      for (const id of collapsedIntentRef.current) {
+        if (!liveIds.has(id)) collapsedIntentRef.current.delete(id)
+      }
       currentPanes.forEach(function (pane, index) {
         const handle: PaneHandle = {
           collapse() {
@@ -553,6 +509,12 @@ function Splitter(props: SplitterProps) {
               if (normalized[i]! > 0) normalized[i]! *= scale
             }
           }
+          // 调用方给的 0 是「本意收起」：写进意图，容器再变也不会被挤回来
+          syncCollapsedIntent(
+            normalized.map(function (value) {
+              return value <= Number.EPSILON
+            })
+          )
           writePtgSizes(normalized, { isUserInteraction: false }, false)
         },
         findLayout() {
