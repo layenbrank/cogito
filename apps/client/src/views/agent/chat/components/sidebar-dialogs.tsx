@@ -1,13 +1,3 @@
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '@cogito/design/components/alert-dialog'
 import { Button } from '@cogito/design/components/button'
 import {
   Dialog,
@@ -18,8 +8,6 @@ import {
   DialogTitle
 } from '@cogito/design/components/dialog'
 import { Input } from '@cogito/design/components/input'
-
-import type { SidebarSession } from './use-sidebar-branches.ts'
 
 interface SidebarRenameDialogProps {
   open: boolean
@@ -64,37 +52,4 @@ function SidebarRenameDialog(props: SidebarRenameDialogProps) {
   )
 }
 
-interface SidebarRemoveDialogProps {
-  session: SidebarSession | null
-  onClose: () => void
-  onConfirm: () => void
-}
-
-function SidebarRemoveDialog(props: SidebarRemoveDialogProps) {
-  return (
-    <AlertDialog
-      open={props.session !== null}
-      onOpenChange={function (open) {
-        if (!open) props.onClose()
-      }}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>移除会话</AlertDialogTitle>
-          <AlertDialogDescription>
-            {`确定移除「${props.session?.title ?? ''}」？此操作不可恢复。`}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            onClick={props.onConfirm}>
-            移除
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
-
-export { SidebarRenameDialog, SidebarRemoveDialog }
+export { SidebarRenameDialog }

@@ -9,14 +9,13 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@cogito/design/components/dropdown-menu'
-import { Popover, PopoverContent, PopoverTrigger } from '@cogito/design/components/popover'
 import { clsx } from 'clsx'
-import dayjs from 'dayjs'
+import { useState } from 'react'
 
 import styles from './sidebar.module.scss'
+import { SidebarSessionRow } from './sidebar-session-row.tsx'
 import { UNGROUPED_WORKSPACE, findWorkspaceIcon } from '@/features/agent/model/workspace'
 import type { SidebarSession } from './use-sidebar-branches.ts'
 import { useAgentStore } from '@/features/agent/history'
@@ -36,8 +35,6 @@ interface SidebarWorkspaceTreeProps {
   expandedKeySet: Set<string>
   activeSessionID: string | null
   activeWorkspaceID: string | null
-  hoverSessionID: string | null
-  onHoverSessionChange: (id: string | null) => void
   onExpandedKeysChange: (update: (keys: string[]) => string[]) => void
   onActivateSession: (session: SidebarSession) => void
   onInsertSession: (workspaceID: string) => void
@@ -48,6 +45,12 @@ interface SidebarWorkspaceTreeProps {
 }
 
 function SidebarWorkspaceTree(props: SidebarWorkspaceTreeProps) {
+  /**
+   * 正在就地确认删除的会话。用行内确认条代替居中 AlertDialog：
+   * 指针不用横穿窗口、也不用先记住「刚点的是哪一条」——确认就在那一行原地出现。
+   */
+  const [confirmingID, updateConfirmingID] = useState<string | null>(null)
+
   function findWorkspaceLabel(branch: WorkspaceBranch) {
     const isUngrouped = branch.id === UNGROUPED_WORKSPACE
     return (
@@ -134,27 +137,6 @@ function SidebarWorkspaceTree(props: SidebarWorkspaceTreeProps) {
     )
   }
 
-  function findSessionHover(branch: WorkspaceBranch, session: SidebarSession) {
-    return (
-      <>
-        <p className={clsx(styles.hoverTitle, 'line-clamp-2')}>{session.title}</p>
-        <span className="text-muted-foreground text-xs">
-          {dayjs(session.updatedAt).format('M月D日')}
-        </span>
-        <span className="text-muted-foreground text-xs">{branch.title}</span>
-        {branch.paths.map(function (path) {
-          return (
-            <span
-              key={path}
-              className="text-muted-foreground truncate text-xs">
-              {path}
-            </span>
-          )
-        })}
-      </>
-    )
-  }
-
   function findSessionChildren(branch: WorkspaceBranch) {
     if (branch.sessions.length === 0) {
       return <span className={styles.emptySession}>暂无会话</span>
@@ -162,116 +144,33 @@ function SidebarWorkspaceTree(props: SidebarWorkspaceTreeProps) {
     return (
       <div className="flex flex-col gap-0.5">
         {branch.sessions.map(function (session) {
-          const active = props.activeSessionID === session.id
           return (
-            <span
+            <SidebarSessionRow
               key={session.id}
-              className={clsx(styles.sessionRow, active && styles.sessionActive)}>
-              <Popover
-                open={props.hoverSessionID === session.id}
-                onOpenChange={function (open, details) {
-                  // 点击用于切换会话，不打开预览；仅悬停打开
-                  if (open && details.reason === 'trigger-press') return
-                  props.onHoverSessionChange(open ? session.id : null)
-                }}>
-                <PopoverTrigger
-                  openOnHover
-                  delay={350}
-                  // 点击切会话：挂在 Trigger 上，避免 render 合并时吞掉 Button.onClick
-                  onClick={function () {
-                    props.onActivateSession(session)
-                  }}
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className={styles.sessionMain}
-                    />
-                  }>
-                  <Icon
-                    icon="lucide:file-text"
-                    className="size-3.5 shrink-0"
-                  />
-                  <span className={styles.sessionTitle}>{session.title}</span>
-                  {session.unread && !active ? (
-                    <span
-                      className="bg-primary size-1.5 shrink-0 rounded-full"
-                      title="有未读回复"
-                      aria-label="有未读回复"
-                    />
-                  ) : null}
-                  {session.isRunning ? (
-                    <Icon
-                      icon="lucide:loader-2"
-                      className="text-muted-foreground size-3.5 shrink-0 animate-spin"
-                      aria-label="正在生成"
-                    />
-                  ) : null}
-                </PopoverTrigger>
-                <PopoverContent
-                  side="right"
-                  align="start"
-                  className={styles.hoverCard}>
-                  {findSessionHover(branch, session)}
-                </PopoverContent>
-              </Popover>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      className={styles.sessionMore}
-                      aria-label="会话菜单"
-                    />
-                  }>
-                  <Icon
-                    icon="lucide:ellipsis"
-                    width={16}
-                    height={16}
-                  />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className="w-40">
-                  <DropdownMenuItem
-                    onClick={function () {
-                      props.onRenameSession(session)
-                    }}>
-                    <Icon
-                      icon="lucide:pencil"
-                      width={14}
-                      height={14}
-                    />
-                    重命名
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={function () {
-                      props.onTogglePinned(session)
-                    }}>
-                    <Icon
-                      icon={session.pinned ? 'lucide:pin-off' : 'lucide:pin'}
-                      width={14}
-                      height={14}
-                    />
-                    {session.pinned ? '取消置顶' : '置顶'}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={function () {
-                      props.onRemoveSession(session)
-                    }}>
-                    <Icon
-                      icon="lucide:trash-2"
-                      width={14}
-                      height={14}
-                    />
-                    移除会话
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </span>
+              branch={branch}
+              session={session}
+              isActive={props.activeSessionID === session.id}
+              isConfirmingRemove={confirmingID === session.id}
+              onActivate={function () {
+                props.onActivateSession(session)
+              }}
+              onRename={function () {
+                props.onRenameSession(session)
+              }}
+              onTogglePinned={function () {
+                props.onTogglePinned(session)
+              }}
+              onRequestRemove={function () {
+                updateConfirmingID(session.id)
+              }}
+              onCancelRemove={function () {
+                updateConfirmingID(null)
+              }}
+              onConfirmRemove={function () {
+                updateConfirmingID(null)
+                props.onRemoveSession(session)
+              }}
+            />
           )
         })}
       </div>
@@ -341,4 +240,3 @@ function SidebarWorkspaceTree(props: SidebarWorkspaceTreeProps) {
 
 export { SidebarWorkspaceTree }
 export type { WorkspaceBranch }
-

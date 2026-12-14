@@ -220,6 +220,21 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+
+  /* 未悬停时把两个按钮让出来给工作区名；悬停或键盘进入才出现 */
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspaceActions {
+    transition: none;
+  }
+}
+
+.workspaceHeader:hover .workspaceActions,
+.workspaceHeader:focus-within .workspaceActions {
+  opacity: 1;
 }
 
 .workspaceAction {
@@ -236,6 +251,9 @@
 }
 
 .sessionRow {
+  --session-row-bg: transparent;
+
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0;
@@ -244,12 +262,10 @@
   padding: 0 4px 0 2px;
   border-radius: 8px;
 
+  /* 透明底在悬停时会把行尾按钮透出来，所以用不透明等效色（侧栏底是 --card） */
   &:hover {
-    background: color-mix(in oklab, var(--muted) 45%, transparent);
-
-    .sessionMore {
-      opacity: 1;
-    }
+    --session-row-bg: color-mix(in oklab, var(--muted) 45%, var(--card));
+    background: var(--session-row-bg);
 
     .sessionMain {
       color: var(--foreground);
@@ -258,16 +274,66 @@
 }
 
 .sessionActive {
-  background: color-mix(in oklab, var(--muted) 70%, transparent);
-
-  .sessionMore {
-    opacity: 1;
-  }
+  --session-row-bg: color-mix(in oklab, var(--muted) 70%, var(--card));
+  background: var(--session-row-bg);
 
   .sessionMain {
     color: var(--foreground);
     font-weight: 500;
   }
+}
+
+/**
+ * 未读 / 运行中标记：绝对定位到行的左侧缩进里（`sessionBody` 有 18px 缩进）。
+ * 这样每行标题都从左边界同一个位置开始；以前标记在标题前，带标记的行会整体右移。
+ */
+.sessionStatus {
+  position: absolute;
+  inset-inline-start: -14px;
+  top: 50%;
+  display: flex;
+  width: 12px;
+  align-items: center;
+  justify-content: center;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+/**
+ * 行尾操作（⋯ / 删除）：**绝对定位浮在行尾**，不占标题的行宽。
+ * 以前它们是行内元素，一直占着 48px，标题在 248 宽的侧栏里只能显示十来字。
+ * 左边缘做一小段渐变，文字是在按钮底下淡出，而不是被硬切一刀。
+ */
+.sessionActions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-start: 10px;
+  border-radius: 8px;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--session-row-bg, transparent) 12px,
+    var(--session-row-bg, transparent)
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sessionActions {
+    transition: none;
+  }
+}
+
+.sessionRow:hover .sessionActions,
+.sessionRow:focus-within .sessionActions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .sessionMain {
@@ -276,15 +342,17 @@
   min-width: 0;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
+  gap: 6px;
   height: auto;
   min-height: 34px;
   margin: 0;
-  padding: 6px 6px 6px 8px;
+  /* 行尾只留一点点内边距：悬停按钮浮在上面，标题能用到几乎整行宽 */
+  padding: 6px 8px 6px 8px;
   border: none;
   border-radius: 0;
   background: transparent;
-  color: var(--muted-foreground);
+  /* 未选中的会话不再灰成一片：留一点对比度差，读得清又不抢当前项 */
+  color: color-mix(in oklab, var(--foreground) 76%, transparent);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
@@ -301,13 +369,44 @@
 .sessionMore {
   flex-shrink: 0;
   margin: 0;
-  opacity: 0;
   color: var(--muted-foreground);
 
   &:hover {
     color: var(--foreground);
     background: transparent;
   }
+}
+
+/* 行内直删：与 ⋯ 一起在悬停时出现，点它当场变成确认条（不再弹居中对话框） */
+.sessionRemove {
+  flex-shrink: 0;
+  margin: 0;
+  opacity: 0;
+  color: var(--muted-foreground);
+
+  &:hover {
+    color: var(--destructive);
+    background: transparent;
+  }
+}
+
+.sessionRow:hover .sessionRemove,
+.sessionRow:focus-within .sessionRemove {
+  opacity: 1;
+}
+
+/* 就地确认条：与行同高、同一内边距，视觉上就是「这一行变成了提问」 */
+.sessionConfirm {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 34px;
+  margin-inline: 2px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--destructive) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--destructive) 25%, transparent);
 }
 
 .sessionTitle {
@@ -341,13 +440,9 @@
 }
 
 .hoverCard {
-  width: 260px !important;
-}
-
-.hoverTitle {
-  margin: 0;
-  font-size: 13px;
-  color: var(--foreground);
+  width: 264px !important;
+  padding: 0 !important;
+  overflow: hidden;
 }
 
 .profile {

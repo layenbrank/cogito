@@ -13,7 +13,7 @@ import { toast } from 'sonner'
 
 import { SessionSearch } from './session-search'
 import styles from './sidebar.module.scss'
-import { SidebarRenameDialog, SidebarRemoveDialog } from './sidebar-dialogs.tsx'
+import { SidebarRenameDialog } from './sidebar-dialogs.tsx'
 import { SidebarProfileBar } from './sidebar-profile-bar.tsx'
 import { SidebarScenarioNav } from './sidebar-scenario-nav.tsx'
 import { SidebarWorkspaceTree } from './sidebar-workspace-tree.tsx'
@@ -58,8 +58,6 @@ function AgentSidebar(props: SidebarProps) {
   const [renameValue, updateRenameValue] = useState('')
   const [formOpen, updateFormOpen] = useState(false)
   const [editingWorkspaceID, updateEditingWorkspaceID] = useState<string | null>(null)
-  const [pendingRemove, updatePendingRemove] = useState<SidebarSession | null>(null)
-  const [hoverSessionID, updateHoverSessionID] = useState<string | null>(null)
 
   const isSearchOpen = Boolean(props.isSearchOpen)
   const displayName = user?.username || '未登录'
@@ -120,11 +118,10 @@ function AgentSidebar(props: SidebarProps) {
     updateRenaming(null)
   }
 
-  function handleRemoveSession() {
-    const target = pendingRemove
-    updatePendingRemove(null)
-    if (!target) return
-    aui.threads.item({ id: target.id }).delete()
+  /** 引用已经就地确认过（行内「移除 / 取消」），这里直接删，不再弹第二个对话框 */
+  function handleRemoveSession(session: SidebarSession) {
+    aui.threads.item({ id: session.id }).delete()
+    toast.success(`已移除「${session.title}」`)
   }
 
   async function handleTogglePinned(session: SidebarSession) {
@@ -206,8 +203,6 @@ function AgentSidebar(props: SidebarProps) {
             expandedKeySet={branchState.expandedKeySet}
             activeSessionID={activeThreadID}
             activeWorkspaceID={activeWorkspaceID}
-            hoverSessionID={hoverSessionID}
-            onHoverSessionChange={updateHoverSessionID}
             onExpandedKeysChange={branchState.updateExpandedKeys}
             onActivateSession={handleActivateSession}
             onInsertSession={function (workspaceID) {
@@ -217,7 +212,7 @@ function AgentSidebar(props: SidebarProps) {
               updateRenameValue(session.title)
               updateRenaming({ id: session.id, title: session.title })
             }}
-            onRemoveSession={updatePendingRemove}
+            onRemoveSession={handleRemoveSession}
             onTogglePinned={function (session) {
               void handleTogglePinned(session)
             }}
@@ -244,16 +239,6 @@ function AgentSidebar(props: SidebarProps) {
         }}
         onConfirm={function () {
           handleRename()
-        }}
-      />
-
-      <SidebarRemoveDialog
-        session={pendingRemove}
-        onClose={function () {
-          updatePendingRemove(null)
-        }}
-        onConfirm={function () {
-          handleRemoveSession()
         }}
       />
 
