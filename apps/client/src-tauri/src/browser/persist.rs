@@ -93,7 +93,9 @@ pub fn to_file(tabs: &[BrowserTab], active: Option<&str>) -> TabsFile {
         records.drain(0..records.len() - MAX_TABS);
     }
     let active = match active {
-        Some(label) if records.iter().any(|record| record.label == label) => Some(label.to_string()),
+        Some(label) if records.iter().any(|record| record.label == label) => {
+            Some(label.to_string())
+        }
         _ => records.last().map(|record| record.label.clone()),
     };
     TabsFile {
@@ -148,7 +150,10 @@ fn write_at(path: &Path, file: &TabsFile) {
         return;
     };
     if let Err(error) = std::fs::create_dir_all(parent) {
-        log::warn!("browser: 创建标签持久化目录失败（{}）: {error}", parent.display());
+        log::warn!(
+            "browser: 创建标签持久化目录失败（{}）: {error}",
+            parent.display()
+        );
         return;
     }
     let bytes = match serde_json::to_vec_pretty(file) {
@@ -262,7 +267,11 @@ mod tests {
     #[test]
     fn to_file_skips_blank_tabs() {
         let file = to_file(
-            &[tab("a", "https://a.test/"), tab("b", BLANK_URL), tab("c", "  ")],
+            &[
+                tab("a", "https://a.test/"),
+                tab("b", BLANK_URL),
+                tab("c", "  "),
+            ],
             Some("c"),
         );
         assert_eq!(file.tabs.len(), 1);
@@ -303,7 +312,11 @@ mod tests {
     #[test]
     fn parse_file_rejects_other_versions_and_garbage() {
         assert!(parse_file("not json").tabs.is_empty());
-        assert!(parse_file(&format!("{{\"version\":{},\"tabs\":[]}}", VERSION + 1)).tabs.is_empty());
+        assert!(
+            parse_file(&format!("{{\"version\":{},\"tabs\":[]}}", VERSION + 1))
+                .tabs
+                .is_empty()
+        );
         assert!(parse_file("{}").tabs.is_empty());
     }
 

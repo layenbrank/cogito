@@ -142,7 +142,10 @@ impl ThumbService {
         if cache.len() >= SOURCE_CACHE_LIMIT {
             cache.clear();
         }
-        cache.insert(asset_id.to_string(), (version.to_string(), path.to_string()));
+        cache.insert(
+            asset_id.to_string(),
+            (version.to_string(), path.to_string()),
+        );
     }
 
     /// 返回 true 表示这次该做一次容量检查。
@@ -593,7 +596,11 @@ fn read_slice(source: &Path, plan: OriginalPlan) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn original_reply(bytes: Vec<u8>, plan: OriginalPlan, content_type: &'static str) -> Response<Vec<u8>> {
+fn original_reply(
+    bytes: Vec<u8>,
+    plan: OriginalPlan,
+    content_type: &'static str,
+) -> Response<Vec<u8>> {
     // HEAD 请求的 body 是空的，但 `Content-Length` 必须报「本来会回多少」
     let length = if plan.total == 0 {
         0
@@ -615,7 +622,9 @@ fn original_reply(bytes: Vec<u8>, plan: OriginalPlan, content_type: &'static str
     } else {
         builder = builder.status(StatusCode::OK);
     }
-    builder.body(bytes).unwrap_or_else(|_| Response::new(Vec::new()))
+    builder
+        .body(bytes)
+        .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
 /// `/o/<assetID>/<version>`：查库拿源路径 → 读计划中的一段 → 回。
@@ -651,22 +660,22 @@ async fn serve_original<R: Runtime>(
     };
 
     let content_type = content_type_for(&source);
-    let is_streamable =
-        content_type.starts_with("video/") || content_type.starts_with("audio/");
+    let is_streamable = content_type.starts_with("video/") || content_type.starts_with("audio/");
     let log_path = source.display().to_string();
     let read_source = source.clone();
-    let read = tauri::async_runtime::spawn_blocking(move || -> Result<(OriginalPlan, Vec<u8>), String> {
-        let len = std::fs::metadata(&read_source)
-            .map_err(|error| format!("无法读取 {}：{error}", read_source.display()))?
-            .len();
-        let plan = plan_original(len, is_streamable, range.as_deref());
-        if is_head {
-            return Ok((plan, Vec::new()));
-        }
-        let bytes = read_slice(&read_source, plan)?;
-        Ok((plan, bytes))
-    })
-    .await;
+    let read =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(OriginalPlan, Vec<u8>), String> {
+            let len = std::fs::metadata(&read_source)
+                .map_err(|error| format!("无法读取 {}：{error}", read_source.display()))?
+                .len();
+            let plan = plan_original(len, is_streamable, range.as_deref());
+            if is_head {
+                return Ok((plan, Vec::new()));
+            }
+            let bytes = read_slice(&read_source, plan)?;
+            Ok((plan, bytes))
+        })
+        .await;
 
     match read {
         Ok(Ok((plan, bytes))) => responder.respond(original_reply(bytes, plan, content_type)),
@@ -864,7 +873,10 @@ mod tests {
         let plan = plan_original(1000, false, Some("bytes=10-19"));
         let bytes = read_slice(&file, plan).expect("读分片");
         assert_eq!(bytes.len(), 10);
-        assert_eq!((plan.start, plan.end, plan.total, plan.is_partial), (10, 19, 1000, true));
+        assert_eq!(
+            (plan.start, plan.end, plan.total, plan.is_partial),
+            (10, 19, 1000, true)
+        );
 
         let plan = plan_original(1000, false, None);
         let bytes = read_slice(&file, plan).expect("读整份");

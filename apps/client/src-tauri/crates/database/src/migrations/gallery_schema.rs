@@ -104,5 +104,8 @@ pub fn tables() -> Vec<&'static str> {
 /// 老库补列（`CREATE IF NOT EXISTS` 不会改既有表结构）。
 /// 调用方需先按 `pragma_table_info` 判断缺列再执行，避免重复 ADD 报错。
 pub fn column_patches() -> Vec<(&'static str, &'static str)> {
-    vec![("phash", "ALTER TABLE galleryAsset ADD COLUMN phash TEXT NULL")]
+    vec![(
+        "phash",
+        "ALTER TABLE galleryAsset ADD COLUMN phash TEXT NULL",
+    )]
 }

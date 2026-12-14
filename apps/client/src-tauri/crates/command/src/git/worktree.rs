@@ -64,8 +64,12 @@ fn parse_porcelain(raw: &str) -> Vec<WorktreeR> {
             "worktree" => entry.path = value.trim().to_string(),
             "HEAD" => entry.head = value.trim().to_string(),
             "branch" => {
-                entry.branch =
-                    Some(value.strip_prefix("refs/heads/").unwrap_or(value).to_string());
+                entry.branch = Some(
+                    value
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(value)
+                        .to_string(),
+                );
             }
             "bare" => entry.is_bare = true,
             "detached" => entry.is_detached = true,

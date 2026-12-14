@@ -250,7 +250,8 @@ mod tests {
 
     #[test]
     fn parses_front_matter_and_body() {
-        let document = Document::parse("---\ntype: concept\ntitle: 本地优先\ntags: [架构]\n---\n\n正文\n");
+        let document =
+            Document::parse("---\ntype: concept\ntitle: 本地优先\ntags: [架构]\n---\n\n正文\n");
         let front = document.front_matter.expect("front matter");
         assert_eq!(front.scalar("type"), Some("concept"));
         assert_eq!(front.scalar("title"), Some("本地优先"));

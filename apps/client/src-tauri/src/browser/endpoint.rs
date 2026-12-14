@@ -224,7 +224,9 @@ pub fn probe(port: u16) -> Result<(String, String, Vec<PageTarget>), String> {
     let ws_url = value
         .get("webSocketDebuggerUrl")
         .and_then(Value::as_str)
-        .ok_or_else(|| "/json/version 没有 webSocketDebuggerUrl（端口被别的进程占了？）".to_string())?
+        .ok_or_else(|| {
+            "/json/version 没有 webSocketDebuggerUrl（端口被别的进程占了？）".to_string()
+        })?
         .to_string();
     let browser = value
         .get("Browser")
@@ -297,7 +299,10 @@ fn http_get(port: u16, path: &str, timeout: Duration) -> Result<String, String> 
     if !status.contains(" 200") {
         return Err(format!("/{path} 返回 {status}"));
     }
-    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+    if head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
         return decode_chunked(body);
     }
     Ok(body.trim().to_string())

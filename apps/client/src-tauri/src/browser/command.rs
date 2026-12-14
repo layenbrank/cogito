@@ -274,7 +274,7 @@ pub async fn browser_agent_screenshot(
 ) -> Result<serde_json::Value, String> {
     // `fast` 只给浮层让位的占位帧用：单帧、JPEG、不校空白不重试
     if fast.unwrap_or(false) {
-        return super::capture::pause_frame(&app, &label).await
+        return super::capture::pause_frame(&app, &label).await;
     }
     // 默认 PNG（用户截图进输入框）；浮层暂停占位传 jpeg 控制体积
     super::capture::screenshot(&app, &label, format.as_deref(), false).await

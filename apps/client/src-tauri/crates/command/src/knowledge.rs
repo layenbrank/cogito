@@ -130,8 +130,14 @@ pub async fn knowledge_publish(
     path: String,
     mode: String,
 ) -> CommandResult<DocSummary> {
-    let doc = Service::toPublish(state.connection(), &spaceId, &path, parse_mode(&mode), "agent")
-        .await?;
+    let doc = Service::toPublish(
+        state.connection(),
+        &spaceId,
+        &path,
+        parse_mode(&mode),
+        "agent",
+    )
+    .await?;
     Service::to_summaries(vec![doc])
         .pop()
         .ok_or_else(|| Exception::Internal("发布结果缺失".to_string()))

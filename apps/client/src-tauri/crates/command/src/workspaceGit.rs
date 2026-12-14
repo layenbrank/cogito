@@ -909,7 +909,11 @@ async fn resolve_revision(cwd: &std::path::Path, rev: &str) -> Option<String> {
         .await
         .ok()?;
     let oid = out.trim().to_string();
-    if ok && !oid.is_empty() { Some(oid) } else { None }
+    if ok && !oid.is_empty() {
+        Some(oid)
+    } else {
+        None
+    }
 }
 
 /// 储藏里的文件清单：selector 先解析成真正的 commit，再交给 `show_commit`。
@@ -1090,8 +1094,7 @@ pub async fn workspaceGitWorktreeAdd(params: WorktreeAddP) -> CommandResult<Acti
 pub async fn workspaceGitWorktreeRemove(params: WorktreeRemoveP) -> CommandResult<ActionR> {
     let cwd = validate_path(&params.path)?;
     let target = git::validate_worktree_target(&params.target_path)?;
-    let summary =
-        git::remove_worktree(&cwd, &target, params.is_force.unwrap_or(false)).await?;
+    let summary = git::remove_worktree(&cwd, &target, params.is_force.unwrap_or(false)).await?;
     bump_status(&cwd);
     Ok(ActionR { summary })
 }

@@ -20,9 +20,9 @@ pub mod entity {
     pub mod gallery_keyword;
     pub mod gallery_root;
     pub mod gallery_smart_album;
-    pub mod knowledge_space;
     pub mod knowledge_doc;
     pub mod knowledge_index_state;
+    pub mod knowledge_space;
     pub mod magnetic_tile;
     pub mod mirror;
     pub mod overlay;
@@ -38,12 +38,12 @@ pub mod entity {
 
     #[allow(non_snake_case)]
     pub mod agent_message;
-    pub mod agent_run_cost;
-    pub mod agent_tool_audit;
     #[allow(non_snake_case)]
     pub mod agent_provider;
+    pub mod agent_run_cost;
     #[allow(non_snake_case)]
     pub mod agent_session;
+    pub mod agent_tool_audit;
     #[allow(non_snake_case)]
     pub mod agent_usage;
     #[allow(non_snake_case)]
@@ -61,11 +61,11 @@ pub mod entity {
     pub use agent_composer_queue::Entity as AgentComposerQueueEntity;
     pub use agent_goal::Entity as AgentGoalEntity;
     pub use agent_message::Entity as AgentMessageEntity;
-    pub use agent_run_cost::Entity as AgentRunCostEntity;
-    pub use agent_tool_audit::Entity as AgentToolAuditEntity;
     pub use agent_plan::Entity as AgentPlanEntity;
     pub use agent_provider::Entity as AgentProviderEntity;
+    pub use agent_run_cost::Entity as AgentRunCostEntity;
     pub use agent_session::Entity as AgentSessionEntity;
+    pub use agent_tool_audit::Entity as AgentToolAuditEntity;
     pub use agent_usage::Entity as AgentUsageEntity;
     pub use agent_workspace::Entity as AgentWorkspaceEntity;
     pub use agent_workspace_folder::Entity as AgentWorkspaceFolderEntity;
@@ -86,9 +86,9 @@ pub mod entity {
     pub use gallery_keyword::Entity as GalleryKeywordEntity;
     pub use gallery_root::Entity as GalleryRootEntity;
     pub use gallery_smart_album::Entity as GallerySmartAlbumEntity;
-    pub use knowledge_space::Entity as KnowledgeSpaceEntity;
     pub use knowledge_doc::Entity as KnowledgeDocEntity;
     pub use knowledge_index_state::Entity as KnowledgeIndexStateEntity;
+    pub use knowledge_space::Entity as KnowledgeSpaceEntity;
     pub use magnetic_tile::Entity as MagneticTileEntity;
     pub use mirror::Entity as MirrorEntity;
     pub use overlay::Entity as OverlayEntity;

@@ -45,11 +45,7 @@ fn read_or_seed(path: &Path, seed: &str) -> Result<String, Exception> {
 pub fn to_append_log(root: &Path, line: &str) -> Result<(), Exception> {
     let path = root.join("wiki").join("log.md");
     let existing = read_or_seed(&path, LOG_SEED)?;
-    let bullet = format!(
-        "- {} {}",
-        Utc::now().format("%Y-%m-%d %H:%M"),
-        line.trim()
-    );
+    let bullet = format!("- {} {}", Utc::now().format("%Y-%m-%d %H:%M"), line.trim());
     if existing.contains(&bullet) {
         return Ok(());
     }
@@ -83,9 +79,7 @@ pub fn to_rebuild_index(root: &Path, entries: &[IndexEntry]) -> Result<(), Excep
         .iter()
         .map(|entry| {
             let order = type_order(&entry.page_type);
-            let name = WIKI_TYPES
-                .get(order)
-                .map_or("other", |item| item.name);
+            let name = WIKI_TYPES.get(order).map_or("other", |item| item.name);
             (order, name, entry)
         })
         .collect();
@@ -149,9 +143,7 @@ mod tests {
         assert!(content.contains("## entity"));
         assert!(content.contains("- [[OpenAI]] (`wiki/entities/openai.md`)"));
         let concept_block = &content[content.find("## concept").expect("concept")..];
-        assert!(
-            concept_block.find("[[Alpha]]").unwrap() < concept_block.find("[[Beta]]").unwrap()
-        );
+        assert!(concept_block.find("[[Alpha]]").unwrap() < concept_block.find("[[Beta]]").unwrap());
     }
 
     #[test]

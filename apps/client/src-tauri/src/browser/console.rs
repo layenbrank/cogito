@@ -267,7 +267,10 @@ mod tests {
         let entries = list(tab, None, 10);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].level, "error");
-        assert_eq!(entries[0].text, "请求失败 TypeError: x is not a function 404");
+        assert_eq!(
+            entries[0].text,
+            "请求失败 TypeError: x is not a function 404"
+        );
         assert_eq!(entries[0].url.as_deref(), Some("https://a.test/app.js"));
         // CDP 的行号是 0-based，对外 +1
         assert_eq!(entries[0].line, Some(42));

@@ -45,10 +45,7 @@ pub async fn gallery_curate(
 }
 
 #[tauri::command(rename = "gallery:search")]
-pub async fn gallery_search(
-    state: State<'_, Storage>,
-    text: String,
-) -> CommandResult<Vec<String>> {
+pub async fn gallery_search(state: State<'_, Storage>, text: String) -> CommandResult<Vec<String>> {
     Service::toSearch(state.connection(), &text).await
 }
 
@@ -97,10 +94,7 @@ pub async fn gallery_roots_read(state: State<'_, Storage>) -> CommandResult<Vec<
 }
 
 #[tauri::command(rename = "gallery:roots-add")]
-pub async fn gallery_roots_add(
-    state: State<'_, Storage>,
-    path: String,
-) -> CommandResult<String> {
+pub async fn gallery_roots_add(state: State<'_, Storage>, path: String) -> CommandResult<String> {
     Service::toAddRoot(state.connection(), &path).await
 }
 

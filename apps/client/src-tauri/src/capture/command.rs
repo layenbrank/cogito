@@ -548,7 +548,12 @@ pub struct OcrResult {
 
 /// 把物理像素裁剪区域另存为 PNG；坐标先夹到图像范围内（crop_imm 越界会 panic）。
 /// 落盘到 `<appLocalData>/captures/<prefix>-<毫秒>-<序号>.png`，OCR 与长截屏共用。
-fn crop_to_file(app: &AppHandle, source: &str, crop: &OcrCrop, prefix: &str) -> Result<String, String> {
+fn crop_to_file(
+    app: &AppHandle,
+    source: &str,
+    crop: &OcrCrop,
+    prefix: &str,
+) -> Result<String, String> {
     let image = ImageReader::open(Path::new(source))
         .map_err(|e| format!("[{prefix}] 打开原图失败 ({source}): {e}"))?
         .with_guessed_format()
@@ -753,7 +758,10 @@ pub struct LongFrameParams {
 
 /// 长截屏：抓当前主屏并裁出指定区域，返回该帧路径。
 #[tauri::command(rename = "capture:longFrame")]
-pub async fn capture_long_frame(app: AppHandle, params: LongFrameParams) -> Result<ScreenshotResult, String> {
+pub async fn capture_long_frame(
+    app: AppHandle,
+    params: LongFrameParams,
+) -> Result<ScreenshotResult, String> {
     // 先把 overlay DOM（含底部控制条）藏起来再抓，避免把浮层本身拍进帧里；
     // 抓完（无论成败）立即 reveal，否则采集态的控制条会一直消失。
     conceal_overlay_for_long_frame(&app).await;
@@ -786,7 +794,10 @@ pub struct StitchParams {
 
 /// 长截屏：多帧纵向拼接，结果写入 `<appLocalData>/screenshots/long-*.png`。
 #[tauri::command(rename = "capture:stitch")]
-pub async fn capture_stitch(app: AppHandle, params: StitchParams) -> Result<ScreenshotResult, String> {
+pub async fn capture_stitch(
+    app: AppHandle,
+    params: StitchParams,
+) -> Result<ScreenshotResult, String> {
     let max_overlap = params.max_overlap.unwrap_or(600);
     let overlap_override = params.overlap;
     let frames = params.frames;
@@ -796,8 +807,12 @@ pub async fn capture_stitch(app: AppHandle, params: StitchParams) -> Result<Scre
         .app_local_data_dir()
         .map_err(|e| format!("[capture:stitch] 获取数据目录失败: {e}"))?
         .join("screenshots");
-    std::fs::create_dir_all(&data_dir)
-        .map_err(|e| format!("[capture:stitch] 创建目录失败 ({}): {e}", data_dir.display()))?;
+    std::fs::create_dir_all(&data_dir).map_err(|e| {
+        format!(
+            "[capture:stitch] 创建目录失败 ({}): {e}",
+            data_dir.display()
+        )
+    })?;
     let seq = SCREENSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
     let target = data_dir.join(format!("long-{}-{seq}.png", now_ms()));
     let target_str = target.to_string_lossy().into_owned();
@@ -811,7 +826,8 @@ pub async fn capture_stitch(app: AppHandle, params: StitchParams) -> Result<Scre
                 .to_rgba8();
             images.push(img);
         }
-        let stitched = crate::capture::stitch::stitch_paths(&images, overlap_override, max_overlap)?;
+        let stitched =
+            crate::capture::stitch::stitch_paths(&images, overlap_override, max_overlap)?;
         let (w, h) = (stitched.width(), stitched.height());
         stitched
             .save(&target_for_spawn)

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use cogito_core::{CommandResult, Exception};
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
+use cogito_core::{CommandResult, Exception};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -805,11 +805,11 @@ mod tests {
         assert_eq!(parse_size("abc"), None);
 
         assert_eq!(parse_size_range(">1kb"), Some((Some(1025), None)));
-        assert_eq!(parse_size_range("<=2mb"), Some((None, Some(2 * 1024 * 1024))));
         assert_eq!(
-            parse_size_range("1kb..2kb"),
-            Some((Some(1024), Some(2048)))
+            parse_size_range("<=2mb"),
+            Some((None, Some(2 * 1024 * 1024)))
         );
+        assert_eq!(parse_size_range("1kb..2kb"), Some((Some(1024), Some(2048))));
         assert_eq!(parse_size_range("..4kb"), Some((None, Some(4096))));
 
         let parsed = parse_query("abc size:>10mb");
@@ -834,7 +834,10 @@ mod tests {
         let (today_start, today_end) = parse_date_span("today", now).expect("当天区间");
         assert!(today_start <= now && now < today_end);
         let hours = (today_end - today_start) / 3_600_000;
-        assert!((22..=26).contains(&hours), "一天是 23/24/25 小时，实际 {hours}");
+        assert!(
+            (22..=26).contains(&hours),
+            "一天是 23/24/25 小时，实际 {hours}"
+        );
 
         let (month_start, month_end) = parse_date_span("2024-06", now).expect("整月区间");
         assert!(month_start < month_end && month_end - month_start > 27 * 86_400_000);

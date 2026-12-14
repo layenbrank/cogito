@@ -219,7 +219,11 @@ pub struct Change {
     ///
     /// serde 默认会把 `null` 和「字段缺失」都收敛成 `None`，那样前端
     /// `change: { collectionID: null }`（移出文件夹）会变成静默空操作。
-    #[serde(rename = "collectionID", default, deserialize_with = "deserialize_patch")]
+    #[serde(
+        rename = "collectionID",
+        default,
+        deserialize_with = "deserialize_patch"
+    )]
     pub collection_id: Option<Option<String>>,
     pub download_count: Option<i32>,
     pub updated_at: Option<i64>,

@@ -1643,9 +1643,14 @@ mod tests {
         assert_eq!(done.status, automation_run_status::CANCELLED);
 
         // 已被取消的记录不会被重投再拉起来
-        let republished = Service::toPickPendingRepublish(db.as_ref(), run.scheduled_for + 600_000, REPUBLISH_GRACE_MS, 5)
-            .await
-            .expect("查重投成功");
+        let republished = Service::toPickPendingRepublish(
+            db.as_ref(),
+            run.scheduled_for + 600_000,
+            REPUBLISH_GRACE_MS,
+            5,
+        )
+        .await
+        .expect("查重投成功");
         assert!(republished.is_empty(), "取消过的记录不该被重投");
     }
 
@@ -1695,7 +1700,11 @@ mod tests {
             .expect("第一次手动执行");
 
         // 同一任务还有未结束的执行：手动再点一次会把同一目录写两遍
-        assert!(Service::toRunNow(db.as_ref(), saved.id.clone()).await.is_err());
+        assert!(
+            Service::toRunNow(db.as_ref(), saved.id.clone())
+                .await
+                .is_err()
+        );
 
         // 手工结束掉之后可以再跑
         let runs = Service::toListRuns(db.as_ref(), Some(saved.id.clone()), None)

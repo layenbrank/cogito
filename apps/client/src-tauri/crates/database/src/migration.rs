@@ -103,7 +103,9 @@ async fn table_exists(db: &Connection, table: &str) -> Result<bool, DbErr> {
     let found = db
         .query_one(Statement::from_string(
             DatabaseBackend::Sqlite,
-            format!("SELECT count(*) AS v FROM sqlite_master WHERE type = 'table' AND name = '{table}'"),
+            format!(
+                "SELECT count(*) AS v FROM sqlite_master WHERE type = 'table' AND name = '{table}'"
+            ),
         ))
         .await?;
     Ok(found
@@ -117,7 +119,9 @@ async fn index_exists(db: &Connection, index: &str) -> Result<bool, DbErr> {
     let found = db
         .query_one(Statement::from_string(
             DatabaseBackend::Sqlite,
-            format!("SELECT count(*) AS v FROM sqlite_master WHERE type = 'index' AND name = '{index}'"),
+            format!(
+                "SELECT count(*) AS v FROM sqlite_master WHERE type = 'index' AND name = '{index}'"
+            ),
         ))
         .await?;
     Ok(found
@@ -131,7 +135,9 @@ async fn column_exists(db: &Connection, table: &str, column: &str) -> Result<boo
     let found = db
         .query_one(Statement::from_string(
             DatabaseBackend::Sqlite,
-            format!("SELECT count(*) AS v FROM pragma_table_info('{table}') WHERE name = '{column}'"),
+            format!(
+                "SELECT count(*) AS v FROM pragma_table_info('{table}') WHERE name = '{column}'"
+            ),
         ))
         .await?;
     Ok(found
@@ -165,14 +171,10 @@ async fn ensure_gallery(db: &Connection) -> Result<(), DbErr> {
 }
 
 async fn ensure_wallpaper_tile(db: &Connection) -> Result<(), DbErr> {
-    db.execute_unprepared(
-        "CREATE TABLE IF NOT EXISTS seedMark (id TEXT PRIMARY KEY NOT NULL)",
-    )
-    .await?;
+    db.execute_unprepared("CREATE TABLE IF NOT EXISTS seedMark (id TEXT PRIMARY KEY NOT NULL)")
+        .await?;
     let marked = db
-        .execute_unprepared(
-            "INSERT OR IGNORE INTO seedMark (id) VALUES ('builtin-wallpaper')",
-        )
+        .execute_unprepared("INSERT OR IGNORE INTO seedMark (id) VALUES ('builtin-wallpaper')")
         .await?;
     if marked.rows_affected() == 0 {
         return Ok(());
@@ -334,16 +336,15 @@ mod tests {
     use super::*;
     use crate::entity::{
         AgentComposerQueueEntity, AgentGoalEntity, AgentMessageEntity, AgentPlanEntity,
-        AgentRunCostEntity, AgentToolAuditEntity,
-        AgentProviderEntity, AgentSessionEntity, AgentUsageEntity, AgentWorkspaceEntity,
-        AgentWorkspaceFolderEntity, AlbumEntity, AssetEntity, AutomationEntity,
-        AutomationRunEntity, BookmarkEntity, CalendarEntity, CountdownEntity, DictItemEntity,
-        DictTenantItemEntity, DictTypeEntity, DictTypeItemEntity, DirectiveDraftEntity,
-        GalleryAlbumAssetEntity, GalleryAssetEntity, GalleryKeywordEntity, GalleryRootEntity,
-        GallerySmartAlbumEntity, KnowledgeSpaceEntity, KnowledgeDocEntity, KnowledgeIndexStateEntity,
-        MagneticTileEntity, MirrorEntity, OverlayEntity, ReminderEntity, SignboardAutomationEntity,
-        SignboardCheckEntity, SignboardColumnEntity, SignboardEntity, SignboardEntryAssetEntity,
-        SignboardEntryEntity, SignboardTagEntity, SignboardTaggedEntity,
+        AgentProviderEntity, AgentRunCostEntity, AgentSessionEntity, AgentToolAuditEntity,
+        AgentUsageEntity, AgentWorkspaceEntity, AgentWorkspaceFolderEntity, AlbumEntity,
+        AssetEntity, AutomationEntity, AutomationRunEntity, BookmarkEntity, CalendarEntity,
+        CountdownEntity, DictItemEntity, DictTenantItemEntity, DictTypeEntity, DictTypeItemEntity,
+        DirectiveDraftEntity, GalleryAlbumAssetEntity, GalleryAssetEntity, GalleryKeywordEntity,
+        GalleryRootEntity, GallerySmartAlbumEntity, KnowledgeDocEntity, KnowledgeIndexStateEntity,
+        KnowledgeSpaceEntity, MagneticTileEntity, MirrorEntity, OverlayEntity, ReminderEntity,
+        SignboardAutomationEntity, SignboardCheckEntity, SignboardColumnEntity, SignboardEntity,
+        SignboardEntryAssetEntity, SignboardEntryEntity, SignboardTagEntity, SignboardTaggedEntity,
     };
     use sea_orm::{
         ConnectionTrait, Database, DatabaseBackend, EntityTrait, IdenStatic, Iterable, Statement,
@@ -868,8 +869,7 @@ mod tests {
         )
         .await;
         assert_eq!(space_column, 1, "knowledge_doc 应改出 spaceID");
-        let rows = scalar_i64(&db, "SELECT count(*) AS v FROM knowledge_doc")
-            .await;
+        let rows = scalar_i64(&db, "SELECT count(*) AS v FROM knowledge_doc").await;
         assert_eq!(rows, 1, "改名不该丢行");
         let automation_column = scalar_i64(
             &db,
@@ -1074,10 +1074,7 @@ mod tests {
             ("dict_type_item", entity_columns::<DictTypeItemEntity>()),
             ("dict_tenant_item", entity_columns::<DictTenantItemEntity>()),
             ("directive_draft", entity_columns::<DirectiveDraftEntity>()),
-            (
-                "galleryAsset",
-                entity_columns::<GalleryAssetEntity>(),
-            ),
+            ("galleryAsset", entity_columns::<GalleryAssetEntity>()),
             (
                 "galleryAlbumAsset",
                 entity_columns::<GalleryAlbumAssetEntity>(),

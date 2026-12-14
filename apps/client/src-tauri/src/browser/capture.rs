@@ -302,12 +302,7 @@ fn finish(bytes: Vec<u8>, format: &str, mode: &str) -> Result<Value, String> {
 ///
 /// 那一步是给「给模型看的图」控体积用的，代价是几百毫秒级的纯 CPU（高 DPI 下
 /// 面板位图本身就很大）；暂停帧只要铺得进面板，体积不重要，不能把它放在让位关键路径上。
-fn finish_with(
-    bytes: Vec<u8>,
-    format: &str,
-    mode: &str,
-    shrink: bool,
-) -> Result<Value, String> {
+fn finish_with(bytes: Vec<u8>, format: &str, mode: &str, shrink: bool) -> Result<Value, String> {
     let (encoded, mime) = if format == "jpeg" {
         let jpeg = if is_jpeg(&bytes) {
             bytes
@@ -618,7 +613,11 @@ async fn capture_cdp(
 }
 
 #[cfg(windows)]
-async fn capture_preview_retry(app: &AppHandle, label: &str, jpeg: bool) -> Result<Vec<u8>, String> {
+async fn capture_preview_retry(
+    app: &AppHandle,
+    label: &str,
+    jpeg: bool,
+) -> Result<Vec<u8>, String> {
     let mut last = "CapturePreview 没有返回".to_string();
     for attempt in 0..PREVIEW_ATTEMPTS {
         match capture_preview_once(app, label, jpeg).await {
@@ -700,9 +699,7 @@ async fn capture_preview_once(app: &AppHandle, label: &str, jpeg: bool) -> Resul
                 }
                 Ok(())
             }));
-            if let Err(error) = unsafe {
-                core.CapturePreview(image_format, &stream, &handler)
-            } {
+            if let Err(error) = unsafe { core.CapturePreview(image_format, &stream, &handler) } {
                 fail(format!("发起 CapturePreview 失败：{error}"));
             }
         })

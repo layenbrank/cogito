@@ -14,8 +14,8 @@ use std::{
 
 use chrono::Utc;
 use cogito_database::entity::{
-    knowledge_space as space_schema, knowledge_doc as doc_schema,
-    knowledge_index_state as index_schema,
+    knowledge_doc as doc_schema, knowledge_index_state as index_schema,
+    knowledge_space as space_schema,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
@@ -26,7 +26,7 @@ use uuid::Uuid;
 use super::search::{self, Hit};
 use super::text::{count_words, find_title, hash_content, slugify};
 use crate::dict::{
-    knowledge_space_scope, knowledge_cloud_status, knowledge_doc_source, knowledge_doc_status,
+    knowledge_cloud_status, knowledge_doc_source, knowledge_doc_status, knowledge_space_scope,
 };
 use crate::exception::Exception;
 
@@ -481,7 +481,8 @@ impl Service {
         for doc in &docs {
             // 压缩包内用相对路径还原目录结构，解压后与库目录同形
             let entry = doc.rel_path.replace('\\', "/");
-            let content = match fs::read_to_string(Path::new(&space.root_path).join(&doc.rel_path)) {
+            let content = match fs::read_to_string(Path::new(&space.root_path).join(&doc.rel_path))
+            {
                 Ok(content) => content,
                 Err(_) => doc.content.clone(),
             };
@@ -758,7 +759,10 @@ impl Service {
     }
 
     /// 从磁盘回灌：新增/改动入库，文件已消失的行删掉。返回处理的文件数。
-    pub async fn toRescanSpace(db: &DatabaseConnection, space_id: &str) -> Result<usize, Exception> {
+    pub async fn toRescanSpace(
+        db: &DatabaseConnection,
+        space_id: &str,
+    ) -> Result<usize, Exception> {
         let space = Self::find_space(db, space_id).await?;
         let root = PathBuf::from(&space.root_path);
         fs::create_dir_all(&root)?;
@@ -775,8 +779,14 @@ impl Service {
                 continue;
             };
             seen.insert(rel_path.clone());
-            Self::upsert_from_content(db, &space, &rel_path, &content, knowledge_doc_source::IMPORT)
-                .await?;
+            Self::upsert_from_content(
+                db,
+                &space,
+                &rel_path,
+                &content,
+                knowledge_doc_source::IMPORT,
+            )
+            .await?;
             handled += 1;
         }
 
@@ -832,7 +842,9 @@ impl Service {
             .filter(doc_schema::Column::SpaceId.eq(space_id))
             .exec(db)
             .await?;
-        let result = space_schema::Entity::delete_by_id(space.id).exec(db).await?;
+        let result = space_schema::Entity::delete_by_id(space.id)
+            .exec(db)
+            .await?;
         if purge_files {
             // 删目录失败（占用 / 权限）不阻断入库清理
             let _ = fs::remove_dir_all(&space.root_path);
@@ -1747,8 +1759,12 @@ mod tests {
         let db = conn.as_ref();
         let root = temp_root("ensure");
 
-        let first = Service::toEnsureDefaultSpace(db, &root).await.expect("首次");
-        let second = Service::toEnsureDefaultSpace(db, &root).await.expect("再次");
+        let first = Service::toEnsureDefaultSpace(db, &root)
+            .await
+            .expect("首次");
+        let second = Service::toEnsureDefaultSpace(db, &root)
+            .await
+            .expect("再次");
         assert_eq!(first.id, second.id);
         assert_eq!(first.slug, "default");
         assert!(Path::new(&first.root_path).is_dir());
@@ -1841,7 +1857,9 @@ mod tests {
             .await
             .expect("默认库");
         // ensure_wiki_layout 会落种子文档，先把它们入库存成基线
-        Service::toRescanSpace(db, &space.id).await.expect("种子回灌");
+        Service::toRescanSpace(db, &space.id)
+            .await
+            .expect("种子回灌");
         let seeded = Service::toListDocs(db, Some(&space.id))
             .await
             .expect("种子列表")
@@ -1883,8 +1901,12 @@ mod tests {
         let file = Path::new(&space.root_path).join("稳定.md");
         fs::write(&file, "# 稳定\n\n内容不变。").expect("写文件");
 
-        Service::toRescanSpace(db, &space.id).await.expect("首次回灌");
-        Service::toRescanSpace(db, &space.id).await.expect("再次回灌");
+        Service::toRescanSpace(db, &space.id)
+            .await
+            .expect("首次回灌");
+        Service::toRescanSpace(db, &space.id)
+            .await
+            .expect("再次回灌");
         let docs = Service::toListDocs(db, Some(&space.id))
             .await
             .expect("列文档");
@@ -2276,10 +2298,17 @@ mod tests {
         )
         .await
         .expect("写甲");
-        let second =
-            Service::toWriteStaging(db, &space.id, "s", "乙", "## 乙的内容", Some("entity"), None)
-                .await
-                .expect("写乙");
+        let second = Service::toWriteStaging(
+            db,
+            &space.id,
+            "s",
+            "乙",
+            "## 乙的内容",
+            Some("entity"),
+            None,
+        )
+        .await
+        .expect("写乙");
         let paths = vec![first.path.clone(), second.path.clone()];
 
         let docs = Service::toPublishBatch(

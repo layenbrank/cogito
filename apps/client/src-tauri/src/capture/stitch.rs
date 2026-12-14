@@ -131,7 +131,11 @@ mod tests {
     #[test]
     fn finds_exact_overlap() {
         // top: 底部 10 行是一条递增斜坡（5..95），前 10 行全 0
-        let top = gray_with_rows(8, 20, |y| if y < 10 { 0 } else { ((y - 10) * 10 + 5) as u8 });
+        let top = gray_with_rows(
+            8,
+            20,
+            |y| if y < 10 { 0 } else { ((y - 10) * 10 + 5) as u8 },
+        );
         // bottom: 顶部 10 行是同样的斜坡，后 10 行全 255
         let bottom = gray_with_rows(8, 20, |y| if y < 10 { (y * 10 + 5) as u8 } else { 255 });
 

@@ -283,10 +283,7 @@ fn resolve_type(hint: Option<&str>, front: &FrontMatter) -> Result<&'static Wiki
     }
     find_wiki_type(raw).ok_or_else(|| {
         let names: Vec<&str> = WIKI_TYPES.iter().map(|item| item.name).collect();
-        Exception::Validation(format!(
-            "未知页面类型：{raw}；可用：{}",
-            names.join(" / ")
-        ))
+        Exception::Validation(format!("未知页面类型：{raw}；可用：{}", names.join(" / ")))
     })
 }
 
@@ -361,7 +358,10 @@ mod tests {
         );
         assert_eq!(page.page_type, "concept");
         assert_eq!(page.rel_path, "wiki/concepts/本地优先.md");
-        assert!(page.content.starts_with("---\ntype: concept\ntitle: 本地优先"));
+        assert!(
+            page.content
+                .starts_with("---\ntype: concept\ntitle: 本地优先")
+        );
         assert!(page.content.contains("created: "));
     }
 

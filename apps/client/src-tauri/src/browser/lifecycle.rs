@@ -295,7 +295,6 @@ fn forget_applied(label: &str) {
     }
 }
 
-
 /// 新建 tab 并导航过去。`force_new=false` 时同 host+port 复用已有 tab。
 pub fn open(
     app: &AppHandle,

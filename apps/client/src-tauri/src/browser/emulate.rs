@@ -711,9 +711,7 @@ pub async fn cleanup_emulation(app: &AppHandle, label: &str) -> Result<(), Strin
             match cdp::call(app, label, method, params).await {
                 Ok(_) => {}
                 Err(second) => {
-                    log::warn!(
-                        "browser: 复原 {method} 两次都失败（{label}）: {first} / {second}"
-                    );
+                    log::warn!("browser: 复原 {method} 两次都失败（{label}）: {first} / {second}");
                     failures.push(format!("{method}: {second}"));
                 }
             }

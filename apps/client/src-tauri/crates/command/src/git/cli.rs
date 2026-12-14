@@ -206,12 +206,7 @@ fn assemble_full(
 /// `rev-parse` / `ls-files` 也走这里，免得两处各写一份 env。
 pub(crate) fn command(cwd: &Path, args: &[&str]) -> Command {
     let owned: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
-    let (argv, envs) = assemble_full(
-        cwd,
-        &owned,
-        textconv_allowed(),
-        system_credential_helpers(),
-    );
+    let (argv, envs) = assemble_full(cwd, &owned, textconv_allowed(), system_credential_helpers());
     let mut command = Command::new("git");
     command.args(&argv).current_dir(cwd);
     for (key, value) in envs {
@@ -366,9 +361,7 @@ mod tests {
     #[test]
     fn no_credential_helper_configured_adds_nothing() {
         let (argv, _) = assemble_full(Path::new("C:/repo"), &args(&["status"]), false, &[]);
-        assert!(!argv
-            .iter()
-            .any(|arg| arg.starts_with("credential.helper=")));
+        assert!(!argv.iter().any(|arg| arg.starts_with("credential.helper=")));
     }
 
     #[test]

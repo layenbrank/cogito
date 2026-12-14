@@ -104,7 +104,11 @@ const TYPES: &[(&str, &str, Option<&str>)] = &[
         "云端索引状态",
         Some("本地云端索引同步状态"),
     ),
-    ("knowledge_space_scope", "知识库范围", Some("个人或租户共享")),
+    (
+        "knowledge_space_scope",
+        "知识库范围",
+        Some("个人或租户共享"),
+    ),
     (
         "automation_run_status",
         "自动化运行状态",

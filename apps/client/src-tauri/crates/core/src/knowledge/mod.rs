@@ -11,8 +11,8 @@ mod wiki_index;
 
 pub use search::Hit;
 pub use service::{
-    CloudDoc, CloudPatch, CloudState, DocRef, DocSummary, MigrationReport, PageMove,
-    PublishMode, Service, SkippedPage, StagedDoc, StagedFile, WriteDocOutcome,
+    CloudDoc, CloudPatch, CloudState, DocRef, DocSummary, MigrationReport, PageMove, PublishMode,
+    Service, SkippedPage, StagedDoc, StagedFile, WriteDocOutcome,
 };
 pub use wiki::{
     AGGREGATE_PATHS, DEFAULT_TYPE, PageInput, RESERVED_TYPES, WIKI_TYPES, WikiContract,
