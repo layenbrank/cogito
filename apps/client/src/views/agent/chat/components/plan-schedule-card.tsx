@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
-import { findOverlaps, toWrites, type ScheduleRow } from '@/features/agent/schedule-plan'
+import { findOverlaps, toWrites, type ScheduleRow } from '@/features/agent/plan'
 import { useCalendarStore } from '@/stores/calendar'
 import { useScheduleDraftStore } from '@/stores/schedule-draft'
 import { reportCaught } from '@/utils/exception-report'

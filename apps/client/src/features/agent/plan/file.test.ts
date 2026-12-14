@@ -31,7 +31,7 @@ import {
   listPlanFiles,
   parsePlanFile,
   readPlanFile
-} from '@/features/agent/plan-file'
+} from '@/features/agent/plan'
 
 describe('计划文件', function () {
   beforeEach(function () {

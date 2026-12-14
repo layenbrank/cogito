@@ -5,15 +5,15 @@
  * 发给 goose 的档见 `findRunGooseMode`：这两档必须是 `approve`，否则自动审批会直接放行写工具。
  * 不用 goose 的 `chat`：新版本已删除该档，旧版本则是零工具，问答连文件都读不了。
  */
-import { findGooseMode, readApprovalModeFor, type ApprovalMode } from '@/features/agent/approval'
+import { findGooseMode, type ApprovalMode } from '@cogito/agent-protocol/policy'
+
 import { readGoalRun } from '@/features/agent/goal-run'
 import { readAgentModeFor } from '@/features/agent/mode'
 import type { AgentMode } from '@/features/persist'
 
-function findEffectiveApprovalMode(
-  threadID: string,
-  override?: ApprovalMode
-): ApprovalMode {
+import { readApprovalModeFor } from './mode'
+
+function findEffectiveApprovalMode(threadID: string, override?: ApprovalMode): ApprovalMode {
   if (override) return override
   return readApprovalModeFor(threadID)
 }

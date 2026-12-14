@@ -24,7 +24,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 
 import { useRunningThreads } from '@/features/agent/acp/run-state'
 import { findAgentMode, readModeSnapshot, setAgentModeThread } from '@/features/agent/mode'
-import { hydrate } from '@/features/agent/plan-store'
+import { hydrate } from '@/features/agent/plan'
 import { takeNextThreadWorkspace } from '@/features/agent/port/draft-workspace'
 import { chatModelPort, findHostOptions, historyPort } from '@/features/agent/port/instance'
 import { buildThreadHistoryAdapter } from '@/features/agent/port/thread-history'
@@ -32,7 +32,7 @@ import { subscribeAutomationLife } from '@/features/automation/events'
 import { useAgentStore } from '@/features/agent/history'
 import { isSubagentSession } from '@/features/agent/session-list'
 import { AgentElicitationDataUI } from '@/views/agent/chat/components/elicitation-data-ui'
-import { parseWebSources } from '@/features/agent/present/parse-tool-result'
+import { parseWebSources } from '@/features/agent/present/tool'
 import { AgentPlanDataUI } from '@/views/agent/chat/components/plan-data-ui'
 import {
   findSessionKey,

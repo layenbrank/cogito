@@ -1,4 +1,4 @@
-import { isReadOnlyTurn } from '@/features/agent/effective-approval'
+import { isReadOnlyTurn } from '@/features/agent/approval'
 import type { AgentMode } from '@/features/persist'
 
 /**

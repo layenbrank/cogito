@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { writeApprovalModeFor } from '@/features/agent/approval'
-import { decideApprovalForThread } from '@/features/agent/approval-decision'
+import { decideApprovalForThread } from '@/features/agent/approval'
 import {
   findEffectiveApprovalMode,
   findRunGooseMode,
   isReadOnlySession
-} from '@/features/agent/effective-approval'
+} from '@/features/agent/approval'
 import { writeAgentMode } from '@/features/agent/mode'
 import { setAgentModeThread } from '@/features/agent/mode'
 import { isWriteTool } from '@/features/agent/approval'

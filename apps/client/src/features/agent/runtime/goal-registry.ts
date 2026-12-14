@@ -5,7 +5,7 @@
  * 并让同一份状态可以被测试单独实例化。
  */
 import type { GoalRun } from '@/features/agent/goal-run'
-import type { GoalRecord } from '@/features/agent/plan-store'
+import type { GoalRecord } from '@/features/agent/plan'
 
 type BudgetListener = () => void
 

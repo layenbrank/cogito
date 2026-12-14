@@ -52,13 +52,13 @@ import {
   writeNextGoalBudget
 } from '@/features/agent/goal-run'
 import { findLatestPlan } from '@/features/agent/plan'
-import { findPanelDraft } from '@/features/agent/plan-draft'
+import { findPanelDraft } from '@/features/agent/plan'
 import {
   listPlanFiles,
   readPlanFile,
   savePlanToWorkspace,
   type PlanFileEntry
-} from '@/features/agent/plan-file'
+} from '@/features/agent/plan'
 import {
   isPlanStale,
   digestPlan,
@@ -67,7 +67,7 @@ import {
   usePlanRecord,
   type PlanRecord,
   type PlanStatus
-} from '@/features/agent/plan-store'
+} from '@/features/agent/plan'
 import { useActiveWorkspace } from '@/features/agent/workspace/active'
 
 import { AsideEmpty } from './aside-section'

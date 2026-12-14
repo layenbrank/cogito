@@ -23,7 +23,7 @@ import {
   saveGoal,
   savePlan,
   setPlanStatus
-} from '@/features/agent/plan-store'
+} from '@/features/agent/plan'
 import { CHANNELS } from '@/shared/ipc/channels'
 
 function planRow(overrides: Record<string, unknown> = {}) {

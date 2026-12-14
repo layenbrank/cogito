@@ -19,7 +19,7 @@ import { toast } from 'sonner'
 
 import { CONTEXT_SEGMENT_META } from '@/features/agent/context-breakdown'
 import { readAgentMode, subscribeAgentMode } from '@/features/agent/mode'
-import { useGoalRecord } from '@/features/agent/plan-store'
+import { useGoalRecord } from '@/features/agent/plan'
 import { useActiveWorkspace } from '@/features/agent/workspace/active.ts'
 import { checkoutNow, useWorkspaceGitSnapshot } from '@/features/agent/workspace/git.ts'
 import { useAgentStore } from '@/features/agent/history'

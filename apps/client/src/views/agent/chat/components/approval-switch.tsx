@@ -18,8 +18,8 @@ import {
   subscribeApproval,
   writeApprovalMode,
   type ApprovalMode
-} from '@/features/agent/approval.ts'
-import { findEffectiveApprovalMode } from '@/features/agent/effective-approval'
+} from '@/features/agent/approval'
+import { findEffectiveApprovalMode } from '@/features/agent/approval'
 import { readScopeThread } from '@/features/agent/thread-scope'
 
 /** 输入区审批策略（Qoder 风格：图标 + 标题 + 说明 + 勾选） */

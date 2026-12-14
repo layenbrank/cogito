@@ -5,11 +5,11 @@ import type { ChatImage, ChatRunInput, ChatRunMessage } from '@cogito/chat/ports
 
 import { appendModeGuidance, resolveRunMode } from '@/features/agent/mode'
 import { findActiveScenario } from '@/features/agent/model/active-scenario'
-import { buildPromptContext } from '@/features/agent/model/prompt-context'
+import { buildPromptContext } from '@/features/agent/context/prompt-context'
 import { buildSystemPrompt } from '@/features/agent/model/prompt-project'
 import { collectWikiContextSegment } from '@/features/agent/model/prompts'
 import type { ScenarioKey } from '@/features/agent/model/scenarios'
-import { isPlanExecuteIntent } from '@/features/agent/plan-execute'
+import { isPlanExecuteIntent } from '@/features/agent/plan'
 import { commitPlanExecute } from '@/features/agent/port/model/service/side-effects'
 import type { AgentRunHost, ModelPortOverrides } from '@/features/agent/port/model/schema'
 import type { AgentMode } from '@/features/persist'

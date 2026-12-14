@@ -34,7 +34,7 @@ import {
   parseToolOutputText,
   parseWebSources,
   parseWriteCodeDiff
-} from './parse-tool-result'
+} from './tool'
 import { ApprovalBar } from './tool-card-approval-bar'
 import { formatDetail } from './tool-card-format'
 import { leaveNewThread } from '@/features/agent/new-thread'

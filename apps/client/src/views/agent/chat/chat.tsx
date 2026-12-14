@@ -111,7 +111,7 @@ import {
 } from '@/features/agent/model/active-scenario'
 import type { ScenarioKey } from '@/features/agent/model/scenarios'
 import { findLatestPlan } from '@/features/agent/plan'
-import { readPlan, subscribePlanStore } from '@/features/agent/plan-store'
+import { readPlan, subscribePlanStore } from '@/features/agent/plan'
 import { useAgentStore } from '@/features/agent/history'
 import { isSubagentSession } from '@/features/agent/session-list'
 import { useProviderStore } from '@/stores/provider'

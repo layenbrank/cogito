@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { findOverlaps, parseSchedulePlan, toWrites } from '@/features/agent/schedule-plan'
+import { findOverlaps, parseSchedulePlan, toWrites } from '@/features/agent/plan'
 
 function plan(events: unknown[]): string {
   return `日程如下：\n\n\`\`\`json\n${JSON.stringify({ events })}\n\`\`\``

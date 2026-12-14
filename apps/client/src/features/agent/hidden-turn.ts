@@ -34,7 +34,7 @@ import {
   type ThreadRunItem
 } from '@/features/agent/port/session'
 import { appendModeGuidance } from '@/features/agent/mode'
-import { buildPromptContext } from '@/features/agent/model/prompt-context'
+import { buildPromptContext } from '@/features/agent/context/prompt-context'
 import { buildSystemPrompt, findAgentCwd } from '@/features/agent/model/prompt-project'
 import type { ScenarioKey } from '@/features/agent/model/scenarios'
 import type { AgentMode } from '@/features/persist'

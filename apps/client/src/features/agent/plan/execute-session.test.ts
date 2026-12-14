@@ -16,8 +16,8 @@ import {
   finishPlanExecution,
   isPlanExecutionActive,
   setPlanStatusWriter
-} from '@/features/agent/plan-execute-session'
-import type { PlanStatus } from '@/features/agent/plan-store'
+} from '@/features/agent/plan'
+import type { PlanStatus } from '@/features/agent/plan'
 
 const THREAD = 'thread-plan-1'
 

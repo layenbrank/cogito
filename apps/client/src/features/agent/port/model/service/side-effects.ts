@@ -5,7 +5,7 @@
 import { captureDirectiveDraft } from '@/features/agent/directive-draft'
 import { handoffChatGoal, startChatGoal } from '@/features/agent/goal/handoff'
 import { commitThreadMode } from '@/features/agent/mode'
-import { parseSchedulePlan } from '@/features/agent/schedule-plan'
+import { parseSchedulePlan } from '@/features/agent/plan'
 import type { ScenarioKey } from '@/features/agent/model/scenarios'
 import { useScheduleDraftStore } from '@/stores/schedule-draft'
 import { reportCaught } from '@/utils/exception-report'

@@ -7,7 +7,7 @@ import { findAcpHandle } from '@/features/agent/port/agentd-connection'
 import { findThreadAcpSessionID } from '@/features/agent/port/session'
 import { syncSessionApprovalMode } from '@/features/agent/acp/sync-approval-mode'
 import type { ApprovalMode } from '@/features/agent/approval'
-import { findRunGooseMode } from '@/features/agent/effective-approval'
+import { findRunGooseMode } from '@/features/agent/approval'
 
 /**
  * 有 ACP session 才推；返回是否真的推到了。

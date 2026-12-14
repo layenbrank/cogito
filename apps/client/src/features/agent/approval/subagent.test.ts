@@ -8,11 +8,11 @@ import {
   subscribeSubagentApprovals,
   waitForSubagentApproval,
   type SubagentApproval
-} from '@/features/agent/subagent-approvals'
+} from '@/features/agent/approval'
 
 function request(overrides: Partial<SubagentApproval> = {}): SubagentApproval {
   return {
-    toolCallId: 'call-1',
+    toolCallID: 'call-1',
     threadID: 'child-1',
     jobID: 'job-1',
     jobTitle: '跑一遍单测',
@@ -35,11 +35,11 @@ describe('子任务审批队列', function () {
   })
 
   it('入队后清单可见，按 createdAt 排序', function () {
-    void waitForSubagentApproval(request({ toolCallId: 'b', createdAt: 2 }), 1_000)
-    void waitForSubagentApproval(request({ toolCallId: 'a', createdAt: 1 }), 1_000)
+    void waitForSubagentApproval(request({ toolCallID: 'b', createdAt: 2 }), 1_000)
+    void waitForSubagentApproval(request({ toolCallID: 'a', createdAt: 1 }), 1_000)
     expect(
       listSubagentApprovals().map(function (item) {
-        return item.toolCallId
+        return item.toolCallID
       })
     ).toEqual(['a', 'b'])
   })
@@ -81,7 +81,7 @@ describe('子任务审批队列', function () {
   it('子会话收尾只清自己那条线程的请求', async function () {
     const mine = waitForSubagentApproval(request({ threadID: 'child-1' }), 60_000)
     const other = waitForSubagentApproval(
-      request({ toolCallId: 'call-2', threadID: 'child-2', createdAt: 2 }),
+      request({ toolCallID: 'call-2', threadID: 'child-2', createdAt: 2 }),
       60_000
     )
     clearSubagentApprovals('child-1')

@@ -16,8 +16,8 @@ import {
   readGoalRun,
   useGoalRun
 } from '@/features/agent/goal-run'
-import { readGoal, readPlan, subscribePlanStore } from '@/features/agent/plan-store'
-import { finishPlanExecution } from '@/features/agent/plan-execute-session'
+import { readGoal, readPlan, subscribePlanStore } from '@/features/agent/plan'
+import { finishPlanExecution } from '@/features/agent/plan'
 import { useSessionThreadID } from './use-session-thread-id'
 
 /**

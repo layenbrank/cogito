@@ -4,8 +4,7 @@
 import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
-  RequestPermissionRequest,
-  RequestPermissionResponse
+  RequestPermissionRequest
 } from '@agentclientprotocol/sdk'
 import {
   createApprovalLedger,
@@ -166,26 +165,11 @@ function respondToElicitation(response: ChatElicitationResponse): boolean {
   return true
 }
 
-function requestThreadElicitation(
-  _params: CreateElicitationRequest
-): Promise<CreateElicitationResponse> {
-  return Promise.resolve({ action: 'cancel' })
-}
-
-function requestThreadPermission(
-  _params: RequestPermissionRequest
-): Promise<RequestPermissionResponse> {
-  // 反向请求现在是 agentd → 前端的 approval 事件，不再是「前端等回调」
-  return Promise.resolve({ outcome: { outcome: 'cancelled' } })
-}
-
 export {
   approvalLedger,
   canRenderElicitation,
   findApprovalState,
   pendingElicitations,
-  requestThreadElicitation,
-  requestThreadPermission,
   respondToApproval,
   respondToElicitation,
   toApprovalItem,

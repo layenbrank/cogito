@@ -18,7 +18,7 @@ import type { ChatPlanEntry } from '@cogito/chat/ports'
 import { AgentPlan } from '@cogito/design/assistant/agent-plan'
 import { useAssistantLabels } from '@cogito/design/assistant/labels'
 
-import { usePlanRecord } from '@/features/agent/plan-store'
+import { usePlanRecord } from '@/features/agent/plan'
 
 import { toActiveIndex, toPlanSteps } from './plan-steps'
 import { useSessionThreadID } from './use-session-thread-id'

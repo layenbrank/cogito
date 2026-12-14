@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { BODY_START } from '@/features/agent/plan-execute'
+import { BODY_START } from '@/features/agent/plan'
 import { buildBoundPlanPrompt, findBoundPlanTarget } from '@/features/automation/bound-plan'
 
 const BODY = [

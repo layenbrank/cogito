@@ -5,7 +5,7 @@ import {
   buildStepPrompt,
   BODY_START,
   isPlanExecuteIntent
-} from '@/features/agent/plan-execute'
+} from '@/features/agent/plan'
 
 const BODY = [
   '# 审阅升级',

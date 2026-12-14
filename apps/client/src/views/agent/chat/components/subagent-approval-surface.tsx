@@ -17,10 +17,13 @@ import {
   settleSubagentApproval,
   subscribeSubagentApprovals,
   type SubagentApproval
-} from '@/features/agent/subagent-approvals'
+} from '@/features/agent/approval'
 import { isShellTool, toAgentToolLabel } from '@/features/agent/tool-labels'
 import { summarize } from '@/features/agent/present/tool-card-format'
 import { toShellCommand } from '@/features/agent/present/tool-output'
+import { useAgentStore } from '@/features/agent/history'
+import { isSubagentSession } from '@/features/agent/session-list'
+import { useSessionThreadID } from '@/views/agent/chat/components/use-session-thread-id'
 
 /** 票据是否已被别处答过（用户可能点进了子会话自己的卡）—— 一秒一次足够 */
 const STALE_CHECK_MS = 1_000
@@ -57,10 +60,10 @@ function SubagentApprovalRow(props: { item: SubagentApproval }) {
       allowOnceLabel="允许一次"
       denyLabel="拒绝"
       onAllowOnce={function () {
-        settleSubagentApproval(item.toolCallId, true)
+        settleSubagentApproval(item.toolCallID, true)
       }}
       onDeny={function () {
-        settleSubagentApproval(item.toolCallId, false)
+        settleSubagentApproval(item.toolCallID, false)
       }}
     />
   )
@@ -68,34 +71,46 @@ function SubagentApprovalRow(props: { item: SubagentApproval }) {
 
 function SubagentApprovalSurface() {
   const pending = usePendingApprovals()
+  const parentSessionID = useSessionThreadID()
+
+  // 队列是全局的，卡片只该出现在**发起它的父会话**里：否则用户在 B 会话时会看到
+  // A 会话子任务要写文件的卡。父会话 id 从子会话行上取（`origin=subagent` 的 `parentID`），
+  // 不必往票据里加字段；取不到就照旧显示 —— 宁可多显示一次，也别让卡悄悄消失。
+  const visible = pending.filter(function (item) {
+    const child = useAgentStore.getState().sessions.find(function (session) {
+      return session.id === item.threadID
+    })
+    const parent = child && isSubagentSession(child) ? (child.parentID ?? null) : null
+    return parent === null || parentSessionID === null || parent === parentSessionID
+  })
 
   // 用户在子会话自己的卡上答过之后，这张卡要立刻消失：否则点它就是一个已失效的票据
   useEffect(
     function () {
-      if (pending.length === 0) return undefined
+      if (visible.length === 0) return undefined
       const timer = setInterval(function () {
-        for (const item of pending) {
-          const live = chatModelPort.findApprovalState?.(item.toolCallId)
+        for (const item of visible) {
+          const live = chatModelPort.findApprovalState?.(item.toolCallID)
           // `boolean` = 已经有结论（`pending` / `null` 都不算：一个是还在等，一个是查不到）
-          if (typeof live === 'boolean') settleSubagentApproval(item.toolCallId, live)
+          if (typeof live === 'boolean') settleSubagentApproval(item.toolCallID, live)
         }
       }, STALE_CHECK_MS)
       return function () {
         clearInterval(timer)
       }
     },
-    [pending]
+    [visible]
   )
 
-  if (pending.length === 0) return null
+  if (visible.length === 0) return null
   return (
     <div
       data-slot="subagent-approval-surface"
       className="mx-4 mb-3 flex max-h-[50vh] flex-col gap-2 overflow-y-auto">
-      {pending.map(function (item) {
+      {visible.map(function (item) {
         return (
           <SubagentApprovalRow
-            key={item.toolCallId}
+            key={item.toolCallID}
             item={item}
           />
         )

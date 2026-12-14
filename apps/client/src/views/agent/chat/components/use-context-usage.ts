@@ -36,7 +36,7 @@ import {
 import { findModelPref } from '@/features/agent/model/model-prefs'
 import { appendModeGuidance, readAgentMode, subscribeAgentMode } from '@/features/agent/mode'
 import { findActiveScenario } from '@/features/agent/model/active-scenario'
-import { buildPromptContext } from '@/features/agent/model/prompt-context'
+import { buildPromptContext } from '@/features/agent/context/prompt-context'
 import { findSystemPrompt } from '@/features/agent/model/prompts'
 import { useProviderStore } from '@/stores/provider'
 

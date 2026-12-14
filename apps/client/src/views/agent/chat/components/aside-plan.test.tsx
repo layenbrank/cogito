@@ -47,30 +47,38 @@ vi.mock('./use-session-thread-id', function () {
 })
 
 vi.mock('@/features/agent/plan', function () {
-  return { findLatestPlan: function () { return null } }
-})
-
-vi.mock('@/features/agent/plan-draft', function () {
-  return { findPanelDraft: function () { return mock.draft } }
-})
-
-vi.mock('@/features/agent/plan-file', function () {
   return {
-    listPlanFiles: async function () { return [] },
-    readPlanFile: async function () { return { title: '', overview: '', body: '' } },
-    savePlanToWorkspace: async function () { return 'plan.md' }
-  }
-})
-
-vi.mock('@/features/agent/plan-store', function () {
-  return {
-    isPlanStale: function () { return false },
-    digestPlan: function () { return 'digest' },
+    findLatestPlan: function () {
+      return null
+    },
+    findPanelDraft: function () {
+      return mock.draft
+    },
+    listPlanFiles: async function () {
+      return []
+    },
+    readPlanFile: async function () {
+      return { title: '', overview: '', body: '' }
+    },
+    savePlanToWorkspace: async function () {
+      return 'plan.md'
+    },
+    isPlanStale: function () {
+      return false
+    },
+    digestPlan: function () {
+      return 'digest'
+    },
     savePlan: vi.fn(),
     setPlanStatus: vi.fn(),
-    usePlanRecord: function () { return null }
+    usePlanRecord: function () {
+      return null
+    }
   }
 })
+
+
+
 
 vi.mock('@/features/agent/goal-run', function () {
   return {

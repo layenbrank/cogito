@@ -3,7 +3,7 @@
  */
 import { create } from 'zustand'
 
-import type { ScheduleRow } from '@/features/agent/schedule-plan'
+import type { ScheduleRow } from '@/features/agent/plan'
 
 interface ScheduleDraftState {
   rows: ScheduleRow[]

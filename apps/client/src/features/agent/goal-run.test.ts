@@ -18,7 +18,7 @@ import {
   stopGoalRun
 } from '@/features/agent/goal-run'
 import { markRunFinished, markRunStarted } from '@/features/agent/acp/run-state'
-import { readGoal, resetPlanStore, saveGoal } from '@/features/agent/plan-store'
+import { readGoal, resetPlanStore, saveGoal } from '@/features/agent/plan'
 describe('目标推进', function () {
   beforeEach(function () {
     resetPlanStore()

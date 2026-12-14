@@ -4,7 +4,7 @@
  * 与右栏「按计划执行」同源：`buildPlanExecutePrompt` 发计划正文全文，
  * 任务里的 `prompt` 只作可选附加说明，不能盖掉计划。
  */
-import { buildPlanExecutePrompt } from '@/features/agent/plan-execute'
+import { buildPlanExecutePrompt } from '@/features/agent/plan'
 import type { AutomationMode } from '@/shared/ipc/specs/automation'
 
 interface BoundPlanInput {

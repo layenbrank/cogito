@@ -16,9 +16,9 @@ import { useAuiState } from '@assistant-ui/react'
 import { useEffect, useRef } from 'react'
 
 import { resolveRunMode } from '@/features/agent/mode'
-import { findLastAssistantText, isPlanDocument, parsePlanText } from '@/features/agent/plan-draft'
-import { isPlanExecuteIntent } from '@/features/agent/plan-execute'
-import { bumpRevision, digestPlan, readPlan, savePlan } from '@/features/agent/plan-store'
+import { findLastAssistantText, isPlanDocument, parsePlanText } from '@/features/agent/plan'
+import { isPlanExecuteIntent } from '@/features/agent/plan'
+import { bumpRevision, digestPlan, readPlan, savePlan } from '@/features/agent/plan'
 
 import { useSessionThreadID } from './use-session-thread-id'
 

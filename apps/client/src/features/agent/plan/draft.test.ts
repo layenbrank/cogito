@@ -1,7 +1,7 @@
 import type { ThreadMessage } from '@assistant-ui/react'
 import { describe, expect, it } from 'vitest'
 
-import { findPanelDraft, findPlanDraft, isPlanDocument, parsePlanText } from '@/features/agent/plan-draft'
+import { findPanelDraft, findPlanDraft, isPlanDocument, parsePlanText } from '@/features/agent/plan'
 
 /** 只需要 role + text part，其余字段与判定无关 */
 function assistant(text: string): ThreadMessage {

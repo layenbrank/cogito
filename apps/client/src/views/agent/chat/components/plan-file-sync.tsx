@@ -17,11 +17,11 @@
 import { stat } from '@tauri-apps/plugin-fs'
 import { useEffect } from 'react'
 
-import { joinWorkspaceFile } from '@/features/agent/plan-path'
+import { joinWorkspaceFile } from '@/features/agent/plan'
 import { useActiveWorkspace } from '@/features/agent/workspace/active'
-import { parsePlanText } from '@/features/agent/plan-draft'
-import { readPlanFile } from '@/features/agent/plan-file'
-import { bumpRevision, digestPlan, readPlan, usePlanRecord } from '@/features/agent/plan-store'
+import { parsePlanText } from '@/features/agent/plan'
+import { readPlanFile } from '@/features/agent/plan'
+import { bumpRevision, digestPlan, readPlan, usePlanRecord } from '@/features/agent/plan'
 import { reportCaught } from '@/utils/exception-report'
 import { useSessionThreadID } from './use-session-thread-id'
 

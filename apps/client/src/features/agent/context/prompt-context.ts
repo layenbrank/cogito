@@ -5,10 +5,12 @@
  * - corex 动作目录的紧凑能力地图（directive / general 场景注入）；
  * - 当前本地时间与时区（plan 场景的相对日期基准）；
  * - 浏览器面板当前状态（全部标签页 title/url/label）；
- * - 终端会话清单（id / cwd）。
+ * - 终端会话清单（id / cwd）；
+ * - 工作区白名单。
  *
- * 不读会话/工作区（Phase 1 的 `features/agent/context/` 再扩展），
- * 避免在 port 层引入对 chat runtime 的依赖。
+ * **本模块是唯一允许读 UI store 的上下文聚合点**：`features/agent/model` 只定义
+ * `PromptContext` 形状与提示词拼装，不反向依赖 store。这样提示词模板可以单独测试，
+ * 换宿主（dock / 自动化）时只需换这一层的取值来源。
  */
 import { formatTabTitle } from '@/features/browser/address'
 import { useBrowserStore } from '@/features/browser/store'
@@ -16,8 +18,8 @@ import { useTerminalStore } from '@/stores/terminal'
 import { useCorexStore } from '@/stores/corex'
 import { useAgentStore } from '@/features/agent/history'
 
-import { buildCapabilitySummary } from './capabilities'
-import type { PromptContext } from './prompts'
+import { buildCapabilitySummary } from '@/features/agent/model/capabilities'
+import type { PromptContext } from '@/features/agent/model/prompts'
 
 const CAPABILITY_MAX_CHARS = 6000
 const BROWSER_TAB_LINE_MAX = 12

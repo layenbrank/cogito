@@ -16,7 +16,7 @@ vi.mock('@/features/agent/tool-ipc', function () {
   return { fetchLineDiff }
 })
 
-const { fetchWriteCodeDiff, parseWriteCodeDiff } = await import('./parse-tool-result')
+const { fetchWriteCodeDiff, parseWriteCodeDiff } = await import('./tool')
 
 describe('fetchWriteCodeDiff', function () {
   it('lineDiff 失败时回退到本地 LCS', async function () {

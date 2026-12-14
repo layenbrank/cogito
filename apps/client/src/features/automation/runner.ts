@@ -26,7 +26,7 @@ import { clearThinkingLevelFor, writeThinkingLevelFor } from '@/features/agent/t
 import { advanceGoal, beginGoalTurn, findGoalSignal, startGoalRun } from '@/features/agent/goal-run'
 import { writeAgentModeFor, readAgentModeFor } from '@/features/agent/mode'
 import { notifyAutomationRun } from '@/features/agent/notify'
-import { readPlanFile } from '@/features/agent/plan-file'
+import { readPlanFile } from '@/features/agent/plan'
 import { historyPort } from '@/features/agent/port/instance'
 import { buildModelPort } from '@/features/agent/port/model'
 import { buildBoundPlanPrompt, findBoundPlanTarget } from '@/features/automation/bound-plan'

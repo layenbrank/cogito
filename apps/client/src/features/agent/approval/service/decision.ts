@@ -8,20 +8,17 @@
  * 问答/计划是否锁写、是否目标推进中。
  */
 import { decideApproval } from '@cogito/agent-runtime/policy'
-import type {
-  ApprovalDecisionInput,
-  ApprovalOption,
-  ApprovalOutcome
-} from '@cogito/agent-runtime/policy'
+import type { ApprovalOutcome, ApprovalOption } from '@cogito/agent-runtime/policy'
 
-import { findEffectiveApprovalMode, isReadOnlySession } from '@/features/agent/effective-approval'
 import { readToolReadOnly } from '@/features/agent/agent-tool-effects'
 import { readGoalRun } from '@/features/agent/goal-run'
 import { readAgentModeFor } from '@/features/agent/mode'
 import type { AgentMode } from '@/features/persist'
 
+import { findEffectiveApprovalMode, isReadOnlySession } from './effective'
+
 /**
- * 从 store 取上下文并判定（`port/session.ts` 的唯一入口）。
+ * 从 store 取上下文并判定（`port/session` 的唯一入口）。
  *
  * `agentMode` 是**这一轮**的模式：调用方从消息快照算出来（重新生成要复现当初那一次），
  * 不传才读会话偏好。两处口径必须与 `findRunGooseMode` 一致，否则会出现
@@ -48,4 +45,3 @@ function decideApprovalForThread(
 }
 
 export { decideApproval, decideApprovalForThread }
-export type { ApprovalDecisionInput, ApprovalOption, ApprovalOutcome }

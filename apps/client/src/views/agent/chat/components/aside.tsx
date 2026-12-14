@@ -36,6 +36,8 @@ import {
 } from '@/features/agent/workspace/paths'
 
 import { AsideBusy } from './aside-busy'
+import { findAsideTabs, isAsideModeAvailable } from './aside-tabs'
+import type { AsideMode } from './aside-tabs'
 import { findAsideFocusRoot, focusAsideFind, isAsideEditorFocus } from './aside-find'
 import { openAsideEditorFind } from './aside-editor-find'
 import { subscribeAsideContext } from './open-aside-context'
@@ -58,54 +60,13 @@ import {
 import { Terminal } from '@/apis/terminal'
 import { useActiveWorkspace } from '@/features/agent/workspace/active'
 import { readAgentMode, subscribeAgentMode } from '@/features/agent/mode'
-import { useAsidePlanRun } from '@/features/agent/use-aside-plan-run'
+import { useAsidePlanRun } from '@/features/agent/plan'
 import { isEmbeddedShell } from '@/features/window/shell-mode'
 import { useTerminalStore, type TerminalTab } from '@/stores/terminal'
-
-type AsideMode =
-  | 'home'
-  | 'plan'
-  | 'tasks'
-  | 'files'
-  | 'knowledge'
-  | 'skills'
-  | 'prompts'
-  | 'review'
-  | 'history'
-  | 'browser'
-  | 'extensions'
-  | 'terminal'
 
 interface AsideProps {
   className?: string
 }
-
-/** 嵌套壳里没有 IPC：藏掉依赖桌面能力的页签，避免递归开 browser */
-const EMBEDDED_HIDDEN_TABS: ReadonlySet<AsideMode> = new Set(['browser', 'terminal', 'tasks'])
-
-/**
- * 页签定义即入口清单：图标 + 文案一起给出来，
- * 避免像以前那样只能靠两个无标题图标去猜它会打开什么。
- */
-const ASIDE_TABS: ReadonlyArray<{
-  id: AsideMode
-  icon: string
-  label: string
-  hint: string
-}> = [
-  { id: 'home', icon: 'lucide:layout-dashboard', label: '详情', hint: '会话与工作区概览' },
-  { id: 'plan', icon: 'lucide:list-checks', label: '计划', hint: '本轮完整计划与确认执行' },
-  { id: 'tasks', icon: 'lucide:calendar-clock', label: '任务', hint: '任务定义：创建、启停、立即执行与记录；执行会话按工作区落在侧栏' },
-  { id: 'files', icon: 'lucide:folder-tree', label: '文件', hint: '浏览工作区文件树并预览' },
-  { id: 'knowledge', icon: 'lucide:library', label: '空间', hint: '浏览空间文档并引用到对话' },
-  { id: 'skills', icon: 'lucide:wrench', label: '技能', hint: '按工作区所有文件夹识别的技能' },
-  { id: 'prompts', icon: 'lucide:book-marked', label: '提示词', hint: '提示词库：新建、编辑模板与变量' },
-  { id: 'review', icon: 'lucide:git-compare', label: '审阅', hint: '本地/远端改动、暂存与提交' },
-  { id: 'history', icon: 'lucide:history', label: '历史', hint: '查看提交历史与每次改动' },
-  { id: 'browser', icon: 'lucide:globe', label: '浏览器', hint: '内嵌浏览器，agent 可读取并操作' },
-  { id: 'extensions', icon: 'lucide:puzzle', label: '扩展', hint: 'MCP 与内置扩展开关' },
-  { id: 'terminal', icon: 'lucide:terminal', label: '终端', hint: '在当前工作区打开 shell' }
-]
 
 function AgentAside(props: AsideProps) {
   const aui = useAui()
@@ -153,10 +114,7 @@ function AgentAside(props: AsideProps) {
   const [mode, updateMode] = useState<AsideMode>('home')
   const visibleTabs = useMemo(
     function () {
-      if (!isEmbedded) return ASIDE_TABS
-      return ASIDE_TABS.filter(function (tab) {
-        return !EMBEDDED_HIDDEN_TABS.has(tab.id)
-      })
+      return findAsideTabs(isEmbedded)
     },
     [isEmbedded]
   )
@@ -434,7 +392,7 @@ function AgentAside(props: AsideProps) {
   useEffect(
     function () {
       if (!isEmbedded) return
-      if (!EMBEDDED_HIDDEN_TABS.has(mode)) return
+      if (isAsideModeAvailable(mode, isEmbedded)) return
       updateMode('home')
     },
     [isEmbedded, mode]

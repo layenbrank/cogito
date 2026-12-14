@@ -20,7 +20,7 @@ import { useMemo, useState } from 'react'
 
 import {
   findBaseName
-} from '@/features/agent/present/parse-tool-result'
+} from '@/features/agent/present/tool'
 import { readWriteChurn } from '@/features/agent/present/file-changes'
 
 /** 工具名 → 图标。归类口径与 `labels.timelineVerb` 保持一致（一个动词一个图标） */

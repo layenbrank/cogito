@@ -10,7 +10,7 @@
  */
 import type { ToolCallMessagePart } from '@assistant-ui/react'
 
-import { parseWriteChurn } from './parse-tool-result'
+import { parseWriteChurn } from './tool'
 
 interface FileChurn {
   /** 工具参数里的原始路径（可能是绝对路径 / 相对路径，交给消费方归一） */

@@ -15,8 +15,8 @@
  * 记住开始那一刻的尾部消息 id（观察器只认之后出现的），以及**单飞**（重复点击第二个直接被拒）。
  */
 
-import { setPlanStatus } from './plan-store'
-import type { PlanStatus } from './plan-store'
+import { setPlanStatus } from './store'
+import type { PlanStatus } from './store'
 
 type PlanTarget = 'agent' | 'goal'
 

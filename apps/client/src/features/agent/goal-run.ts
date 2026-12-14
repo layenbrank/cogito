@@ -20,7 +20,7 @@ import type { GoalStatus as AgentdGoalStatus } from '@cogito/agent-protocol/goal
 import { findApprovalPolicy, readApprovalModeFor, writeApprovalModeFor } from '@/features/agent/approval'
 import { findRunSnapshot } from '@/features/agent/acp/run-state'
 import { readAgentMode, readAgentModeFor, writeAgentModeFor } from '@/features/agent/mode'
-import type { GoalRecord, GoalStatus } from '@/features/agent/plan-store'
+import type { GoalRecord, GoalStatus } from '@/features/agent/plan'
 import {
   bindGoalRecovery,
   listGoals,
@@ -28,7 +28,7 @@ import {
   removeGoal,
   saveGoal,
   subscribePlanStore
-} from '@/features/agent/plan-store'
+} from '@/features/agent/plan'
 import type { AgentMode, ApprovalMode } from '@/features/persist'
 import { createGoalRegistry } from '@/features/agent/runtime'
 

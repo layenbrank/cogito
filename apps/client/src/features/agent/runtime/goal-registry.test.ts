@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { GoalRun } from '@/features/agent/goal-run'
-import type { GoalRecord } from '@/features/agent/plan-store'
+import type { GoalRecord } from '@/features/agent/plan'
 
 import { createGoalRegistry } from './goal-registry'
 

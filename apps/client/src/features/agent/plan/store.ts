@@ -25,7 +25,8 @@ import {
   POST_AGENT_GOAL,
   POST_AGENT_PLAN
 } from '@/apis/agent-plan'
-import type { PlanDraft } from '@/features/agent/plan-draft'
+import type { PlanDraft } from '@/features/agent/plan'
+import { createPlanRegistry } from '@/features/agent/runtime'
 import { isDraftSessionKey } from '@/features/agent/port/session-key'
 import { canUseTauriIpc } from '@/features/window/shell-mode'
 import { reportCaught } from '@/utils/exception-report'
@@ -88,9 +89,6 @@ export interface GoalRecord {
   updatedAt: number
 }
 
-/** 同一会话连续写合并窗口：400ms 足够把「状态 + 进度 + 时间戳」并成一次 IPC */
-const FLUSH_DELAY = 400
-
 interface PlanRow {
   id: string
   sessionID: string
@@ -131,15 +129,16 @@ interface GoalRow {
   updatedAt: number
 }
 
-const plans = new Map<string, PlanRecord>()
-const goals = new Map<string, GoalRecord>()
-/** 上一次确认已落库的快照：IPC 失败时回滚到它 */
-const persistedPlans = new Map<string, PlanRecord>()
-const persistedGoals = new Map<string, GoalRecord>()
+const planRegistry = createPlanRegistry()
 
-const pendingPlans = new Map<string, 'write' | 'remove'>()
-const pendingGoals = new Map<string, 'write' | 'remove'>()
-let flushTimer: ReturnType<typeof setTimeout> | null = null
+const plans = planRegistry.plans
+const goals = planRegistry.goals
+/** 上一次确认已落库的快照：IPC 失败时回滚到它 */
+const persistedPlans = planRegistry.persistedPlans
+const persistedGoals = planRegistry.persistedGoals
+
+const pendingPlans = planRegistry.pendingPlans
+const pendingGoals = planRegistry.pendingGoals
 
 /**
  * 启动自愈的注入点。
@@ -155,17 +154,12 @@ function bindGoalRecovery(
   goalRecovery = fn
 }
 
-const listeners = new Set<() => void>()
-
 function notify(): void {
-  for (const listener of [...listeners]) listener()
+  planRegistry.notify()
 }
 
 function subscribePlanStore(listener: () => void): () => void {
-  listeners.add(listener)
-  return function () {
-    listeners.delete(listener)
-  }
+  return planRegistry.subscribe(listener)
 }
 
 /** 没有命令通道（单测 / 嵌套壳）时只维护 cache，不落库 */
@@ -259,41 +253,16 @@ function toGoalRecord(row: GoalRow): GoalRecord {
 }
 
 function schedulePlan(threadID: string, op: 'write' | 'remove'): void {
-  pendingPlans.set(threadID, op)
-  scheduleFlush()
+  planRegistry.schedulePlan(threadID, op)
 }
 
 function scheduleGoal(threadID: string, op: 'write' | 'remove'): void {
-  pendingGoals.set(threadID, op)
-  scheduleFlush()
-}
-
-function scheduleFlush(): void {
-  if (flushTimer !== null) clearTimeout(flushTimer)
-  flushTimer = setTimeout(function () {
-    flushTimer = null
-    void flush()
-  }, FLUSH_DELAY)
+  planRegistry.scheduleGoal(threadID, op)
 }
 
 /** 立即把所有待写项落库（测试 / 关闭前排空用） */
 async function flush(): Promise<void> {
-  if (flushTimer !== null) {
-    clearTimeout(flushTimer)
-    flushTimer = null
-  }
-  const planWork = [...pendingPlans]
-  const goalWork = [...pendingGoals]
-  pendingPlans.clear()
-  pendingGoals.clear()
-  await Promise.all([
-    ...planWork.map(function ([threadID, op]) {
-      return persistPlan(threadID, op)
-    }),
-    ...goalWork.map(function ([threadID, op]) {
-      return persistGoal(threadID, op)
-    })
-  ])
+  await planRegistry.flushPending()
 }
 
 async function persistPlan(threadID: string, op: 'write' | 'remove'): Promise<void> {
@@ -316,8 +285,7 @@ async function persistPlan(threadID: string, op: 'write' | 'remove'): Promise<vo
   }
 }
 
-async function persistGoal(threadID: string, op: 'write' | 'remove'): Promise<void> {
-  if (!canPersist()) return
+async function persistGoal(threadID: string, op: 'write' | 'remove'): Promise<void> {  if (!canPersist()) return
   try {
     if (op === 'remove') {
       await DELETE_AGENT_GOALS([threadID])
@@ -334,8 +302,7 @@ async function persistGoal(threadID: string, op: 'write' | 'remove'): Promise<vo
   }
 }
 
-function rollbackPlan(threadID: string): void {
-  const previous = persistedPlans.get(threadID)
+function rollbackPlan(threadID: string): void {  const previous = persistedPlans.get(threadID)
   if (previous) plans.set(threadID, previous)
   else plans.delete(threadID)
   notify()
@@ -347,6 +314,21 @@ function rollbackGoal(threadID: string): void {
   else goals.delete(threadID)
   notify()
 }
+
+/** 把待写批次逐项落库；由 registry 的 flush 定时器 / `flush()` 调用 */
+async function persistPending(): Promise<void> {
+  const { plans: planWork, goals: goalWork } = planRegistry.takePending()
+  await Promise.all([
+    ...planWork.map(function ([threadID, op]) {
+      return persistPlan(threadID, op)
+    }),
+    ...goalWork.map(function ([threadID, op]) {
+      return persistGoal(threadID, op)
+    })
+  ])
+}
+
+planRegistry.bindFlush(persistPending)
 
 /**
  * 早期版本把草稿槽 id（`__LOCALID_…`）当持久化键落过档。
@@ -692,16 +674,7 @@ function listGoals(): GoalRecord[] {
 
 /** 只给测试用：清空 cache、待写队列与定时器 */
 function resetPlanStore(): void {
-  if (flushTimer !== null) {
-    clearTimeout(flushTimer)
-    flushTimer = null
-  }
-  plans.clear()
-  goals.clear()
-  persistedPlans.clear()
-  persistedGoals.clear()
-  pendingPlans.clear()
-  pendingGoals.clear()
+  planRegistry.reset()
 }
 
 export {

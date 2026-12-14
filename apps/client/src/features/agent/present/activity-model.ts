@@ -30,7 +30,7 @@ import {
   parseRetrievalHits,
   parseWebSources,
   parseWriteDiffStat
-} from './parse-tool-result'
+} from './tool'
 import { toShellCommand } from './tool-output'
 
 type ActivityKind =

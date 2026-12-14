@@ -10,7 +10,7 @@ import {
   parseWriteChurn,
   parseWriteCodeDiff,
   parseWriteDiffStat
-} from './parse-tool-result'
+} from './tool'
 
 describe('parseToolOutputText', function () {
   it('keeps multiline shell output', function () {

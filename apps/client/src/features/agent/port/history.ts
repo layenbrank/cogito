@@ -9,7 +9,7 @@ import type { ChatHistoryPort, ChatStoredMessage, ChatThread } from '@cogito/cha
 import dayjs from 'dayjs'
 import { v4 as UUIDV4 } from 'uuid'
 
-import { removeGoal, removePlan } from '@/features/agent/plan-store'
+import { removeGoal, removePlan } from '@/features/agent/plan'
 import { useAgentStore, type Message, type Session } from '@/features/agent/history'
 
 function toThread(session: Session): ChatThread {
