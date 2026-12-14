@@ -1,7 +1,7 @@
 /**
  * 定时导入：按配置扫描目录，拷入 raw/sources 并入队。
  */
-import { copyFile, exists, mkdir, readDir } from '@tauri-apps/plugin-fs'
+import { copyFile, exists, mkdir, readDir, stat } from '@tauri-apps/plugin-fs'
 
 import { useIngestQueueStore } from '@/views/knowledge/lib/ingest-queue.ts'
 import { findFileName, joinPath } from '@/views/knowledge/lib/path.ts'
@@ -32,6 +32,13 @@ async function runScheduledImportOnce(rootPath: string): Promise<number> {
     if (!isIngestableSourcePath(absolute)) continue
     const dest = joinPath(destRoot, findFileName(absolute))
     try {
+      // 只导入新增/更新过的文件：每个 tick 无脑 copy + enqueue 会把整目录重新塞进队列
+      if (await exists(dest)) {
+        const [sourceInfo, destInfo] = await Promise.all([stat(absolute), stat(dest)])
+        const sourceTime = sourceInfo.mtime?.getTime() ?? 0
+        const destTime = destInfo.mtime?.getTime() ?? 0
+        if (sourceInfo.size === destInfo.size && sourceTime <= destTime) continue
+      }
       await copyFile(absolute, dest)
       useIngestQueueStore
         .getState()

@@ -52,21 +52,51 @@ function readQueueFromStorage(): IngestQueueItem[] {
     if (!raw) return []
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(function (item): item is IngestQueueItem {
-      if (!item || typeof item !== 'object') return false
-      const row = item as Record<string, unknown>
-      return typeof row.id === 'string' && typeof row.path === 'string'
-    })
+    return pruneQueue(
+      parsed.filter(function (item): item is IngestQueueItem {
+        if (!item || typeof item !== 'object') return false
+        const row = item as Record<string, unknown>
+        return typeof row.id === 'string' && typeof row.path === 'string'
+      })
+    )
   } catch (error) {
     console.warn('[knowledge/ingest] 读取队列失败', error)
     return []
   }
 }
 
+/**
+ * 只保留最近 50 条终态记录。
+ *
+ * 定时导入每个 tick 都会把文件再走一遍入队；去重只拦 pending/running/blocked，
+ * succeeded 不修剪的话 localStorage 与活动列表会无限增长。
+ */
+const TERMINAL_KEEP = 50
+
+function pruneQueue(items: IngestQueueItem[]): IngestQueueItem[] {
+  const terminal = items.filter(function (item) {
+    return item.status !== 'pending' && item.status !== 'running' && item.status !== 'blocked'
+  })
+  if (terminal.length <= TERMINAL_KEEP) return items
+  const keep = new Set(
+    terminal.slice(-TERMINAL_KEEP).map(function (item) {
+      return item.id
+    })
+  )
+  return items.filter(function (item) {
+    return (
+      item.status === 'pending' ||
+      item.status === 'running' ||
+      item.status === 'blocked' ||
+      keep.has(item.id)
+    )
+  })
+}
+
 function writeQueueToStorage(items: IngestQueueItem[]): void {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(items))
+    window.localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(pruneQueue(items)))
   } catch (error) {
     console.warn('[knowledge/ingest] 写入队列失败', error)
   }
@@ -91,11 +121,13 @@ function findActiveRootPath(): string | null {
   return space?.rootPath ?? null
 }
 
-function countRunning(items: IngestQueueItem[]): number {
-  return items.filter(function (item) {
-    return item.status === 'running'
-  }).length
-}
+/**
+ * 单飞闸：同一时刻只允许一轮 drain。
+ *
+ * 没有它时，两个触发点（enqueue / retry / unblock）会在 `await isAcpIngestReady()` 的窗口里
+ * 各自挑中同一条 pending，双双置 running 并跑同一份文件；`ingestConcurrency` 也因此失效。
+ */
+let draining = false
 
 const useIngestQueueStore = create<IngestQueueState>(function (set, get) {
   return {
@@ -153,7 +185,7 @@ const useIngestQueueStore = create<IngestQueueState>(function (set, get) {
         attempts: 0
       }
       set(function (state) {
-        const items = [...state.items, item]
+        const items = pruneQueue([...state.items, item])
         writeQueueToStorage(items)
         return { items }
       })
@@ -200,96 +232,106 @@ const useIngestQueueStore = create<IngestQueueState>(function (set, get) {
     },
 
     runNext: async function () {
-      if (get().isPaused) return
-
-      const concurrency = Math.max(1, readSourceWatchConfig().ingestConcurrency)
-      if (countRunning(get().items) >= concurrency) return
-
-      const next = get().items.find(function (item) {
-        return item.status === 'pending'
-      })
-      if (!next) return
-
-      if (hasRegisteredIngestAnalyzer()) {
-        const ready = await isAcpIngestReady()
-        if (!ready) {
+      if (draining) return
+      draining = true
+      const blockedReason = 'ACP/模型未就绪，请配置供应商后重试'
+      try {
+        const concurrency = Math.max(1, readSourceWatchConfig().ingestConcurrency)
+        if (hasRegisteredIngestAnalyzer() && !(await isAcpIngestReady())) {
+          // 同一原因卡住整队：只标第一条会让后面每条都重复探测一次
           set(function (state) {
-            const items = patchItem(state.items, next.id, {
-              status: 'blocked',
-              error: 'ACP/模型未就绪，请配置供应商后重试'
+            const items = state.items.map(function (item) {
+              if (item.status !== 'pending') return item
+              return { ...item, status: 'blocked' as const, error: blockedReason }
             })
             writeQueueToStorage(items)
             return { items }
           })
-          // 继续看下一条 pending（可能不应全部卡住同因；P0 全部标 blocked）
-          const rest = get().items.filter(function (item) {
-            return item.status === 'pending'
-          })
-          for (const item of rest) {
-            set(function (state) {
-              const items = patchItem(state.items, item.id, {
-                status: 'blocked',
-                error: 'ACP/模型未就绪，请配置供应商后重试'
-              })
-              writeQueueToStorage(items)
-              return { items }
-            })
-          }
           return
         }
-      }
 
-      set(function (state) {
-        const items = patchItem(state.items, next.id, { status: 'running' })
-        writeQueueToStorage(items)
-        return { items }
-      })
-
-      const rootPath = findActiveRootPath()
-      if (!rootPath) {
-        set(function (state) {
-          const items = patchItem(state.items, next.id, {
-            status: 'failed',
-            error: '无活动空间'
+        // 认领必须同步完成：`find` 与 `set(running)` 之间不能有 await，否则两个 worker 会抢同一条
+        const claimNext = function (): IngestQueueItem | null {
+          const next = get().items.find(function (item) {
+            return item.status === 'pending'
           })
-          writeQueueToStorage(items)
-          return { items }
+          if (!next) return null
+          set(function (state) {
+            const items = patchItem(state.items, next.id, { status: 'running' })
+            writeQueueToStorage(items)
+            return { items }
+          })
+          return next
+        }
+
+        const worker = async function (): Promise<void> {
+          for (;;) {
+            if (get().isPaused) return
+            const next = claimNext()
+            if (!next) return
+
+            const rootPath = findActiveRootPath()
+            if (!rootPath) {
+              set(function (state) {
+                const items = patchItem(state.items, next.id, {
+                  status: 'failed',
+                  error: '无活动空间'
+                })
+                writeQueueToStorage(items)
+                return { items }
+              })
+              continue
+            }
+
+            try {
+              const result = await runIngest({ rootPath, path: next.path })
+              set(function (state) {
+                const items = patchItem(state.items, next.id, {
+                  status: result.skipped ? 'skipped' : 'succeeded',
+                  wikiPath: result.wikiPath,
+                  error: result.reason
+                })
+                writeQueueToStorage(items)
+                return { items }
+              })
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error)
+              console.error('[knowledge/ingest] runNext failed', error)
+              set(function (state) {
+                const items = patchItem(state.items, next.id, {
+                  status: 'failed',
+                  error: message
+                })
+                writeQueueToStorage(items)
+                return { items }
+              })
+            }
+          }
+        }
+
+        await Promise.all(
+          Array.from({ length: concurrency }, function () {
+            return worker()
+          })
+        )
+
+        const stillActive = get().items.some(function (item) {
+          return item.status === 'pending' || item.status === 'running'
         })
-        void get().runNext()
-        return
+        if (!stillActive) {
+          void sweepReviewsOnDrain()
+        }
+      } finally {
+        draining = false
       }
 
-      try {
-        const result = await runIngest({ rootPath, path: next.path })
-        set(function (state) {
-          const items = patchItem(state.items, next.id, {
-            status: result.skipped ? 'skipped' : 'succeeded',
-            wikiPath: result.wikiPath,
-            error: result.reason
-          })
-          writeQueueToStorage(items)
-          return { items }
+      // drain 期间新入队的任务：这一轮已经退出，补一轮（由单飞闸保证不会叠加）
+      if (!get().isPaused) {
+        const stillPending = get().items.some(function (item) {
+          return item.status === 'pending'
         })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        console.error('[knowledge/ingest] runNext failed', error)
-        set(function (state) {
-          const items = patchItem(state.items, next.id, {
-            status: 'failed',
-            error: message
-          })
-          writeQueueToStorage(items)
-          return { items }
-        })
+        if (stillPending) void get().runNext()
       }
-
-      const stillPending = get().items.some(function (item) {
-        return item.status === 'pending' || item.status === 'running'
-      })
-      if (!stillPending) {
-        void sweepReviewsOnDrain()
-      }
-      void get().runNext()
     }
   }
 })
