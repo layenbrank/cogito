@@ -244,6 +244,8 @@ interface NetworkEntry {
   mime: string | null
   size: number | null
   durationMs: number | null
+  /** 失败原因（如被拦截时的 net::ERR_BLOCKED_BY_CLIENT）；成功时不存在 */
+  error?: string | null
 }
 
 /** 网络列表：只包含开启记录之后发生的请求，最新的在前 */

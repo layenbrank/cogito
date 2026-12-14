@@ -160,7 +160,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             WAIT,
-            "等待页面条件：selector 出现/可点，或 networkIdle。替代固定 sleep，走通 H5/PC 交互链时优先用它。iframe 里的元素也能等（selector 撞车时用 frame 指定）。",
+            "等待页面条件：selector 出现/可点，或 networkIdle。替代固定 sleep，走通 H5/PC 交互链时优先用它。iframe 里的元素也能等（selector 撞车时用 frame 指定）。networkIdle 只适合会安静下来的页面：老后台常有轮询 / 长连接，那类页面等 selector / visible 或具体请求，不要反复等 networkIdle。",
             Effect::Read,
             json!({
                 "type": "object",
@@ -170,7 +170,7 @@ pub fn specs() -> Vec<ToolSpec> {
                     "condition": {
                         "type": "string",
                         "enum": ["selector", "visible", "clickable", "networkIdle"],
-                        "description": "默认 selector（元素出现在 DOM）；visible=可见；clickable=可见且未 disabled；networkIdle=短窗口无新请求"
+                        "description": "默认 selector（元素出现在 DOM）；visible=可见；clickable=可见且未 disabled；networkIdle=连续 500ms 无在飞请求（长轮询 / 长连接页面永远不会满足，别用它）"
                     },
                     "selector": { "type": "string", "description": "CSS 选择器；networkIdle 时可省略" },
                     "timeoutMs": {
@@ -198,7 +198,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             NETWORK,
-            "查看这个标签页的网络请求。默认返回列表（方法 / URL / 状态码 / 大小 / 耗时，最新的在前）；传 requestId 则返回**那一条的详情**：请求体（postData）与响应体（responseBody，截断到 2 万字符，取不到时带 bodyError 说明原因）。接口级验证（查询参数对不对、返回的数据对不对）用 requestId 那条路径。列表里 pending=true 表示请求还在路上（状态码与大小尚未回填），不是失败。",
+            "查看这个标签页的网络请求。默认返回列表（方法 / URL / 状态码 / 大小 / 耗时，最新的在前）；传 requestId 则返回**那一条的详情**：请求体（postData）与响应体（responseBody，截断到 2 万字符，取不到时带 bodyError 说明原因）。接口级验证（查询参数对不对、返回的数据对不对）用 requestId 那条路径。列表里 pending=true 表示请求还在路上（状态码、大小、失败原因都尚未回填），不是失败；被掐断的请求带 error（如 net::ERR_BLOCKED_BY_CLIENT），不算 pending。",
             Effect::Read,
             json!({
                 "type": "object",
@@ -228,7 +228,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             INTERCEPT,
-            "设置请求拦截规则：命中 pattern 的请求可以直接掉断（block）、换成固定响应（mock），或者改地址/改头/改体后再放行（edit，即改参重发）。传空数组关闭拦截。规则在当前标签页内一直生效，用完就清掉。",
+            "设置请求拦截规则：命中 pattern 的请求可以直接掉断（block）、换成固定响应（mock），或者改地址/改头/改体后再放行（edit，即改参重发）。pattern 是 URL 子串，不是 glob/正则：**不要写 `**` 或 `*`**（会直接报错），写 `HuLibd/list` 这样的片段即可。传空数组关闭拦截。规则在当前标签页内一直生效，用完就清掉；回执里的 matched 会随命中累计，恒为 0 说明 pattern 没写对或还没发相关请求。",
             Effect::Write,
             json!({
                 "type": "object",
@@ -239,7 +239,7 @@ pub fn specs() -> Vec<ToolSpec> {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "pattern": { "type": "string", "description": "URL 子串，命中即生效" },
+                                "pattern": { "type": "string", "description": "URL 子串，命中即生效；不支持 * / ** 通配符" },
                                 "action": { "type": "string", "enum": ["block", "mock", "edit"] },
                                 "status": { "type": "integer", "description": "mock 的状态码，默认 200" },
                                 "body": { "type": "string", "description": "mock 的响应体原文" },
@@ -268,7 +268,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             DEVICE,
-            "把内嵌浏览器切换成某个设备（移动端 H5 调试）：设定 CSS 视口尺寸、DPR、移动端 UA、触摸与 `pointer: coarse`，并把预览缩放适配面板。验 H5 移动端效果前先用它切设备，再用 cogito_browser_read / cogito_browser_screenshot 看效果；用完传 off=true 复原。",
+            "把内嵌浏览器切换成某个设备（移动端 H5 调试）：设定 CSS 视口尺寸、DPR、移动端 UA、触摸与 `pointer: coarse`，并把预览缩放适配面板。验 H5 移动端效果前先用它切设备，再用 cogito_browser_read / cogito_browser_screenshot 看效果；用完传 off=true 复原。判断是否真的复原看 readback 的 innerWidth / userAgent / pointerCoarse：dpr 跟随系统显示缩放（Windows 300% 就是 3），不一定是模拟残留。",
             Effect::Write,
             json!({
                 "type": "object",

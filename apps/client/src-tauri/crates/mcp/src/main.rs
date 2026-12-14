@@ -262,6 +262,9 @@ fn parse_read_only(value: Option<&str>) -> bool {
 ///
 /// 截图的结果是 base64，**不能**当普通文本塞进上下文：模型既看不懂（它不是文本），
 /// 又会白烧几十万 token。MCP 本身支持 image content，走它就够了。
+///
+/// 文本块里**必须**带落盘路径：下游客户端 / 模型未必接收 image content（现场表现是
+/// 只看到「已截取当前页面」一句话），有路径才能退一步用文件读取直接看图。
 fn image_blocks(name: &str, payload: &str) -> Option<Vec<ContentBlock>> {
     if name != SCREENSHOT_TOOL {
         return None;
@@ -271,8 +274,14 @@ fn image_blocks(name: &str, payload: &str) -> Option<Vec<ContentBlock>> {
     let base64 = value.get("base64")?.as_str()?.to_string();
     // base64 长度约是原字节数的 4/3，给模型一个体量参考
     let approx_bytes = base64.len() * 3 / 4;
+    let mut text = format!("已截取当前页面（{mime}，约 {approx_bytes} 字节）");
+    if let Some(path) = value.get("path").and_then(Value::as_str) {
+        text.push_str(&format!(
+            "\n图片已落盘：{path}（若图片本体不可见，直接读这个文件）"
+        ));
+    }
     Some(vec![
-        ContentBlock::text(format!("已截取当前页面（{mime}，约 {approx_bytes} 字节）")),
+        ContentBlock::text(text),
         ContentBlock::image(base64, mime),
     ])
 }
@@ -408,6 +417,27 @@ mod tests {
         assert!(is_read_entry(&json!({ "effect": "read" })));
         assert!(!is_read_entry(&json!({ "effect": "write" })));
         assert!(!is_read_entry(&json!({})));
+    }
+
+    #[test]
+    fn screenshot_text_block_carries_spill_path() {
+        // 下游不渲染 image content 时，path 是模型唯一能自己看图的线索
+        let payload = json!({
+            "mimeType": "image/jpeg",
+            "base64": "AAAA",
+            "path": "C:/cache/screenshots/browser-1.jpg"
+        })
+        .to_string();
+        let blocks = image_blocks(SCREENSHOT_TOOL, &payload).expect("截图应拆成文本 + 图片");
+        let text = match &blocks[0] {
+            ContentBlock::Text(content) => content.text.clone(),
+            other => panic!("第一个块应是文本：{other:?}"),
+        };
+        assert!(
+            text.contains("C:/cache/screenshots/browser-1.jpg"),
+            "文本块必须带落盘路径，实际：{text}"
+        );
+        assert!(matches!(blocks[1], ContentBlock::Image(_)));
     }
 
     #[test]

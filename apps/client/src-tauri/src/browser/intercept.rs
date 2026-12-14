@@ -102,6 +102,20 @@ impl Rule {
     }
 }
 
+/// pattern 的写法问题：`*` 是通配符语法，而这里按 **URL 子串**匹配。
+///
+/// 不拦的话 `**/Nursing/HuLibd/list**` 会静默命中 0 次 —— 请求照常发出、页面照常 200，
+/// 看起来像「拦截坏了」，实际只是 pattern 写成了 glob。
+fn pattern_problem(pattern: &str) -> Option<String> {
+    let trimmed = pattern.trim();
+    if trimmed.contains('*') {
+        return Some(format!(
+            "pattern「{trimmed}」里的 * 不会当通配符：拦截按 URL 子串匹配。去掉 * 与 **，用 `HuLibd/list` 这样的片段"
+        ));
+    }
+    None
+}
+
 #[derive(Default)]
 struct Intercepts {
     rules: HashMap<String, Vec<Rule>>,
@@ -170,6 +184,10 @@ pub async fn set_rules(
     label: &str,
     rules: Vec<Rule>,
 ) -> Result<InterceptStatus, String> {
+    // 通配符写错是静默失败：先整体拒绝，别让「0 命中」被误读成「拦截没生效」
+    if let Some(problem) = rules.iter().find_map(|rule| pattern_problem(&rule.pattern)) {
+        return Err(problem);
+    }
     let accepted: Vec<Rule> = rules.into_iter().filter(Rule::is_valid).collect();
 
     if accepted.is_empty() {
@@ -389,6 +407,20 @@ mod tests {
         assert_eq!(counters("test-tab-absent").paused, 0, "没记录的 tab 应为 0");
         forget(label);
         assert_eq!(counters(label).paused, 0, "forget 要连计数一起清掉");
+    }
+
+    #[test]
+    fn wildcard_patterns_are_rejected_with_an_explanation() {
+        let problem = pattern_problem("**/Nursing/HuLibd/list**").expect("glob 应被拒绝");
+        assert!(
+            problem.contains("URL 子串"),
+            "错误信息要说明匹配语义：{problem}"
+        );
+        assert!(pattern_problem("HuLibd/list").is_none());
+        assert!(
+            pattern_problem("HuLibd/list?type=1").is_none(),
+            "问号是合法 URL 字符，不能当通配符拒掉"
+        );
     }
 
     #[test]

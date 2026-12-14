@@ -32,6 +32,15 @@ const WAIT_TIMEOUT_MAX = 60_000
 /** 单次交互动作的超时：比 Playwright 默认的 30s 短得多，卡住要尽快把控制权还给模型 */
 const ACTION_TIMEOUT_MS = 8000
 
+/**
+ * `waitAfter: 'idle'` 的等待窗口。
+ *
+ * Playwright 的 `networkidle` 要求「连续 500ms 零在飞请求」，而老后台常有
+ * 长轮询 / CDP 长连接，这条条件永远不会成立 —— 用 8s 等它只是白占时间。
+ * 这里只等一个短窗口，没等到就把 `idleReached: false` 明确写进回执。
+ */
+const SETTLE_IDLE_TIMEOUT_MS = 2500
+
 export interface ReadArgs {
   tab?: string
   mode?: string
@@ -154,7 +163,7 @@ const TEXT_SCRIPT = String.raw`
 const ELEMENT_SCRIPT = String.raw`
   (input) => {
     const el = document.querySelector(input.selector)
-    if (!el) return null
+    if (!el) return { found: false }
     const attr = (name) => el.getAttribute(name)
     const attrs = {}
     for (const name of ['href', 'src', 'title', 'name', 'type', 'alt', 'placeholder', 'aria-label', 'data-id']) {
@@ -164,6 +173,7 @@ const ELEMENT_SCRIPT = String.raw`
     const raw = String(el.innerText || el.textContent || '')
     const text = raw.trim().replace(/\n{3,}/g, '\n\n')
     return {
+      found: true,
       tag: el.tagName.toLowerCase(),
       text: text.slice(0, input.maxChars),
       chars: text.length,
@@ -344,6 +354,12 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
     return { ok: false, reason: selection.error, url, title, frame: frameArg }
   }
   const frames = selection.frames
+  // 显式指定了某个 frame 时，「读不出来」必须报错：静默返回空串/空列表
+  // 会让模型以为「这个 frame 里没有内容」，然后去别的 frame 白找。
+  const explicit = typeof frameArg === 'number'
+  const frameFailure = function (frame: Frame): string {
+    return `第 ${frameIndex(page, frame)} 个 frame 读取失败（可能已卸载、跨源受限或脚本执行出错）`
+  }
 
   if (mode === 'text') {
     const maxChars = toInteger(args.maxChars, TEXT_MAX_DEFAULT, 200, TEXT_MAX_MAX)
@@ -352,12 +368,19 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
     // 带 selector：取这个元素的值（表格单元格 / 输入框 / 链接都走这条）
     if (scope) {
       for (const frame of frames) {
-        const value = await inFrame<ElementValue>(frame, ELEMENT_SCRIPT, {
+        const value = await inFrame<ElementValue & { found: boolean }>(frame, ELEMENT_SCRIPT, {
           selector: scope,
           maxChars
         })
-        if (value === null) continue
-        return { url, title, selector: scope, frame: frameIndex(page, frame), ...value }
+        if (value === null) {
+          if (explicit) {
+            return { ok: false, reason: frameFailure(frame), selector: scope, url, title }
+          }
+          continue
+        }
+        const { found, ...element } = value
+        if (!found) continue
+        return { url, title, selector: scope, frame: frameIndex(page, frame), ...element }
       }
       return { ok: false, reason: `没有匹配 ${scope} 的元素`, selector: scope, url, title }
     }
@@ -365,6 +388,7 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
     // frame=all：所有帧的正文按文档顺序拼起来，每段标上帧号
     if (frameArg === 'all') {
       const sections: { frame: number; chars: number }[] = []
+      const failedFrames: number[] = []
       let text = ''
       let truncated = false
       for (const frame of frames) {
@@ -373,7 +397,13 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
           TEXT_SCRIPT,
           TEXT_MAX_MAX
         )
-        if (result === null || result.chars === 0) continue
+        if (result === null) {
+          // 读不出来的帧必须留下痕迹：否则「这篇文档只有主 frame 的内容」和
+          // 「iframe 里的内容被吞了」看起来一模一样
+          failedFrames.push(frameIndex(page, frame))
+          continue
+        }
+        if (result.chars === 0) continue
         const index = frameIndex(page, frame)
         const block = `[frame ${index}] ${result.text}`
         const remaining = maxChars - text.length
@@ -385,21 +415,34 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
         if (block.length > remaining) truncated = true
         sections.push({ frame: index, chars: result.chars })
       }
-      return { url, title, frame: 'all', text, chars: text.length, truncated, sections }
+      return {
+        url,
+        title,
+        frame: 'all',
+        text,
+        chars: text.length,
+        truncated,
+        sections,
+        ...(failedFrames.length > 0 ? { failedFrames } : {})
+      }
     }
 
     // 没指定帧：主 frame 正文（与旧行为一致）
+    const main = frames[0] ?? page.mainFrame()
     const result = await inFrame<{ text: string; chars: number; truncated: boolean }>(
-      frames[0] ?? page.mainFrame(),
+      main,
       TEXT_SCRIPT,
       maxChars
     )
+    if (result === null) {
+      return { ok: false, reason: frameFailure(main), url, title, frame: frameIndex(page, main) }
+    }
     return {
       url,
       title,
-      text: result?.text ?? '',
-      chars: result?.chars ?? 0,
-      truncated: result?.truncated ?? false
+      text: result.text,
+      chars: result.chars,
+      truncated: result.truncated
     }
   }
 
@@ -407,11 +450,17 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
     const needle = toStringValue(args.value)
     const scope = toStringValue(args.selector)
     let miss: (AssertTextMiss & { frame: number }) | null = null
+    let unreadable: Frame | null = null
+    let readable = 0
     for (const frame of frames) {
       const result = await inFrame<
         { ok: boolean; count?: number } & AssertTextMiss
       >(frame, ASSERT_TEXT_SCRIPT, { needle, scope, excerptChars: 400 })
-      if (result === null) continue
+      if (result === null) {
+        if (unreadable === null) unreadable = frame
+        continue
+      }
+      readable += 1
       if (result.ok) {
         return {
           ok: true,
@@ -426,14 +475,21 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
       // 记住首个失败帧的现场，但**继续找**后面的 frame（命中可能在后头）
       if (miss === null) miss = { ...result, frame: frameIndex(page, frame) }
     }
+    const fallbackReason = needle
+      ? '未找到期望文本'
+      : '缺少 value（assertText 需要期望子串）'
     return {
       ok: false,
-      reason: miss?.reason ?? (needle ? '未找到期望文本' : '缺少 value（assertText 需要期望子串）'),
+      reason:
+        miss?.reason ??
+        (unreadable !== null && readable === 0
+          ? frameFailure(unreadable)
+          : fallbackReason),
       needle,
       chars: miss?.chars ?? 0,
       excerpt: miss?.excerpt ?? null,
       nearest: miss?.nearest ?? null,
-      frame: miss?.frame ?? null,
+      frame: miss?.frame ?? (unreadable !== null ? frameIndex(page, unreadable) : null),
       url,
       title
     }
@@ -442,23 +498,38 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
   if (mode === 'assertVisible') {
     const selector = toStringValue(args.selector)
     if (!selector) return { ok: false, reason: '缺少 selector', url, title }
+    let unreadable: Frame | null = null
+    let readable = 0
     for (const frame of frames) {
       const result = await inFrame<{ ok: boolean; reason: string | null }>(
         frame,
         VISIBLE_SCRIPT,
         selector
       )
-      if (result?.ok) {
+      if (result === null) {
+        if (unreadable === null) unreadable = frame
+        continue
+      }
+      readable += 1
+      if (result.ok) {
         return { ok: true, reason: null, selector, url, title, frame: frameIndex(page, frame) }
       }
     }
-    return { ok: false, reason: '元素不存在或不可见', selector, url, title }
+    return {
+      ok: false,
+      reason:
+        unreadable !== null && readable === 0 ? frameFailure(unreadable) : '元素不存在或不可见',
+      selector,
+      url,
+      title
+    }
   }
 
   // 默认 outline：逐帧聚合，条目带 frame 序号（0 = 主 frame）
   const limit = toInteger(args.limit, OUTLINE_LIMIT_DEFAULT, 1, OUTLINE_LIMIT_MAX)
   const includeHidden = args.includeHidden === true
   const items: OutlineItem[] = []
+  const failedFrames: number[] = []
   let total = 0
   let skippedHidden = 0
   for (const frame of frames) {
@@ -469,13 +540,32 @@ export async function readPage(page: Page, args: ReadArgs): Promise<Record<strin
       total: number
       skippedHidden: number
     }>(frame, OUTLINE_SCRIPT, { limit: remaining, includeHidden })
-    if (!result) continue
+    if (!result) {
+      failedFrames.push(frameIndex(page, frame))
+      continue
+    }
     total += result.total
     skippedHidden += result.skippedHidden
     const index = frameIndex(page, frame)
     for (const item of result.items) items.push({ ...item, frame: index })
   }
-  return { url, title, items, total, skippedHidden }
+  if (explicit && failedFrames.length > 0) {
+    return {
+      ok: false,
+      reason: `第 ${failedFrames[0]} 个 frame 读取失败（可能已卸载、跨源受限或脚本执行出错）`,
+      url,
+      title,
+      frame: frameArg
+    }
+  }
+  return {
+    url,
+    title,
+    items,
+    total,
+    skippedHidden,
+    ...(failedFrames.length > 0 ? { failedFrames } : {})
+  }
 }
 
 interface ResolvedTarget {
@@ -534,8 +624,8 @@ export async function resolveTarget(
   }
 }
 
-/** 动作后的稳定等待；用户在测试链里老是手动补 sleep，这里给两个短选项 */
-async function settle(page: Page, waitAfter: string): Promise<void> {
+/** 动作后的稳定等待；`false` = idle 窗口内请求仍未停（轮询/长连接页面）。 */
+async function settle(page: Page, waitAfter: string): Promise<boolean> {
   if (waitAfter === 'nav') {
     // 新文档就位 + 资源到位；SPA 路由不会触发导航，所以超时就当好了
     await page
@@ -546,13 +636,34 @@ async function settle(page: Page, waitAfter: string): Promise<void> {
     await page.waitForLoadState('load', { timeout: ACTION_TIMEOUT_MS }).catch(function () {
       return undefined
     })
-    return
+    return true
   }
   if (waitAfter === 'idle') {
-    await page.waitForLoadState('networkidle', { timeout: ACTION_TIMEOUT_MS }).catch(function () {
-      return undefined
-    })
+    try {
+      await page.waitForLoadState('networkidle', { timeout: SETTLE_IDLE_TIMEOUT_MS })
+      return true
+    } catch {
+      return false
+    }
   }
+  return true
+}
+
+/**
+ * `waitAfter: 'idle'` 的回执字段。
+ *
+ * 没等到 idle 不是失败：页面在轮询时这是常态。但必须让模型看见，否则它会以为
+ * 「点了没反应」，或者再补一个必然超时的 networkIdle。
+ */
+function idleNote(waitAfter: string, idleReached: boolean): Record<string, unknown> {
+  if (waitAfter !== 'idle') return {}
+  return idleReached
+    ? { idleReached: true }
+    : {
+        idleReached: false,
+        idleHint:
+          '等待窗口内页面仍在发请求（轮询 / 长连接不会 idle）；要等具体结果请用 wait 的 selector / visible'
+      }
 }
 
 /** 动页面：click / dblclick / type / append / clear / press / scroll / hover / reload / select / check / uncheck */
@@ -582,13 +693,24 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
   }
 
   if (action === 'scroll') {
-    // 与旧实现一致：不传像素时走 600px 一步
+    // 不传像素时走 600px 一步；回执里区分「本次滚了多少」与「现在在哪」
     const pixels = Number(value) || 600
-    await page.mainFrame().evaluate(function (amount: number) {
-      const scope = globalThis as unknown as { scrollBy: (x: number, y: number) => void }
+    const scrollY = await page.mainFrame().evaluate(function (amount: number) {
+      const scope = globalThis as unknown as {
+        scrollBy: (x: number, y: number) => void
+        scrollY: number
+      }
       scope.scrollBy(0, amount)
+      return scope.scrollY
     }, pixels)
-    return { ok: true, action, value: pixels, elapsedMs: Date.now() - started }
+    return {
+      ok: true,
+      action,
+      value: pixels,
+      scrolledBy: pixels,
+      scrollY,
+      elapsedMs: Date.now() - started
+    }
   }
 
   if (action === 'press' && !selector) {
@@ -605,7 +727,7 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
     // 先按正常可交互性检查点；超时再 force（旧实现也有同样的降级链）
     try {
       await target.locator.click({ timeout: ACTION_TIMEOUT_MS })
-      await settle(page, waitAfter)
+      const idleReached = await settle(page, waitAfter)
       return {
         ok: true,
         action,
@@ -613,11 +735,12 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
         frame,
         mode: 'playwright',
         ...ambiguity,
+        ...idleNote(waitAfter, idleReached),
         elapsedMs: Date.now() - started
       }
     } catch (error) {
       await target.locator.click({ force: true, timeout: ACTION_TIMEOUT_MS })
-      await settle(page, waitAfter)
+      const idleReached = await settle(page, waitAfter)
       return {
         ok: true,
         action,
@@ -626,6 +749,7 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
         mode: 'force',
         reason: error instanceof Error ? error.message.split('\n')[0] : String(error),
         ...ambiguity,
+        ...idleNote(waitAfter, idleReached),
         elapsedMs: Date.now() - started
       }
     }
@@ -633,8 +757,16 @@ export async function actPage(page: Page, args: ActArgs): Promise<Record<string,
 
   if (action === 'dblclick') {
     await target.locator.dblclick({ timeout: ACTION_TIMEOUT_MS })
-    await settle(page, waitAfter)
-    return { ok: true, action, selector, frame, ...ambiguity, elapsedMs: Date.now() - started }
+    const idleReached = await settle(page, waitAfter)
+    return {
+      ok: true,
+      action,
+      selector,
+      frame,
+      ...ambiguity,
+      ...idleNote(waitAfter, idleReached),
+      elapsedMs: Date.now() - started
+    }
   }
 
   if (action === 'type') {
@@ -747,7 +879,8 @@ export async function waitPage(page: Page, args: WaitArgs): Promise<Record<strin
     } catch (error) {
       return {
         ok: false,
-        reason: `等待 networkIdle 超时`,
+        reason:
+          '等待 networkIdle 超时：页面一直有在飞请求（轮询 / 长连接 / 第三方脚本不会 idle）。改用 selector / visible，或直接等某个接口的响应',
         condition,
         elapsedMs: Date.now() - started,
         error: error instanceof Error ? error.message.split('\n')[0] : String(error)

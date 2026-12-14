@@ -174,13 +174,20 @@ impl BrowserState {
             .is_some_and(|tab| !tab.loaded)
     }
 
-    /// 移除并返回；被移除的是活动 tab 时，活动位顺延到剩下最后一个
+    /// 移除并返回；被移除的是活动 tab 时，活动位顺延到右邻（没有右邻则左邻）。
+    ///
+    /// 不能顺延到「列表最后一个」：关掉临时标签时会把活动页甩到用户早先打开、
+    /// 甚至还没加载的标签上，下一句操作就落到别的页面上。
     pub fn remove(&self, label: &str) -> Option<BrowserTab> {
         let mut inner = self.lock();
         let index = inner.tabs.iter().position(|tab| tab.label == label)?;
         let removed = inner.tabs.remove(index);
         if inner.active.as_deref() == Some(label) {
-            inner.active = inner.tabs.last().map(|tab| tab.label.clone());
+            inner.active = inner
+                .tabs
+                .get(index)
+                .or_else(|| index.checked_sub(1).and_then(|prev| inner.tabs.get(prev)))
+                .map(|tab| tab.label.clone());
         }
         Some(removed)
     }
@@ -309,4 +316,53 @@ fn host_port_of(url: &str) -> Option<(String, u16)> {
 /// 解析 URL 的 host+port，供 `cogito_browser_open` 复用比对
 pub fn parse_host_port(url: &str) -> Option<(String, u16)> {
     host_port_of(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab(label: &str) -> BrowserTab {
+        BrowserTab {
+            label: label.to_string(),
+            url: format!("https://example.test/{label}"),
+            title: String::new(),
+            device: None,
+            loaded: true,
+        }
+    }
+
+    fn state_with(labels: &[&str], active: &str) -> BrowserState {
+        let state = BrowserState::default();
+        state.insert_restored(
+            labels.iter().map(|label| tab(label)).collect(),
+            Some(active.to_string()),
+        );
+        state
+    }
+
+    fn active_of(state: &BrowserState) -> Option<String> {
+        state.snapshot().active
+    }
+
+    #[test]
+    fn closing_active_tab_activates_right_neighbor() {
+        let state = state_with(&["a", "b", "c"], "b");
+        state.remove("b").expect("b 应存在");
+        assert_eq!(active_of(&state).as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn closing_last_tab_activates_left_neighbor() {
+        let state = state_with(&["a", "b", "c"], "c");
+        state.remove("c").expect("c 应存在");
+        assert_eq!(active_of(&state).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn closing_inactive_tab_keeps_active() {
+        let state = state_with(&["a", "b", "c"], "a");
+        state.remove("b").expect("b 应存在");
+        assert_eq!(active_of(&state).as_deref(), Some("a"));
+    }
 }

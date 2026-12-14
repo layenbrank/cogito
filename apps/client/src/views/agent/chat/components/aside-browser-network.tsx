@@ -227,7 +227,11 @@ function AsideBrowserNetwork(props: AsideBrowserNetworkProps) {
                 return (
                   <tr
                     key={entry.id}
-                    title={`${entry.method} ${entry.url}`}
+                    title={
+                      entry.error
+                        ? `${entry.method} ${entry.url}\n${entry.error}`
+                        : `${entry.method} ${entry.url}`
+                    }
                     className={clsx(
                       'group border-b border-border/40 last:border-0 hover:bg-muted/40',
                       blocked && 'opacity-50'
@@ -238,9 +242,17 @@ function AsideBrowserNetwork(props: AsideBrowserNetworkProps) {
                     <td
                       className={clsx(
                         'w-10 shrink-0 px-1 py-1 text-center font-mono text-xs',
-                        statusClass(entry.status)
+                        entry.error ? 'text-destructive' : statusClass(entry.status)
                       )}>
-                      {entry.status ?? '—'}
+                      {entry.error ? (
+                        <Icon
+                          icon="lucide:ban"
+                          className="inline size-3.5"
+                          aria-label="请求失败"
+                        />
+                      ) : (
+                        (entry.status ?? '—')
+                      )}
                     </td>
                     <td className="min-w-0 px-1 py-1">
                       <div className="truncate">{shortenUrl(entry.url)}</div>

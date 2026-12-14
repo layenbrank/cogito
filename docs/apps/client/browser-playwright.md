@@ -187,6 +187,26 @@ require 已被内联）。
 另有一条硬结论：**不要对 `connectOverCDP` 返回的 Browser 调 `close()`** —— 语义是
 「关闭浏览器并确保进程终止」，会把 WebView2 一起带走。断开连接只能靠丢弃引用。
 
+## 工具使用上的已知坑（模型侧）
+
+这些不是实现缺陷，但踩上会表现为「工具好像坏了」：
+
+- **frame 序号会变**：`page.frames()` 的顺序在标签页关闭 / 重新物化后会变，
+  上一次 outline 里的 `frame:3` 下一次可能是 `frame:2`。每次操作前重新取一份 outline，
+  不要缓存序号。传了不存在的序号会在回执里报 `ok:false`（read / act / wait 一致），
+  显式指定 frame 但脚本执行失败也会报错，不再静默返回空串。
+- **拦截 pattern 是 URL 子串**，不是 glob / 正则。`**/Nursing/HuLibd/list**` 会命中 0 次，
+  请求照常 200，看起来像「拦截没生效」。现在含 `*` 的 pattern 会直接报错；
+  `matched` 恒为 0 时回执里也会带 `hint`。
+- **`networkIdle` 只适合会安静下来的页面**：老后台常有 CDP 长连接（`CLodopfuncs.js`）
+  或在线状态轮询，`networkidle` 要求连续 500ms 无在飞请求，永远不会满足。
+  `act` 的 `waitAfter:"idle"` 只等 2.5s 并回 `idleReached:false` + `idleHint`；
+  要等具体结果，用 `wait` 的 `selector` / `visible` 或直接等接口响应。
+- **截图回执里带 `path`**：MCP 侧同时发 image content 与一句文本，文本里含落盘路径。
+  下游客户端不渲染图片时，模型可以用文件读取直接看这张图。
+- **dpr ≠ 1 不代表模拟没退**：`devicePixelRatio` 跟随系统显示缩放（Windows 300% → 3）。
+  判断模拟是否退出看 `innerWidth` / `userAgent` / `pointerCoarse`，`off` 回执也会带说明。
+
 ## 已知风险（WebView2 侧）
 
 这些都记在 WebView2Feedback，改造要绕开它们，不要当成我们的 bug：

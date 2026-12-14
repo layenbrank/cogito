@@ -134,7 +134,8 @@ touch 事件 / DPR，预览区等比缩放到面板里；退出即恢复桌面�
   网络面板都显示「暂停 N / 命中 M」。两个判据要分开看：`paused = 0` 说明拦截通道没通 ——
   `Fetch.enable` 的 `patterns` 必须是 `[{ urlPattern: "*", requestStage: "Request" }]`，
   **显式传空数组等于「零个拦截模式」**，`requestPaused` 永远不触发；`paused > 0` 而
-  `matched = 0` 说明事件到了但 pattern 没命中。
+  `matched = 0` 说明事件到了但 pattern 没命中（pattern 是 **URL 子串**，不是 glob：
+  写成 `**/Nursing/HuLibd/list**` 会一直 0 命中，含 `*` 现在会直接报错）。
 - **2026-11-06 实测：空数组确实「一个都不拦」**（独立 CDP 探针，不碰运行中的宿主）：
   headless Edge（`--headless=new --remote-debugging-port=9333`）+ `Target.attachToTarget{flatten:true}` +
   本地 401 服务（`/page` 返回一段会 `fetch('/api/x')` 的 HTML，其余一律 401），同一连接跑两遍：
@@ -153,7 +154,8 @@ touch 事件 / DPR，预览区等比缩放到面板里；退出即恢复桌面�
 
 - **同一 tab 不要并发「动作 + 导航」**：`cogito_browser_act` 与 `open` / `navigate` 都走同一条 CDP
   连接，导航会换掉 target 的 execution context，交叉下发容易出现「动作发给了正在卸载的文档」
-  —— 表现是点击返回成功但页面没变。要导航就先 `navigate` → `wait networkIdle` → 再动作。
+  —— 表现是点击返回成功但页面没变。要导航就先 `navigate` → 等目标元素可见（`wait visible`）→ 再动作；
+  老后台常有长轮询，`networkIdle` 永远不会满足，别在这条链里用它。
 
 ## 测试可执行文件的 manifest（构建侧）
 

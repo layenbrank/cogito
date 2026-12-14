@@ -47,6 +47,12 @@ pub struct NetEntry {
     /// 响应字节数
     pub size: Option<f64>,
     pub duration_ms: Option<f64>,
+    /// 失败原因（`Network.loadingFailed.errorText`，例如被拦截时的
+    /// `net::ERR_BLOCKED_BY_CLIENT`）。
+    ///
+    /// 不记这一项，被掐断的请求会一直显示 `pending`，和「请求还在路上」分不开。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     /// 请求体（`Network.requestWillBeSent.request.postData`）。
     /// 不进列表（太大了），只在 `detail()` 里给
     #[serde(skip)]
@@ -54,6 +60,14 @@ pub struct NetEntry {
     /// 单调时钟起点，仅用于算耗时，不对外
     #[serde(skip)]
     started_at: f64,
+}
+
+impl NetEntry {
+    /// 请求还在路上：状态码、大小、失败原因都还没回填。
+    #[must_use]
+    pub fn is_pending(&self) -> bool {
+        self.status.is_none() && self.size.is_none() && self.error.is_none()
+    }
 }
 
 #[derive(Default)]
@@ -93,6 +107,7 @@ pub fn install(app: &AppHandle, label: &str) {
             "Network.requestWillBeSent",
             "Network.responseReceived",
             "Network.loadingFinished",
+            "Network.loadingFailed",
         ] {
             let tab = owner.clone();
             let sink: EventSink = std::sync::Arc::new(move |payload: &str| {
@@ -186,6 +201,7 @@ fn record(tab: &str, event: &str, payload: &str) {
                     mime: None,
                     size: None,
                     duration_ms: None,
+                    error: None,
                     post_data,
                     started_at,
                 });
@@ -215,6 +231,16 @@ fn record(tab: &str, event: &str, payload: &str) {
                         entry.duration_ms = Some((finished - start) * 1000.0);
                     }
                 }
+            });
+        }
+        "Network.loadingFailed" => {
+            let error = value
+                .get("errorText")
+                .and_then(Value::as_str)
+                .unwrap_or("请求失败")
+                .to_string();
+            patch(tab, &id, |entry| {
+                entry.error = Some(error);
             });
         }
         _ => {}
@@ -272,7 +298,14 @@ pub async fn detail(app: &AppHandle, tab: &str, id: &str) -> Result<Value, Strin
     let mut base64_encoded = false;
     let mut truncated = false;
     let mut body_error: Option<String> = None;
-    match cdp::call(app, tab, "Network.getResponseBody", json!({ "requestId": id })).await {
+    match cdp::call(
+        app,
+        tab,
+        "Network.getResponseBody",
+        json!({ "requestId": id }),
+    )
+    .await
+    {
         Ok(value) => {
             let raw = value
                 .get("body")
@@ -298,8 +331,9 @@ pub async fn detail(app: &AppHandle, tab: &str, id: &str) -> Result<Value, Strin
         "mime": entry.mime,
         "size": entry.size,
         "durationMs": entry.duration_ms,
-        // 状态码与大小都还没回填 = 请求还在路上，不是失败
-        "pending": entry.status.is_none() && entry.size.is_none(),
+        // 状态码、大小、失败原因都没回填 = 请求还在路上，不是失败
+        "pending": entry.is_pending(),
+        "error": entry.error,
         "postData": entry.post_data,
         "responseBody": response_body,
         "base64Encoded": base64_encoded,
@@ -362,6 +396,46 @@ mod tests {
         assert_eq!(entries[0].mime.as_deref(), Some("application/json"));
         assert_eq!(entries[0].size, Some(2048.0));
         assert!((entries[0].duration_ms.unwrap_or_default() - 250.0).abs() < 1.0);
+        forget(tab);
+    }
+
+    #[test]
+    fn failed_request_is_not_pending() {
+        // 被拦截掐断的请求没有 responseReceived / loadingFinished，
+        // 只有 loadingFailed；不记 error 就会一直显示 pending
+        let tab = "unit-test-failed";
+        forget(tab);
+        record(
+            tab,
+            "Network.requestWillBeSent",
+            &request("r1", "https://a.test/list", 10.0),
+        );
+        record(
+            tab,
+            "Network.loadingFailed",
+            &json!({ "requestId": "r1", "errorText": "net::ERR_BLOCKED_BY_CLIENT" }).to_string(),
+        );
+
+        let entries = list(tab, None, 10);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].error.as_deref(),
+            Some("net::ERR_BLOCKED_BY_CLIENT")
+        );
+        assert!(!entries[0].is_pending(), "有失败原因就不该再算 pending");
+        forget(tab);
+    }
+
+    #[test]
+    fn pending_until_any_outcome_arrives() {
+        let tab = "unit-test-pending";
+        forget(tab);
+        record(
+            tab,
+            "Network.requestWillBeSent",
+            &request("r1", "https://a.test/slow", 10.0),
+        );
+        assert!(list(tab, None, 10)[0].is_pending());
         forget(tab);
     }
 
