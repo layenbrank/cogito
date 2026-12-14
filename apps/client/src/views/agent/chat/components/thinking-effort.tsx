@@ -97,26 +97,24 @@ function ThinkingEffort() {
   const note = findNote(capability, dispatch, selected)
 
   return (
-    <div className="mt-3">
-      <ReasoningEffort
-        levels={EFFORT_LEVELS}
-        selectedKey={selected}
-        spent={spent}
-        note={note}
-        onSelect={function (next) {
-          if (!isThinkingLevel(next)) return
-          // 与模型选择器 / composer 浮层同一份偏好（共用 writeModelThinking）。
-          // 先等它写进内存 cache 再下发：applyGooseThinking 读的就是这份偏好，
-          // 不等写完就调，推给 goose 的还是**上一档**。
-          void writeModelThinking(providerID, model, next).then(function () {
-            // 立即下发：不等下一轮，用户在这里改完就该生效。
-            // 没有会话（草稿 / 刷新后）也要走这一趟：函数内部会把档位写进 goose 全局键，
-            // 那是下一轮建会话时真正读到的值 —— 以前这里直接 return，界面只好说「还没确认」。
-            return applyGooseThinking(threadID ?? '', providerID, model)
-          })
-        }}
-      />
-    </div>
+    <ReasoningEffort
+      levels={EFFORT_LEVELS}
+      selectedKey={selected}
+      spent={spent}
+      note={note}
+      onSelect={function (next) {
+        if (!isThinkingLevel(next)) return
+        // 与模型选择器 / composer 浮层同一份偏好（共用 writeModelThinking）。
+        // 先等它写进内存 cache 再下发：applyGooseThinking 读的就是这份偏好，
+        // 不等写完就调，推给 goose 的还是**上一档**。
+        void writeModelThinking(providerID, model, next).then(function () {
+          // 立即下发：不等下一轮，用户在这里改完就该生效。
+          // 没有会话（草稿 / 刷新后）也要走这一趟：函数内部会把档位写进 goose 全局键，
+          // 那是下一轮建会话时真正读到的值 —— 以前这里直接 return，界面只好说「还没确认」。
+          return applyGooseThinking(threadID ?? '', providerID, model)
+        })
+      }}
+    />
   )
 }
 

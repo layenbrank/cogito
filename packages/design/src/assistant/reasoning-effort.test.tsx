@@ -48,16 +48,16 @@ describe('ReasoningEffort', function () {
     expect(html.match(/data-active="true"/g)?.length).toBe(1)
   })
 
-  it('预算按选中档算：medium=4096、spent=1024 → 25%', function () {
+  it('预算按选中档算：medium=4096、spent=1024 → 只显示这一档的数字对', function () {
     const html = markup()
-    expect(html).toContain('aria-valuenow="25"')
     expect(html).toContain('1,024 / 4,096')
+    // 不画进度条：横贯卡片会被读成分割线，参考量级用数字说清就够
+    expect(html).not.toContain('role="progressbar"')
   })
 
-  it('预算为 0 时不除零，进度收在 0', function () {
+  it('预算为 0 时照样把数字写出来，不做除法', function () {
     const html = markup({ selectedKey: 'off', spent: 500 })
-    expect(html).toContain('aria-valuenow="0"')
-    expect(html).toContain('width:0%')
+    expect(html).toContain('500 / 0')
   })
 
   it('note 只在传了的时候出现', function () {

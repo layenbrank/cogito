@@ -4,9 +4,9 @@
  * 结构：
  * ```
  * <div data-slot="reasoning-effort">
- *   <div>「思考强度」+ 已用 / 预算</div>
+ *   <div>「思考强度」+ 档位说明 + 已用 / 预算</div>
  *   <div data-slot="reasoning-effort-track">{每档一个按钮，aria-pressed}</div>
- *   <span role="progressbar">{已用 / 预算 百分比}</span>
+ *   <p data-slot="reasoning-effort-note">实际下发的档位</p>
  * </div>
  * ```
  *
@@ -15,7 +15,10 @@
  * - 文案中文化，并允许 `label` 覆盖；
  * - 轨道不再用 `FIELD_SHELL`：那片壳的底色就是 `bg-background`，和选中胶囊撞色，
  *   选中项在浅色主题里等于没选中。这里只用「浅一档的底」（不描边：描边会把整块读成一个输入框），
- *   选中胶囊才是轨道上唯一亮起来的那一格（见 `TRACK_CLASS` / `PILL_ON`）。
+ *   选中胶囊才是轨道上唯一亮起来的那一格（见 `TRACK_CLASS` / `PILL_ON`）；
+ * - **不再画进度条**：整条横贯卡片时会被读成分割线、缩成小段又像数字下划线，
+ *   而「已用 / 参考预算」本来就是参考量级，一对数字足够；
+ * - 档位胶囊 `whitespace-nowrap`：两字档位在 280 宽的面板里会被挤成竖排。
  */
 import { cn } from 'cn'
 
@@ -54,14 +57,6 @@ function formatCount(value: number): string {
   return Math.round(value).toLocaleString('en-US')
 }
 
-/** spent 占该档预算的百分比，夹在 0…100；预算为 0 时收在 0 */
-function usedPercent(spent: number, budget: number): number {
-  if (budget <= 0) return 0
-  const percent = (spent / budget) * 100
-  if (!Number.isFinite(percent)) return 0
-  return Math.min(100, Math.max(0, percent))
-}
-
 function ReasoningEffort(props: ReasoningEffortProps) {
   const {
     levels,
@@ -77,23 +72,25 @@ function ReasoningEffort(props: ReasoningEffortProps) {
     return level.key === selectedKey
   })
   const budget = selected?.budget ?? 0
-  const used = usedPercent(spent, budget)
 
   return (
     <div
       data-slot="reasoning-effort"
       className={cn('flex w-full flex-col gap-2', className)}
       {...rest}>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-sm font-medium">{label}</span>
+      <div className="flex items-start justify-between gap-2">
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-muted-foreground text-xs font-medium">{label}</span>
           {selected?.hint ? (
-            <span className="text-muted-foreground text-xs leading-snug">{selected.hint}</span>
+            <span className="text-foreground/80 line-clamp-2 text-xs leading-snug">
+              {selected.hint}
+            </span>
           ) : null}
         </span>
+        {/* 右侧只留数字：预算只是参考量级，再画一条表反而抢「窗口占用」的注意力 */}
         <span
-          className="text-muted-foreground font-mono text-xs tabular-nums"
-          title="本轮思考已用 / 该档单轮参考预算">
+          className="text-muted-foreground shrink-0 font-mono text-xs tabular-nums whitespace-nowrap"
+          title="本轮思考已用 / 该档单轮参考预算（参考量级，不是硬上限）">
           {formatCount(spent)} / {formatCount(budget)}
         </span>
       </div>
@@ -104,7 +101,8 @@ function ReasoningEffort(props: ReasoningEffortProps) {
         {levels.map(function (level) {
           const active = level.key === selectedKey
           const pill = cn(
-            'flex-1 rounded-full px-2 py-1 text-xs font-medium transition-[background-color,color,box-shadow] duration-150 motion-reduce:transition-none',
+            // 两字档位在 280 宽的面板里最容易被挤成竖排：不换行 + 收窄内边距
+            'flex-1 rounded-full px-1 py-1 text-center text-xs font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 motion-reduce:transition-none',
             active ? PILL_ON : PILL_OFF,
             onSelect && !active && 'hover:text-foreground',
             !onSelect && 'cursor-default'
@@ -142,25 +140,10 @@ function ReasoningEffort(props: ReasoningEffortProps) {
           )
         })}
       </div>
-
-      <span
-        role="progressbar"
-        aria-label="思考预算使用情况"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(used)}
-        aria-valuetext={`${formatCount(spent)} / ${formatCount(budget)}`}
-        className="bg-foreground/[0.06] h-[3px] w-full overflow-hidden rounded-full">
-        <span
-          className="bg-primary motion-reduce:transition-none block h-full rounded-full transition-[width] duration-500"
-          style={{ width: `${used}%` }}
-        />
-      </span>
-
       {note ? (
         <p
           data-slot="reasoning-effort-note"
-          className="text-muted-foreground/80 text-xs leading-snug">
+          className="text-muted-foreground text-xs leading-snug">
           {note}
         </p>
       ) : null}

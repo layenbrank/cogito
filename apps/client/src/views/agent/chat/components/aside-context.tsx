@@ -1,24 +1,14 @@
 /**
  * 右栏「详情」里的上下文卡：气泡只给一个环，明细收在这里，不再单独占一个页签。
  *
+ * 这里只做数据与动作（用量快照 / goose 阈值 / 压缩 / 展开事件），版式在
+ * `aside-context-view.tsx`：它是纯展示，能在窄栏里单独量尺寸。
  * 收起时只留一行安静的数字（已用 / 上限 + 剩余）；点「展开」才铺开
  * 元素 `context-breakdown` 的分段条与图例（剩余也由它算），再往下是「最占上下文」。
  * 提示词原文不对用户展示，只作为分段估算的输入。
  */
-import { Icon } from '@iconify/react/offline'
-import { Button } from '@cogito/design/components/button'
-import { Progress } from '@cogito/design/components/progress'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@cogito/design/components/select'
-import { ContextBreakdown } from '@cogito/design/assistant/context-breakdown'
 import { useAssistantLabels } from '@cogito/design/assistant/labels'
 import { useAuiState } from '@assistant-ui/react'
-import { clsx } from 'clsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -30,34 +20,14 @@ import {
   writeGooseAutoCompactThreshold
 } from '@/features/agent/port/session'
 import { findCacheHitRate, useRunMetrics } from '@/features/agent/run-metrics'
-import {
-  CONTEXT_SEGMENT_META,
-  type ContextLevel,
-  type ContextSegmentKey
-} from '@/features/agent/context-breakdown'
+import { CONTEXT_SEGMENT_META, type ContextSegmentKey } from '@/features/agent/context-breakdown'
 
-import { AsideSection } from './aside-section'
+import { AsideContextView } from './aside-context-view'
+import type { ContextUsageSummary } from './aside-context-view'
 import { ThinkingEffort } from './thinking-effort'
 import { subscribeAsideContext, takeAsideContextExpand } from './open-aside-context'
 import { useContextUsageSnapshot } from './use-context-usage.ts'
 import { useSessionThreadID } from './use-session-thread-id'
-
-function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`
-  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`
-  return String(tokens)
-}
-
-const LEVEL_TEXT: Record<ContextLevel, string> = {
-  ok: 'text-muted-foreground',
-  warn: 'text-amber-600 dark:text-amber-400',
-  danger: 'text-destructive'
-}
-
-/** 自动压缩阈值的可选档位：只留 0.5–0.9 的整数百分比，避免碎档 */
-const COMPACT_THRESHOLD_OPTIONS = [0.5, 0.6, 0.7, 0.8, 0.9].filter(function (value) {
-  return value >= AUTO_COMPACT_RANGE.min && value <= AUTO_COMPACT_RANGE.max
-})
 
 /** 段 → 色条类：复用「最占上下文」那套 tone，别在这里再抄一份颜色 */
 function findTone(key: ContextSegmentKey): string {
@@ -66,6 +36,11 @@ function findTone(key: ContextSegmentKey): string {
   })
   return meta ? meta.tone : 'bg-foreground/25'
 }
+
+/** 自动压缩阈值的可选档位：只留 0.5–0.9 的整数百分比，避免碎档 */
+const COMPACT_THRESHOLD_OPTIONS = [0.5, 0.6, 0.7, 0.8, 0.9].filter(function (value) {
+  return value >= AUTO_COMPACT_RANGE.min && value <= AUTO_COMPACT_RANGE.max
+})
 
 function AsideContextSection() {
   const { used, max, breakdown, level, drilldown, jumpToMessage, windowSource } =
@@ -84,9 +59,6 @@ function AsideContextSection() {
   const cacheHitRate = findCacheHitRate(lastUsage)
   const [compactThreshold, updateCompactThreshold] = useState<number | null>(null)
   const sectionRef = useRef<HTMLDivElement | null>(null)
-
-  const ratio = max > 0 ? Math.min(1, used / max) : 0
-  const remain = Math.max(0, max - used)
 
   /** Select 的值：`default` = 还没在 goose 里显式配置过 */
   const compactValue = compactThreshold === null ? 'default' : String(compactThreshold)
@@ -198,185 +170,71 @@ function AsideContextSection() {
     [reveal]
   )
 
+  const usage = useMemo<ContextUsageSummary | null>(
+    function () {
+      if (!lastUsage) return null
+      return {
+        inputTokens: lastUsage.inputTokens,
+        outputTokens: lastUsage.outputTokens,
+        cacheHitRate,
+        requests: lastUsage.requests,
+        compactionRequests: lastUsage.compactionRequests
+      }
+    },
+    [lastUsage, cacheHitRate]
+  )
+
+  /**
+   * 手动压一次。goose 自己会在阈值处自动压缩，但用户想立刻腾空间时没有入口。
+   *
+   * 「有没有会话」故意不写进 disabled：那是内存里的一次性读，读偏了按钮就永远灰着，
+   * 用户只会当成功能没做（id 用错时的真实表现）。真没会话时点一下会把原因说出来。
+   */
+  function compactNow() {
+    if (!threadID) {
+      toast.error('当前没有打开的会话')
+      return
+    }
+    updateCompacting(true)
+    void compactThreadSession(threadID)
+      .then(function () {
+        toast.success('上下文已压缩')
+      })
+      .catch(function (error: unknown) {
+        toast.error(error instanceof Error ? error.message : '压缩失败')
+      })
+      .finally(function () {
+        updateCompacting(false)
+      })
+  }
+
   return (
-    <div ref={sectionRef}>
-      <AsideSection
-        icon="lucide:database"
-        iconClass="text-primary"
-        title="上下文"
-        meta={`已用 ${Math.round(ratio * 100)}%`}
-        action={
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            onClick={function () {
-              updateOpen(!isOpen)
-            }}>
-            {isOpen ? '收起' : '展开'}
-          </Button>
-        }>
-        <div className="text-muted-foreground flex min-w-0 items-center gap-3 text-xs tabular-nums">
-          <span className="shrink-0 font-mono">
-            {formatTokens(used)} / {formatTokens(max)}
-          </span>
-          {/* 展开后「剩余」由元素的 Headroom 那行给，这里不重复写 */}
-          {isOpen ? null : <span className="shrink-0">剩余 {formatTokens(remain)}</span>}
-          {level === 'ok' ? null : (
-            <span className={clsx('ms-auto shrink-0', LEVEL_TEXT[level])}>
-              {level === 'danger' ? '接近上限' : '已用超过 70%'}
-            </span>
-          )}
-        </div>
-
-        {/* 真实用量：来自 agentd 读 goose 用量账本，不是估算 */}
-        {lastUsage ? (
-          <p className="text-muted-foreground min-w-0 text-xs leading-snug tabular-nums">
-            上一轮：输入 {formatTokens(lastUsage.inputTokens)} · 输出{' '}
-            {formatTokens(lastUsage.outputTokens)}
-            {cacheHitRate === null ? '' : ` · 缓存命中 ${Math.round(cacheHitRate * 100)}%`}
-            {lastUsage.requests > 1 ? ` · ${lastUsage.requests} 次请求` : ''}
-            {lastUsage.compactionRequests > 0 ? ' · 含压缩' : ''}
-          </p>
-        ) : null}
-
-        {/* 思考强度：档位直接写回 modelPrefs，仪表读本轮 reasoning part 的估算量 */}
-        <ThinkingEffort />
-
-        {isOpen ? (
-          used > 0 ? (
-            <ContextBreakdown
-              // 元素自带的卡片外观在这里多余：标题与数字上面已经有了，只取色条与图例
-              className="max-w-none gap-2.5 rounded-none border-0 bg-transparent p-0 *:data-[slot=context-breakdown-header]:hidden"
-              segments={cardSegments}
-              limit={max}
-            />
-          ) : (
-            <p className="text-muted-foreground text-xs leading-relaxed">
-              发出第一条消息后显示各段估算
-            </p>
-          )
-        ) : (
-          <Progress value={ratio * 100} />
-        )}
-
-        {isOpen && drilldown.length > 0 ? (
-          <div className="border-border/60 flex flex-col gap-0.5 border-t pt-2.5">
-            <span className="text-muted-foreground text-xs font-medium">最占上下文</span>
-            <ul className="flex flex-col gap-0.5">
-              {drilldown.map(function (item) {
-                return (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      title={item.label}
-                      onClick={function () {
-                        jumpToMessage(item.id)
-                      }}
-                      className="hover:bg-muted/60 flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-start transition-colors">
-                      <Icon
-                        icon={item.role === 'user' ? 'lucide:user' : 'lucide:bot'}
-                        className="text-muted-foreground size-3.5 shrink-0"
-                      />
-                      <span className="text-foreground min-w-0 flex-1 truncate text-[13px] leading-snug">
-                        {item.label}
-                      </span>
-                      <span className="text-muted-foreground shrink-0 font-mono text-xs tabular-nums">
-                        {formatTokens(item.tokens)}
-                      </span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          </div>
-        ) : null}
-
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="text-muted-foreground">自动压缩阈值</span>
-          <Select
-            size="sm"
-            value={compactValue}
-            items={compactItems}
-            onValueChange={function (value) {
-              if (typeof value === 'string') applyCompactThreshold(value)
-            }}>
-            <SelectTrigger
-              aria-label="自动压缩阈值"
-              title="占用达到阈值时 goose 自动压缩上下文"
-              className="w-28 shrink-0">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {compactItems.map(function (item) {
-                return (
-                  <SelectItem
-                    key={item.value}
-                    value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                )
-              })}
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/*
-         * 压缩入口：goose 自己会在阈值处自动压缩，但用户想立刻腾空间时
-         * 没有手动入口 —— `compactThreadSession` 一直存在却没接到 UI 上。
-         *
-         * 「有没有会话」故意不写进 disabled：那是内存里的一次性读，读偏了
-         * 按钮就永远灰着，用户只会当成功能没做（id 用错时的真实表现）。
-         * 真没会话时点一下会把原因说出来。
-         */}
-        <div className="border-border/60 flex items-center justify-between gap-2 border-t pt-2.5">
-          <p className="text-muted-foreground min-w-0 text-xs leading-snug">
-            占用达到阈值（当前 {Math.round((compactThreshold ?? AUTO_COMPACT_THRESHOLD) * 100)}%）时
-            goose 自动压缩；想立刻腾空间就手动压一次。
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 px-3 text-xs"
-            disabled={!threadID || isRunning || isCompacting}
-            title={
-              !threadID
-                ? '当前没有打开的会话'
-                : isRunning
-                  ? '这一轮还在进行中，等它结束再压缩'
-                  : '把已有上下文压成摘要，释放窗口'
-            }
-            onClick={function () {
-              if (!threadID) return
-              updateCompacting(true)
-              void compactThreadSession(threadID)
-                .then(function () {
-                  toast.success('上下文已压缩')
-                })
-                .catch(function (error: unknown) {
-                  toast.error(error instanceof Error ? error.message : '压缩失败')
-                })
-                .finally(function () {
-                  updateCompacting(false)
-                })
-            }}>
-            {isCompacting ? '压缩中…' : '压缩上下文'}
-          </Button>
-        </div>
-
-        {isOpen ? (
-          <p className="text-muted-foreground/80 text-xs leading-relaxed">
-            窗口占用来自会话统计；分段与「最占」为请求前估算（约 4 字符 ≈ 1 token）；
-            「上一轮」的输入/输出/缓存命中来自 goose 的用量账本。
-            {windowSource === 'preference'
-              ? ' 分母取模型偏好里手动设的窗口（已覆盖 goose 目录值）。'
-              : ''}
-          </p>
-        ) : null}
-      </AsideSection>
-    </div>
+    <AsideContextView
+      used={used}
+      max={max}
+      level={level}
+      isOpen={isOpen}
+      onToggleOpen={function () {
+        updateOpen(!isOpen)
+      }}
+      usage={usage}
+      segments={cardSegments}
+      drilldown={drilldown}
+      onJumpToMessage={jumpToMessage}
+      isWindowFromPreference={windowSource === 'preference'}
+      compactValue={compactValue}
+      compactItems={compactItems}
+      compactPercent={Math.round((compactThreshold ?? AUTO_COMPACT_THRESHOLD) * 100)}
+      onCompactValueChange={applyCompactThreshold}
+      onCompactNow={compactNow}
+      isCompacting={isCompacting}
+      isCompactDisabled={isRunning || isCompacting}
+      compactHint={
+        !threadID ? '当前没有打开的会话' : isRunning ? '这一轮还在进行中，等它结束再压缩' : ''
+      }
+      thinking={<ThinkingEffort />}
+      sectionRef={sectionRef}
+    />
   )
 }
 

@@ -31,7 +31,7 @@
 | 审阅 | `aside-review.tsx` | `workspaceGit:*` | 逐块采纳 / 丢弃 |
 | 历史 | `aside-history.tsx` | `workspaceGit:*` | 看提交与改动 |
 | 浏览器 | `aside-browser.tsx` | 内嵌 webview | 给 agent 读/操作 |
-| **扩展** | `aside-extensions.tsx` → `extensions-pane.tsx` | `config/extensions` + `session/extensions` | 就近开关 MCP / 内置扩展 |
+| **扩展** | `aside-extensions.tsx` → `extensions-pane.tsx`（数据）→ `extensions-view.tsx`（版式） | `config/extensions` + `session/extensions` | 就近开关 MCP / 内置扩展 |
 | 终端 | `features/terminal` | PTY | 常驻 shell |
 
 加粗的行是两轮新增的：知识库 / 技能 / 扩展（2026-11-06）与任务（2026-11-08）。
@@ -75,6 +75,27 @@ const reference = toAgentPath(skill.path, primaryRootPath)         // 引用路�
 - 「重新扫描」按钮：新写了 SKILL.md 不想切页签时直接重扫（`reloadKey` 触发同一个 effect）。
 - 空态走 `AsideEmpty`（图标块 + 标题 + 一句话说明），不再是一行灰色小字。
 
+## 右栏·扩展面板（2026-12-13 重排）
+
+原来是一串 `py-1.5` 的裸行，每行副标题写类型 —— 十行都一样写着「平台」，等于没说；
+而 goose 在 `config.yaml` 里给的 `description`（「Search past conversations…」这类）从不显示。
+现在：
+
+- **抬头**：`扩展` + `已启用 N/M` + 重新读取 + 设置（齿轮，去 `设置 · 扩展` 增删 MCP）。
+- **搜索**：名称或描述都能命中（列表为空时不显示搜索框）。
+- **按类型分组**：`MCP` → `内置` → `平台`，分组头带计数。只有一类时也保留分组头 ——
+  它就是这堆东西的说明，卡片上不再重复类型标签。
+- **卡片**：28px 图标块（`plug` / `box` / `cloud` 对应三种类型）+ 名称（+「本次已加载」）
+  + **两行** `describeExtension`（MCP 给端点，内置 / 平台给 goose 的描述），右侧才开关。
+  整卡只有开关可点，hover 只做很轻的底色，不做成「整卡可点」的样子。
+- 开关写全局配置，页脚按「有没有会话」说「本次会话已在运行」还是「新会话生效」。
+- 空态 `AsideEmpty` + 「添加 MCP」主按钮。
+
+数据与版式分家（与上下文卡同一手法）：`extensions-pane.tsx` 只管读取 / 乐观切换 / 回滚，
+`extensions-view.tsx` 是纯展示，能在 280 / 340 两档里单独渲染量排版。
+契约测试 `extensions-view.test.tsx` 覆盖：分组、副标题用描述而非类型名、开关回调、
+会话内标记、搜索与空态、页脚口径。
+
 ## 口径：知识库文档 = 磁盘上的 Markdown
 
 知识库文档不是另一种实体，就是 `<库根>/<relPath>` 上的一个文件：
@@ -102,7 +123,7 @@ await attachWorkspaceFile(aui, reference)   // 与文件树、@ 的同一条引�
 - **新建 / 删除 / 重扫**：`writeDoc(force)` / `removeDoc` / `rescanBase`。新建落 `wiki/<slug>.md`，同名顺延 `-2`、`-3`；删除会连磁盘文件一起删（有确认框）。
 - **离开**：返回时脏内容先问「保存 / 丢弃 / 取消」；popover 被外部收起这类**非主动离开**才提示「未保存的修改已丢弃」。
 
-## 上下文：气泡给概览，右栏给明细（2026-11-09）
+## 上下文：气泡给概览，右栏给明细（2026-11-09，版式 2026-12-13）
 
 - 气泡（composer footer「上下文」）只保留：总量 + 一条色条 + 四行来源（系统提示词 / 对话消息 / 工具 / 附件）+「查看详情」。
   Top N、输入 / 输出 / 推理 / 缓存这些一铺开就会盖住半个对话，因此不再放进气泡。
@@ -111,6 +132,30 @@ await attachWorkspaceFile(aui, reference)   // 与文件树、@ 的同一条引�
 - 两边数字来自同一个快照 `use-context-usage.ts`（分段估算 + `goose-usage` 会话统计），气泡与面板不会各算一套。
 - 卡片样式统一走 `aside-section.tsx`：详情面板与上下文面板用同一套圆角 / 字号 / 内边距。
 - 入口：气泡「查看详情」→ `openAsideContext()` 事件；`chat.tsx` 展开右栏、`aside.tsx` 切到「详情」，卡片自己展开并滚到位。
+
+### 版式：容器与视图分家（2026-12-13）
+
+`aside-context.tsx` 只剩数据与动作（用量快照 / goose 阈值 / 压缩 / 展开事件），版式在
+`aside-context-view.tsx`（`AsideContextView`，纯展示）。分开的原因很实际：右栏只有 280…340 宽，
+排版问题要能单独渲染量尺寸，不必为看一眼样式起整套 ACP。
+
+窄栏里的几条硬约束（都是踩过的）：
+
+- **数字一律 `whitespace-nowrap`**：`0 / 128.0k  剩余 128.0k` 换行会把「剩余」挤到下一行；
+  上一轮用量改用「可换行的分段 span」，单位（`输入 12.0k`）不会被拆到两行。
+- **进度条贴数字**：收起时的 `Progress` 紧跟在「已用 / 上限」下面，不再沉到卡片底部。
+- **标题右侧的展开键**是 ghost 按钮 + 会转 180° 的 chevron，不再用蓝色 link。
+- **自动压缩**收成一行：`自动压缩 [默认 90% ⌄] [压缩]`；阈值说明进 `title`，不再占三行灰字。
+- **思考强度**（`packages/design/src/assistant/reasoning-effort.tsx`）：
+  - 档位胶囊 `whitespace-nowrap` + `px-1`，否则两字档位在 280 宽时会被挤成「关 / 闭」竖排；
+  - 右侧的「已用 / 预算」`shrink-0 whitespace-nowrap`，不再折成两行；
+  - **不再画预算进度条**：横贯卡片时会被读成分割线、缩成小段又像数字下划线，而预算是参考量级，
+    一对数字就够；
+  - 标签改成 `text-xs` muted，档位说明（hint）限两行。
+
+收起时的顺序是：抬头（标题 / 已用 % / 展开）→ 已用 / 上限 → 进度条 → 上一轮用量 →
+思考强度 → 自动压缩。展开后把「分段条 + 图例 + 最占上下文」插在进度条位置（紧贴数字），
+脚注说明各段是估算。
 
 ## 详情·来源：「引用 / 附件 / 读取」三路合并（2026-11-09）
 
