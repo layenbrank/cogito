@@ -26,10 +26,13 @@ import { useSpacesStore } from '@/stores/spaces'
 import {
   embeddingProbeFailurePatch,
   embeddingProbeSuccessPatch,
+  findDefaultEmbeddingEndpoint,
+  ollamaEmbeddingPreset,
   patchEmbeddingConfig,
   planEmbeddingToggle,
   qwen3EmbeddingPreset,
   readEmbeddingConfig,
+  toReadEmbeddingEndpoint,
   type EmbeddingConfig
 } from '@/views/knowledge/lib/embedding-config.ts'
 import { useIngestQueueStore } from '@/views/knowledge/lib/ingest-queue.ts'
@@ -108,6 +111,9 @@ const EMBEDDING_STORE_OPTIONS = [
   { value: 'lancedb', label: 'LanceDB' },
   { value: 'json', label: 'JSON 回退' }
 ] as const
+
+/** 部署嵌入端点：留空表示未配置（打包版由 VITE_EMBEDDING_ENDPOINT 指向主站 nginx） */
+const DEFAULT_EMBEDDING_ENDPOINT = findDefaultEmbeddingEndpoint()
 
 const WEB_SEARCH_PROVIDER_OPTIONS = [
   { value: 'none', label: '关闭' },
@@ -336,7 +342,7 @@ function SettingsTab() {
     const current = readEmbeddingConfig()
     const plan = planEmbeddingToggle({
       checked,
-      endpoint: current.endpoint,
+      endpoint: toReadEmbeddingEndpoint(current),
       probeBeforeEnable: current.probeBeforeEnable
     })
     if (plan.kind === 'disable') {
@@ -527,7 +533,7 @@ function SettingsTab() {
               </Row>
               <Row
                 label="持久层"
-                hint="LanceDB 落在库目录 .cogito/lancedb">
+                hint="LanceDB 落在库目录 .cogito/lancedb。切换持久层不会迁移已有向量，切完请重建索引。">
                 <Select
                   items={EMBEDDING_STORE_OPTIONS}
                   value={embedding.store}
@@ -600,31 +606,55 @@ function SettingsTab() {
                 />
               </Row>
               <Row
-                label="本机模型"
-                hint="填 127.0.0.1:11435，不打开开关。经隧道时把端点改成 https://<域名>/embed/v1，并填写 API Key。">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 text-xs"
-                  disabled={probingEmbedding}
-                  onClick={function () {
-                    setEmbedding(
-                      patchEmbeddingConfig({
-                        ...qwen3EmbeddingPreset(),
-                        enabled: false,
-                        lastProbe: null
-                      })
-                    )
-                  }}>
-                  使用本机 Qwen3 Embedding
-                </Button>
+                label="本机调试端点"
+                hint="仅帮你填地址，不自动打开开关；填入后仍要探测通过才会启用。Ollama 需以 OLLAMA_EMBEDDINGS=1 启动。">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    disabled={probingEmbedding}
+                    onClick={function () {
+                      setEmbedding(
+                        patchEmbeddingConfig({
+                          ...ollamaEmbeddingPreset(),
+                          enabled: false,
+                          lastProbe: null
+                        })
+                      )
+                    }}>
+                    填入本机 Ollama (:11434)
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    disabled={probingEmbedding}
+                    onClick={function () {
+                      setEmbedding(
+                        patchEmbeddingConfig({
+                          ...qwen3EmbeddingPreset(),
+                          enabled: false,
+                          lastProbe: null
+                        })
+                      )
+                    }}>
+                    填入本机 llama-server (:11435)
+                  </Button>
+                </div>
               </Row>
-              <Row label="端点">
+              <Row
+                label="端点"
+                hint={
+                  DEFAULT_EMBEDDING_ENDPOINT
+                    ? `留空使用部署端点：${DEFAULT_EMBEDDING_ENDPOINT}（需填 API Key）。带不带 /v1 都可以。`
+                    : '填 Ollama / OpenAI 兼容地址（如 Cloudflare 隧道 https://ollama.example.com）。纯主机名会自动尝试 /v1/embeddings 与 /api/embed 两种协议。'
+                }>
                 <Input
                   value={embedding.endpoint}
                   disabled={probingEmbedding}
                   className="h-8 w-56 text-xs"
-                  placeholder="http://127.0.0.1:11435/v1"
+                  placeholder={DEFAULT_EMBEDDING_ENDPOINT || 'https://ollama.example.com'}
                   onChange={function (event) {
                     setEmbedding(patchEmbeddingConfig({ endpoint: event.target.value }))
                   }}
@@ -1373,10 +1403,10 @@ function SettingsTab() {
                   }}
                 />
               </Row>
-              <Row label="端口" hint="固定 19828，随守护进程绑定">
+              <Row label="端口" hint="固定端口随守护进程绑定（隔离 dev 实例为 19829）">
                 <Input
                   type="number"
-                  value={apiConfig.port}
+                  value={clipStatus?.port ?? apiConfig.port}
                   disabled
                   readOnly
                   className="h-8 w-28 text-xs"

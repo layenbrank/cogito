@@ -27,7 +27,10 @@ import {
 import {
   prefixEmbeddingQuery,
   readEmbeddingConfig,
-  type EmbeddingConfig
+  toReadEmbeddingEndpoint,
+  toReadEmbeddingTargets,
+  type EmbeddingConfig,
+  type EmbeddingTarget
 } from '@/views/knowledge/lib/embedding-config.ts'
 import { useSpacesStore } from '@/stores/spaces'
 
@@ -145,24 +148,46 @@ function cosine(a: number[], b: number[]): number {
 }
 
 /**
- * 调一次 `/embeddings`。超时用 `AbortController` 真取消（不是只 race），
+ * 调一次嵌入接口。超时用 `AbortController` 真取消（不是只 race），
  * 否则一个挂住的请求会一直占着连接。
+ *
+ * 两种协议都支持：OpenAI 兼容 `/v1/embeddings`（`data[0].embedding`）与
+ * Ollama 原生 `/api/embed`（`embeddings[0]`）—— Cloudflare 隧道暴露的多半是后者。
  */
-async function fetchEmbedding(
+class EmbeddingHttpError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'EmbeddingHttpError'
+    this.status = status
+  }
+}
+
+/** 换一种协议重试可能成功的状态：路径不存在 / 方法不允许 / 上游不支持该协议。 */
+const EMBEDDING_FALLBACK_STATUSES = new Set([404, 405, 501])
+
+function embeddingErrorMessage(status: number, body: string): string {
+  const detail = body.trim().slice(0, 200)
+  const hint = /does not support embeddings|--embeddings/i.test(body)
+    ? '（Ollama 需以 OLLAMA_EMBEDDINGS=1 / --embeddings 启动）'
+    : ''
+  return `embedding HTTP ${status}${hint}${detail ? `：${detail}` : ''}`
+}
+
+async function requestEmbedding(
+  target: EmbeddingTarget,
   text: string,
   config: EmbeddingConfig,
-  timeoutMs = SEARCH_TIMEOUT_MS
+  timeoutMs: number
 ): Promise<number[]> {
-  if (!config.endpoint.trim()) {
-    throw new Error('embedding 端点未配置')
-  }
-  const url = config.endpoint.replace(/\/$/, '') + '/embeddings'
   const controller = new AbortController()
   const timer = setTimeout(function () {
     controller.abort()
   }, timeoutMs)
+  const legacyOllama = /\/api\/embeddings$/i.test(target.url)
   try {
-    const response = await fetch(url, {
+    const response = await fetch(target.url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -171,16 +196,29 @@ async function fetchEmbedding(
       signal: controller.signal,
       body: JSON.stringify({
         model: config.model,
-        input: text.slice(0, config.maxChunkChars)
+        ...(legacyOllama
+          ? { prompt: text.slice(0, config.maxChunkChars) }
+          : { input: text.slice(0, config.maxChunkChars) })
       })
     })
     if (!response.ok) {
-      throw new Error(`embedding HTTP ${response.status}`)
+      let body = ''
+      try {
+        body = await response.text()
+      } catch (readError) {
+        console.debug('[vector-store] 读取 embedding 错误响应失败', readError)
+      }
+      throw new EmbeddingHttpError(response.status, embeddingErrorMessage(response.status, body))
     }
     const json = (await response.json()) as {
       data?: { embedding?: number[] }[]
+      embeddings?: number[][]
+      embedding?: number[]
     }
-    const embedding = json.data?.[0]?.embedding
+    const embedding =
+      target.wire === 'ollama'
+        ? (json.embeddings?.[0] ?? json.embedding)
+        : json.data?.[0]?.embedding
     if (!Array.isArray(embedding) || embedding.length === 0) {
       throw new Error('embedding 响应缺少向量')
     }
@@ -193,6 +231,28 @@ async function fetchEmbedding(
   } finally {
     clearTimeout(timer)
   }
+}
+
+async function fetchEmbedding(
+  text: string,
+  config: EmbeddingConfig,
+  timeoutMs = SEARCH_TIMEOUT_MS
+): Promise<number[]> {
+  const targets = toReadEmbeddingTargets(toReadEmbeddingEndpoint(config))
+  let lastError: unknown = null
+  for (const target of targets) {
+    try {
+      return await requestEmbedding(target, text, config, timeoutMs)
+    } catch (error) {
+      lastError = error
+      // 只有「这个地址不支持这种协议」才换下一种；超时 / 连不上直接如实报
+      if (!(error instanceof EmbeddingHttpError) || !EMBEDDING_FALLBACK_STATUSES.has(error.status)) {
+        throw error
+      }
+      console.warn('[vector-store] embedding 协议不匹配，尝试下一个目标', target.url, error.message)
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('embedding 请求失败')
 }
 
 /**

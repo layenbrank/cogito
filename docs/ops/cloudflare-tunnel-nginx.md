@@ -701,7 +701,20 @@ VITE_INTELLIGENCE=/intelligence
 
 公网只暴露嵌入路径：`location /embed/` 反代到 `http://127.0.0.1:11435/`（见上一节）。调用方把基址写成 `https://<域名>/embed/v1`，请求 `POST /embeddings`，头 `Authorization: Bearer <密钥>`。源站不带密钥时 llama-server 回 401。`:11434` 不挂到隧道上。
 
-client 知识库预设填 `http://127.0.0.1:11435/v1`。service 与模型在同一台机器时，网关 `baseUrl` 用同一个本机地址；service 在别处时用隧道地址。日后 `ollama show` 的 Capabilities 里出现 `embedding`，可以把上游改回 `:11434/v1`，路径仍是 OpenAI `/v1/embeddings`。
+client 知识库的端点由 `VITE_EMBEDDING_ENDPOINT` 指定（留空则在设置里粘贴，运行时生效）。客户端同时支持 OpenAI 兼容 `/v1/embeddings` 与 Ollama 原生 `/api/embed`：裸主机名会依次尝试，遇到 404/405/501 自动换下一种，所以直接填 Cloudflare 隧道暴露的 Ollama 地址（如 `https://ollama.<域名>`）即可。**不要指到 `api.<域名>`**，那个站点整站透传到 3000、没有 `/embed/`。
+
+Ollama 侧要同时满足两条，否则 `/api/embed` 回 `501 This server does not support embeddings`：
+
+```powershell
+# 允许隧道回连（默认只听 127.0.0.1）
+setx OLLAMA_HOST 0.0.0.0
+# 打开 embeddings 能力（0.3x 起默认关闭）
+setx OLLAMA_EMBEDDINGS 1
+# 重启 Ollama 后自检：应返回 {"embeddings":[[...]]} 而不是 501
+curl.exe -s -X POST http://127.0.0.1:11434/api/embed -H "content-type: application/json" -d '{\"model\":\"dengcao/Qwen3-Embedding-0.6B:F16\",\"input\":\"probe\"}'
+```
+
+设置里的两个预设按钮只是填地址（`127.0.0.1:11434` Ollama / `127.0.0.1:11435` llama-server），仍要探测通过才会启用。service 与模型在同一台机器时，网关 `baseUrl` 用同一个本机地址；service 在别处时用隧道地址。日后 `ollama show` 的 Capabilities 里出现 `embedding`，可以把上游改回 `:11434/v1`，路径仍是 OpenAI `/v1/embeddings`。
 
 ### 4.5 兜底站点 `conf/sites-available/00-default.conf`
 

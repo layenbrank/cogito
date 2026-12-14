@@ -9,16 +9,21 @@
  * 这三条对应「点上 embedding 就卡死、整机跟着崩」的根因：
  * 旧版开关只写 localStorage，端点填错时下一次 ingest 立刻全量 embedding。
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   embeddingProbeFailurePatch,
   embeddingProbeSuccessPatch,
+  findDefaultEmbeddingEndpoint,
+  ollamaEmbeddingPreset,
   patchEmbeddingConfig,
   planEmbeddingToggle,
   prefixEmbeddingQuery,
   qwen3EmbeddingPreset,
-  readEmbeddingConfig
+  readEmbeddingConfig,
+  toReadEmbeddingEndpoint,
+  toReadEmbeddingTargets,
+  toReadEmbeddingURL
 } from '@/views/knowledge/lib/embedding-config.ts'
 
 const STORAGE_KEY = 'knowledge.embedding.config'
@@ -55,6 +60,96 @@ describe('planEmbeddingToggle', function () {
   })
 })
 
+describe('部署默认端点', function () {
+  afterEach(function () {
+    vi.unstubAllEnvs()
+  })
+
+  it('VITE_EMBEDDING_ENDPOINT 优先，并去掉尾斜杠', function () {
+    vi.stubEnv('VITE_EMBEDDING_ENDPOINT', 'https://cogito-corex.cn/embed/v1/')
+    expect(findDefaultEmbeddingEndpoint()).toBe('https://cogito-corex.cn/embed/v1')
+  })
+
+  it('没有显式配置时不给默认值（绝不猜 API 域名或 loopback）', function () {
+    vi.stubEnv('VITE_EMBEDDING_ENDPOINT', '')
+    expect(findDefaultEmbeddingEndpoint()).toBe('')
+  })
+
+  it('用户填了就用用户的，留空才回落部署默认', function () {
+    vi.stubEnv('VITE_EMBEDDING_ENDPOINT', 'https://cogito-corex.cn/embed/v1')
+
+    expect(toReadEmbeddingEndpoint({ endpoint: 'https://mine.example.com/v1' })).toBe(
+      'https://mine.example.com/v1'
+    )
+    expect(toReadEmbeddingEndpoint({ endpoint: '  ' })).toBe(
+      'https://cogito-corex.cn/embed/v1'
+    )
+  })
+
+  it('默认端点也没有时返回空串，交给开关拒绝启用', function () {
+    vi.stubEnv('VITE_EMBEDDING_ENDPOINT', '')
+    expect(toReadEmbeddingEndpoint({ endpoint: '' })).toBe('')
+  })
+})
+
+describe('toReadEmbeddingURL', function () {
+  it.each([
+    ['https://api.cogito-corex.cn/embed/v1', 'https://api.cogito-corex.cn/embed/v1/embeddings'],
+    ['https://api.cogito-corex.cn/embed/v1/', 'https://api.cogito-corex.cn/embed/v1/embeddings'],
+    ['https://api.cogito-corex.cn/embed', 'https://api.cogito-corex.cn/embed/v1/embeddings'],
+    [
+      'https://api.cogito-corex.cn/v1/embeddings',
+      'https://api.cogito-corex.cn/v1/embeddings'
+    ],
+    ['https://embed.example.com', 'https://embed.example.com/v1/embeddings'],
+    ['127.0.0.1:11435/v1', 'http://127.0.0.1:11435/v1/embeddings'],
+    ['embed.example.com', 'https://embed.example.com/v1/embeddings'],
+    ['/embed/v1', '/embed/v1/embeddings']
+  ])('%s → %s', function (endpoint, expected) {
+    expect(toReadEmbeddingURL(endpoint)).toBe(expected)
+  })
+
+  it('空白端点直接报错，不拼一个相对地址出去', function () {
+    expect(function () {
+      toReadEmbeddingURL('  ')
+    }).toThrow(/端点未配置/)
+  })
+})
+
+describe('toReadEmbeddingTargets（OpenAI + Ollama 双协议）', function () {
+  it('裸主机：先 OpenAI，再同源 Ollama /api/embed', function () {
+    expect(toReadEmbeddingTargets('https://ollama.example.com')).toEqual([
+      { wire: 'openai', url: 'https://ollama.example.com/v1/embeddings' },
+      { wire: 'ollama', url: 'https://ollama.example.com/api/embed' }
+    ])
+  })
+
+  it('Ollama 默认端口 11434：把 /api/embed 排在前面', function () {
+    expect(toReadEmbeddingTargets('127.0.0.1:11434')).toEqual([
+      { wire: 'ollama', url: 'http://127.0.0.1:11434/api/embed' },
+      { wire: 'openai', url: 'http://127.0.0.1:11434/v1/embeddings' }
+    ])
+  })
+
+  it('已写明的接口原样使用，不再拼接或回退', function () {
+    expect(toReadEmbeddingTargets('https://host/api/embed')).toEqual([
+      { wire: 'ollama', url: 'https://host/api/embed' }
+    ])
+    expect(toReadEmbeddingTargets('https://host/api/embeddings')).toEqual([
+      { wire: 'ollama', url: 'https://host/api/embeddings' }
+    ])
+    expect(toReadEmbeddingTargets('https://host/v1/embeddings')).toEqual([
+      { wire: 'openai', url: 'https://host/v1/embeddings' }
+    ])
+  })
+
+  it('带自定义前缀（/embed/v1）时只走 OpenAI，不猜同源 /api/embed', function () {
+    expect(toReadEmbeddingTargets('https://host/embed/v1')).toEqual([
+      { wire: 'openai', url: 'https://host/embed/v1/embeddings' }
+    ])
+  })
+})
+
 describe('Qwen3 预设', function () {
   it('只填端点、模型和查询前缀，不把开关打开', function () {
     const preset = qwen3EmbeddingPreset()
@@ -70,9 +165,29 @@ describe('Qwen3 预设', function () {
     expect(prefixEmbeddingQuery('退款规则', '   ')).toBe('退款规则')
     expect(prefixEmbeddingQuery('退款规则', 'Note')).toBe('Note\n退款规则')
   })
+
+  it('Ollama 预设指向 11434，并走 /api/embed（协议由 targets 决定）', function () {
+    const preset = ollamaEmbeddingPreset()
+    expect(preset.endpoint).toBe('http://127.0.0.1:11434')
+    expect(toReadEmbeddingTargets(preset.endpoint)[0]).toEqual({
+      wire: 'ollama',
+      url: 'http://127.0.0.1:11434/api/embed'
+    })
+  })
 })
 
 describe('探测结果落盘', function () {
+  it('手改留下的非字符串字段读入时收窄，不让渲染期抛', function () {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ endpoint: 123, apiKey: null, model: ['x'] })
+    )
+    const config = readEmbeddingConfig()
+    expect(config.endpoint).toBe('')
+    expect(config.apiKey).toBe('')
+    expect(config.model).toBe('text-embedding-3-small')
+  })
+
   it('失败补丁永远 enabled=false，并记一条可读错误', function () {
     const patch = embeddingProbeFailurePatch(new Error('embedding 请求超时（6000ms）'), 1_700_000_000_000)
     expect(patch.enabled).toBe(false)

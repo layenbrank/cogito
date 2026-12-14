@@ -142,8 +142,74 @@ describe('vector-store', function () {
   })
 })
 
-describe('probeEmbeddingEndpoint（设置页「启用」前的那一次探测）', function () {
-  it('端点不可达：reject，调用方据此不落 enabled=true', async function () {
+describe('Ollama 原生 /api/embed（Cloudflare 隧道暴露的本机 Ollama）', function () {
+  function useBareHostStore(): void {
+    localStorage.setItem(
+      CONFIG_KEY,
+      JSON.stringify({
+        enabled: true,
+        store: 'json',
+        endpoint: 'https://ollama.example.test',
+        model: 'dengcao/Qwen3-Embedding-0.6B:F16'
+      })
+    )
+  }
+
+  it('OpenAI 路径 501 时自动回退到 /api/embed，并按 embeddings[0] 取向量', async function () {
+    useBareHostStore()
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async function (url: string) {
+        calls.push(url)
+        if (url.endsWith('/v1/embeddings')) {
+          return {
+            ok: false,
+            status: 501,
+            text: async function () {
+              return '{"error":"This server does not support embeddings. Start it with `--embeddings`"}'
+            }
+          }
+        }
+        return {
+          ok: true,
+          json: async function () {
+            return { embeddings: [[0, 1, 0]] }
+          }
+        }
+      })
+    )
+
+    const hits = await searchVectors('查询', 3)
+
+    expect(calls).toEqual([
+      'https://ollama.example.test/v1/embeddings',
+      'https://ollama.example.test/api/embed'
+    ])
+    expect(hits).toHaveLength(0)
+  })
+
+  it('两种协议都不支持时，错误里带上 --embeddings 提示', async function () {
+    useBareHostStore()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async function () {
+        return {
+          ok: false,
+          status: 501,
+          text: async function () {
+            return '{"error":"This server does not support embeddings. Start it with `--embeddings`"}'
+          }
+        }
+      })
+    )
+
+    const config = readEmbeddingConfig()
+    await expect(probeEmbeddingEndpoint(config)).rejects.toThrow(/--embeddings/)
+  })
+})
+
+describe('probeEmbeddingEndpoint（设置页「启用」前的那一次探测）', function () {  it('端点不可达：reject，调用方据此不落 enabled=true', async function () {
     useJsonStore()
     const config = readEmbeddingConfig()
     vi.stubGlobal(

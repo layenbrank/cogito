@@ -157,7 +157,22 @@ raw/sources → Ingest（ACP 两阶段 → parseFileBlocks → 写 wiki + index/
 `concurrency` / `batchSize` 用于 ingest 后批量 `upsertPageEmbeddings`。  
 编译需 `protoc`：`apps/client/src-tauri/.cargo/config.toml` 指向 vendored `tools/protoc/bin/protoc.exe`。
 
-设置里「使用本机 Qwen3 Embedding」填 `http://127.0.0.1:11435/v1` 与模型 `dengcao/Qwen3-Embedding-0.6B:F16`，**不**自动打开开关；启用前仍要探测成功。这条端点是本机 `llama-server --embedding`，不是 Ollama `:11434`（该目录把这只 GGUF 标成 completion，`/v1/embeddings` 会 501）。经 Cloudflare Tunnel 时把端点改成 `https://<域名>/embed/v1` 并填写 API Key。查询前缀只加在问句上，写入索引的原文不加；留空则问句也嵌原文。换模型后若维度和 Lance 表不一致，先清空索引再重建。
+设置里「填入本机 Qwen3 Embedding」只用于**本机调试**：它填 `http://127.0.0.1:11435/v1` 与模型 `dengcao/Qwen3-Embedding-0.6B:F16`，**不**自动打开开关，启用前仍要探测成功。这条端点是本机 `llama-server --embedding`，不是 Ollama `:11434`（该目录把这只 GGUF 标成 completion，`/v1/embeddings` 会 501）。
+
+打包版的端点**不写本机、也不猜主机名**：由 `VITE_EMBEDDING_ENDPOINT` 指定，留空则在「设置 → Embedding」里粘贴（运行时生效，不用重打包）。
+
+客户端支持**两种协议**，裸主机名（如 Cloudflare 隧道暴露的本机 Ollama `https://<隧道域名>`）会依次尝试：
+
+| 协议 | 请求 | 响应 |
+| --- | --- | --- |
+| OpenAI 兼容 | `POST /v1/embeddings` `{model,input}` | `data[0].embedding` |
+| Ollama 原生 | `POST /api/embed` `{model,input}` | `embeddings[0]` |
+
+404 / 405 / 501 会自动换下一种（Ollama 未开 embeddings 时正好回 501），超时/连不上则如实报错。若要固定协议，直接把接口写全：`.../v1/embeddings` 或 `.../api/embed`。
+
+> **不要指到 `api.cogito-corex.cn`**：那个站点整站透传到 3000，没有 `/embed/`。
+
+Ollama 侧必须带 embeddings 能力启动（`OLLAMA_EMBEDDINGS=1`，或 `ollama serve --embeddings`），否则 `/api/embed` 与本机 `:11434` 一样回 `501 This server does not support embeddings`。走 Cloudflare 隧道时还要 `OLLAMA_HOST=0.0.0.0`。设置里的两个预设按钮只负责填地址（`127.0.0.1:11434` / `127.0.0.1:11435`），仍要探测通过才会启用。查询前缀只加在问句上，写入索引的原文不加；留空则问句也嵌原文。换模型后若维度和 Lance 表不一致，先清空索引再重建。
 
 ## 网页搜索 / AnyTXT
 
