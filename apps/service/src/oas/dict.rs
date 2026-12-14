@@ -60,6 +60,7 @@ pub fn create_type_doc() {}
     operation_id = "dict.updateType",
     summary = "更新字典类型",
     security(("bearer_auth" = [])),
+    params(("code" = String, Path, description = "字典类型 code")),
     request_body(content = TypeUpdateP),
     responses(
         (status = 200, description = "成功（code=200000）", body = DictTypeEnvelope),
@@ -104,6 +105,7 @@ pub fn allocate_item_doc() {}
     operation_id = "dict.updateItem",
     summary = "更新字典池条目",
     security(("bearer_auth" = [])),
+    params(("value" = String, Path, description = "字典 value")),
     request_body(content = ItemUpdateP),
     responses(
         (status = 200, description = "成功（code=200000）", body = DictItemEnvelope),
@@ -119,6 +121,7 @@ pub fn update_item_doc() {}
     operation_id = "dict.claimItems",
     summary = "为类型认领字典 value",
     security(("bearer_auth" = [])),
+    params(("code" = String, Path, description = "字典类型 code")),
     request_body(content = Vec<ClaimP>),
     responses(
         (status = 200, description = "成功（code=200000）", body = DictTypeItemListEnvelope),
@@ -134,6 +137,10 @@ pub fn claim_items_doc() {}
     operation_id = "dict.removeClaim",
     summary = "取消认领",
     security(("bearer_auth" = [])),
+    params(
+        ("code" = String, Path, description = "字典类型 code"),
+        ("value" = String, Path, description = "字典 value"),
+    ),
     responses(
         (status = 200, description = "成功（code=200000）", body = EmptyEnvelope),
         (status = "default", description = "业务异常", body = Exception),
@@ -148,6 +155,7 @@ pub fn remove_claim_doc() {}
     operation_id = "dict.upsertTenantItems",
     summary = "租户字典覆盖",
     security(("bearer_auth" = [])),
+    params(("tenantId" = String, Path, description = "租户 ID（UUID）")),
     request_body(content = Vec<TenantItemP>),
     responses(
         (status = 200, description = "成功（code=200000）", body = EmptyEnvelope),
@@ -163,6 +171,7 @@ pub fn upsert_tenant_items_doc() {}
     operation_id = "dict.findTenantView",
     summary = "租户合并字典视图",
     security(("bearer_auth" = [])),
+    params(("tenantId" = String, Path, description = "租户 ID（UUID）")),
     responses(
         (status = 200, description = "成功（code=200000）", body = TenantDictEnvelope),
         (status = "default", description = "业务异常", body = Exception),

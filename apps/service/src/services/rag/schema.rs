@@ -64,7 +64,7 @@ pub struct IndexTaskR {
 pub struct SearchP {
     /// 查询文本（原样送去嵌成向量）
     pub query: String,
-    /// 最多返回多少块；缺省由服务端定上限
+    /// 最多返回多少块（1..=50）；缺省由服务端定
     #[serde(rename = "topK")]
     pub top_k: Option<i32>,
     /// 只在这些资产里检索

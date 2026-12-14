@@ -22,6 +22,7 @@ use chrono::{TimeDelta, Utc};
 use durable::{Client, InstanceStatus};
 use entity::rag_index_task;
 use identity::TenantId;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::clients::compute::{
@@ -50,6 +51,10 @@ const READ_ASSET: Permission = Permission::new(Resource::Asset, Action::Read);
 /// 但库被重建、编排 schema 被清空这类事故也会让状态变成 `NotFound`，此时只有行龄能区分
 /// 「刚起」和「早就没了」。
 pub const INSTANCE_ABSENT_GRACE: TimeDelta = TimeDelta::seconds(300);
+
+/// compute 契约里 `topK` 的取值范围（`apps/compute` 的 `SearchRequest`）。
+/// 提前校验只是把「参数越界」与「下游不可用」分开：两者对调用方是完全不同的处置。
+const SEARCH_MAX_TOP_K: i32 = 50;
 
 /// 编排运行时的两种起不来：配置层面没接通、以及接通了但这次启动失败。原因落台账与日志。
 const RUNTIME_OFFLINE: &str = "编排运行时未接通（durable 未配置或连接失败）";
@@ -246,7 +251,7 @@ impl IndexService {
 /// 检索：把查询转给 compute，回传命中的块。
 ///
 /// 与索引路径的关系只有一条：**嵌入模型必须与索引时用的一致**，所以 `model` 从服务端配置取
-/// （`compute.embed_model`），不接受客户端指指定 —— 客户端传错只会得到一份空结果，
+/// （`compute.embed_model`），不接受客户端指定 —— 客户端传错只会得到一份空结果，
 /// 而排查方向会被引到「索引没建好」上。
 ///
 /// 没有台账、没有编排：检索是只读的一次外部调用，失败就如实报失败（可重试的 503/429）。
@@ -267,9 +272,7 @@ impl SearchService {
         ctx.require(READ_ASSET)?;
 
         let query = req.query.trim();
-        if query.is_empty() {
-            return Err(RagError::EmptyQuery.into());
-        }
+        validate_search(query, req.top_k, embed_model)?;
 
         let tenant_id = ctx.tenant_id();
         // compute 是外部调用，不能挂在请求事务上。
@@ -290,17 +293,9 @@ impl SearchService {
             top_k: req.top_k,
             asset_ids: req.asset_ids,
         };
-        // 幂等键只是头的占位（检索端点不进幂等账本）；按「租户 + 查询 + 资产集」派生，
-        // 重试时下游看到的仍是同一次请求。
-        let meta = CallMeta::new(
-            format!(
-                "rag-search:{}:{}:{}",
-                tenant_id.as_uuid(),
-                request.query,
-                request.asset_ids.as_ref().map_or(0, Vec::len)
-            ),
-            traceparent,
-        );
+        // 幂等键只是头的占位（检索端点不进幂等账本）；按「租户 + 查询 + 资产集」取摘要，
+        // 重试时下游看到的仍是同一次请求。用户输入不能直接进头（中文/换行/长文本都不是合法头值）。
+        let meta = CallMeta::new(search_idempotency_key(tenant_id, &request), traceparent);
 
         let response = client
             .rag_search(&request, &meta)
@@ -320,6 +315,53 @@ impl SearchService {
                 .collect(),
         })
     }
+}
+
+/// 检索入参校验：把「参数不对」与「服务端没配置好」在下游调用之前分开。
+fn validate_search(query: &str, top_k: Option<i32>, embed_model: &str) -> Result<(), RagError> {
+    if query.trim().is_empty() {
+        return Err(RagError::EmptyQuery);
+    }
+    if let Some(top_k) = top_k
+        && !(1..=SEARCH_MAX_TOP_K).contains(&top_k)
+    {
+        return Err(RagError::InvalidParameter(format!(
+            "topK 必须在 1..={SEARCH_MAX_TOP_K} 之间"
+        )));
+    }
+    // 模型是服务端配置：空值说明部署缺配置，报 503 比让下游回一句「参数不合法」准确。
+    if embed_model.trim().is_empty() {
+        return Err(RagError::ComputeUnavailable(
+            "compute.embed_model 未配置（服务端没有嵌入模型）".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// 检索的幂等键。
+///
+/// 只读调用不进幂等账本，但这个键仍要作为 `Idempotency-Key` 发出去：用户输入不能直接进
+/// 头部字段（中文与换行都不是合法头值，长查询还会撑大请求头），所以按「租户 + 查询 + 资产集」
+/// 取摘要。同一请求重试得到同一个键，不同查询不会撞在一起。
+fn search_idempotency_key(tenant_id: TenantId, request: &SearchRequest) -> String {
+    use std::fmt::Write as _;
+
+    let mut hasher = Sha256::new();
+    hasher.update(request.query.as_bytes());
+    if let Some(asset_ids) = &request.asset_ids {
+        // 分隔符让「a,b」与「a」「b」不会算出同一个摘要。
+        hasher.update([0x1f]);
+        for id in asset_ids {
+            hasher.update(id.as_bytes());
+            hasher.update([0]);
+        }
+    }
+    let digest = hasher.finalize();
+    let mut short = String::with_capacity(32);
+    for byte in digest.iter().take(16) {
+        let _ = write!(short, "{byte:02x}");
+    }
+    format!("rag-search:{}:{short}", tenant_id.as_uuid())
 }
 
 /// compute 的错误 → 对外失败。
@@ -491,5 +533,77 @@ mod tests {
     #[test]
     fn tenant_scope_is_rebuilt_from_the_row() {
         assert_eq!(tenant_id_of(&row()).as_uuid(), row().tenant_id);
+    }
+
+    fn search_request(query: &str, asset_ids: Option<Vec<String>>) -> SearchRequest {
+        SearchRequest {
+            schema_version: INTERNAL_SCHEMA_VERSION,
+            tenant_id: "9f9f9f9f-8e8e-4d4d-8c8c-7b7b7b7b7b7b".into(),
+            model: "test-embed".into(),
+            query: query.into(),
+            top_k: None,
+            asset_ids,
+        }
+    }
+
+    fn tenant() -> TenantId {
+        TenantId::from_uuid(Uuid::parse_str("9f9f9f9f-8e8e-4d4d-8c8c-7b7b7b7b7b7b").unwrap())
+    }
+
+    /// 用户输入直接进头会让中文检索在本地就发不出去（非法头值 → 503）。
+    #[test]
+    fn search_key_is_ascii_safe_and_deterministic() {
+        let request = search_request("中文 查询\n第二行", Some(vec!["a-1".into()]));
+        let key = search_idempotency_key(tenant(), &request);
+
+        assert!(key.is_ascii(), "键必须能放进 HTTP 头: {key}");
+        assert!(!key.contains('\n'));
+        assert_eq!(
+            key,
+            search_idempotency_key(
+                tenant(),
+                &search_request("中文 查询\n第二行", Some(vec!["a-1".into()]))
+            )
+        );
+    }
+
+    #[test]
+    fn search_key_distinguishes_queries_and_asset_scopes() {
+        let base = search_idempotency_key(tenant(), &search_request("查询", None));
+        let other_query = search_idempotency_key(tenant(), &search_request("另一个查询", None));
+        let scoped =
+            search_idempotency_key(tenant(), &search_request("查询", Some(vec!["a-1".into()])));
+
+        assert_ne!(base, other_query);
+        assert_ne!(base, scoped);
+        assert_ne!(
+            search_idempotency_key(
+                tenant(),
+                &search_request("查询", Some(vec!["a".into(), "b".into()]))
+            ),
+            search_idempotency_key(tenant(), &search_request("查询", Some(vec!["ab".into()])))
+        );
+    }
+
+    #[test]
+    fn search_parameters_are_checked_before_the_downstream_call() {
+        assert!(matches!(
+            validate_search("  ", None, "m"),
+            Err(RagError::EmptyQuery)
+        ));
+        assert!(matches!(
+            validate_search("q", Some(0), "m"),
+            Err(RagError::InvalidParameter(_))
+        ));
+        assert!(matches!(
+            validate_search("q", Some(SEARCH_MAX_TOP_K + 1), "m"),
+            Err(RagError::InvalidParameter(_))
+        ));
+        assert!(validate_search("q", Some(1), "m").is_ok());
+        assert!(validate_search("q", Some(SEARCH_MAX_TOP_K), "m").is_ok());
+        assert!(matches!(
+            validate_search("q", None, "   "),
+            Err(RagError::ComputeUnavailable(_))
+        ));
     }
 }

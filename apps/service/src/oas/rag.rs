@@ -85,7 +85,8 @@ pub fn read_index_task_doc() {}
         空列表是正常结果（没有已索引内容、或没有相近的块），不是错误。\n\n\
         需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员，并具备资产的读权限。\n\n\
         `body.code`：200000 成功；`200001` 缺少 `X-Tenant-ID`；`200007` `X-Tenant-ID` 格式无效；\n\
-        `500606` 检索词为空；`500607` compute 未接通或检索失败（可重试）。",
+        `200003` 检索参数不合法（如 `topK` 超出 1..=50）；`500606` 检索词为空；\n\
+        `500607` compute 未接通或检索失败（可重试）。",
     security(("bearer_auth" = [])),
     params(("X-Tenant-ID" = String, Header, description = tenant_header())),
     request_body(content = SearchP, description = "检索词与可选的范围"),

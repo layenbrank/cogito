@@ -24,6 +24,7 @@ use crate::interceptors::envelope::Envelope;
 use crate::services::rag::schema::{IndexQueryP, IndexTaskP, SearchP};
 use crate::services::rag::service::{IndexService, SearchService, admin_indexes};
 use crate::utils::code::request;
+use crate::utils::telemetry::current_traceparent;
 
 pub struct IndexController;
 
@@ -94,7 +95,7 @@ impl IndexController {
             compute.get_ref().as_ref(),
             &config.compute.embed_model,
             req.into_inner(),
-            None,
+            current_traceparent(),
         )
         .await
         {

@@ -5983,7 +5983,7 @@
             "type": "string"
           },
           "topK": {
-            "description": "最多返回多少块；缺省由服务端定上限",
+            "description": "最多返回多少块（1..=50）；缺省由服务端定",
             "format": "int32",
             "type": [
               "integer",
@@ -11330,6 +11330,15 @@
         "operationId": "dict.updateItem",
         "parameters": [
           {
+            "description": "字典 value",
+            "in": "path",
+            "name": "value",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。",
             "in": "header",
             "name": "traceparent",
@@ -11413,6 +11422,15 @@
         "operationId": "dict.findTenantView",
         "parameters": [
           {
+            "description": "租户 ID（UUID）",
+            "in": "path",
+            "name": "tenantId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。",
             "in": "header",
             "name": "traceparent",
@@ -11485,6 +11503,15 @@
       "put": {
         "operationId": "dict.upsertTenantItems",
         "parameters": [
+          {
+            "description": "租户 ID（UUID）",
+            "in": "path",
+            "name": "tenantId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。",
             "in": "header",
@@ -11727,6 +11754,15 @@
         "operationId": "dict.updateType",
         "parameters": [
           {
+            "description": "字典类型 code",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。",
             "in": "header",
             "name": "traceparent",
@@ -11809,6 +11845,15 @@
       "post": {
         "operationId": "dict.claimItems",
         "parameters": [
+          {
+            "description": "字典类型 code",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。",
             "in": "header",
@@ -11895,6 +11940,24 @@
       "delete": {
         "operationId": "dict.removeClaim",
         "parameters": [
+          {
+            "description": "字典类型 code",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "字典 value",
+            "in": "path",
+            "name": "value",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。",
             "in": "header",
@@ -14643,7 +14706,7 @@
     },
     "/api/v1/rag/search": {
       "post": {
-        "description": "把查询文本送去嵌入，再在向量索引里取最相近的若干块。\n\n**只读**：不建任务、不写台账，重发同一查询是安全的。\n\n`assetIDs` 用于把范围收窄到调用方关心的资产（客户端只查自己知识库里已建过索引的文档）；\n省略表示本租户全部，空数组表示「没有可查的资产」（返回空列表，不退化成全租户）。\n\n**模型由服务端决定**（`compute.embed_model`），与索引时用的那个必须是同一个：\n不同向量空间的距离没有可比性，所以调用方不能指定模型。\n\n空列表是正常结果（没有已索引内容、或没有相近的块），不是错误。\n\n需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员，并具备资产的读权限。\n\n`body.code`：200000 成功；`200001` 缺少 `X-Tenant-ID`；`200007` `X-Tenant-ID` 格式无效；\n`500606` 检索词为空；`500607` compute 未接通或检索失败（可重试）。",
+        "description": "把查询文本送去嵌入，再在向量索引里取最相近的若干块。\n\n**只读**：不建任务、不写台账，重发同一查询是安全的。\n\n`assetIDs` 用于把范围收窄到调用方关心的资产（客户端只查自己知识库里已建过索引的文档）；\n省略表示本租户全部，空数组表示「没有可查的资产」（返回空列表，不退化成全租户）。\n\n**模型由服务端决定**（`compute.embed_model`），与索引时用的那个必须是同一个：\n不同向量空间的距离没有可比性，所以调用方不能指定模型。\n\n空列表是正常结果（没有已索引内容、或没有相近的块），不是错误。\n\n需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员，并具备资产的读权限。\n\n`body.code`：200000 成功；`200001` 缺少 `X-Tenant-ID`；`200007` `X-Tenant-ID` 格式无效；\n`200003` 检索参数不合法（如 `topK` 超出 1..=50）；`500606` 检索词为空；\n`500607` compute 未接通或检索失败（可重试）。",
         "operationId": "rag.search",
         "parameters": [
           {

@@ -6,7 +6,7 @@
 use uuid::Uuid;
 
 use crate::filters::exception::Exception;
-use crate::utils::code::business;
+use crate::utils::code::{business, request};
 
 /// rag 索引域的领域错误。
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +37,9 @@ pub enum RagError {
     /// 检索词是空的：没有语义，比返回一堆随机块有用。
     #[error("检索词不能为空")]
     EmptyQuery,
+    /// 请求参数超出契约范围（`topK` 越界等）：重试没有意义。
+    #[error("{0}")]
+    InvalidParameter(String),
     /// compute 未接通（api 进程没接计算车间）。
     #[error("{0}")]
     ComputeUnavailable(String),
@@ -86,6 +89,9 @@ impl From<RagError> for Exception {
             RagError::Database(msg) => Exception::database(msg),
             RagError::Ledger(msg) => Exception::internal_from(msg),
             RagError::EmptyQuery => Exception::custom(business::rag::EMPTY_QUERY, "检索词不能为空"),
+            RagError::InvalidParameter(msg) => {
+                Exception::custom(request::INVALID_PARAMETER_VALUE, msg)
+            }
             RagError::ComputeUnavailable(msg) => {
                 tracing::error!(error = %msg, "rag 检索不可用");
                 Exception::custom(
@@ -116,6 +122,10 @@ mod tests {
                 business::rag::INDEX_ALREADY_RUNNING,
             ),
             (RagError::NotFound, business::rag::TASK_NOT_FOUND),
+            (
+                RagError::InvalidParameter("topK 越界".into()),
+                request::INVALID_PARAMETER_VALUE,
+            ),
         ];
 
         for (err, expected) in cases {

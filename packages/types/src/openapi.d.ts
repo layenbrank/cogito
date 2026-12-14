@@ -77,7 +77,7 @@ export interface paths {
          * 起一个 agent 任务
          * @description 给一个目标，服务端自己跑完多轮「模型思考 → 调工具 → 再思考」，最终把答案与过程落进台账。
          *
-         *     **立刻返回**：响应里的任务通常还是 `RUNNING`，进度与结果用查询接口取。任务可能跑好几分钟，
+         *     **立刻返回**：响应里的任务通常还是 `015`（执行中），进度与结果用查询接口取。任务可能跑好几分钟，
          *     同步等待会把一个 HTTP 请求拖成几分钟，也会让客户端超时重发变成起两个任务。
          *
          *     模型由部署配置决定（`agent.chat_model`），调用方**不能指定**；`maxSteps` 与 `tools` 只能比部署配置更小。
@@ -114,7 +114,7 @@ export interface paths {
          *     还在跑时会顺带问一次编排的当前进度（`progress`），问不到不影响返回；
          *     编排运行时没接通时也照样返回台账原样。
          *
-         *     有一处刻意的延迟：台账显示 `RUNNING` 但编排里查不到该实例时，5 分钟内仍按 `RUNNING` 返回，
+         *     有一处刻意的延迟：台账显示 `015` 但编排里查不到该实例时，5 分钟内仍按 `015` 返回，
          *     超过才判定失败。原因是「刚起、还没被运行时领走」与「实例真丢了」在编排侧长得一样，只有行龄能区分。
          *
          *     需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员。
@@ -324,8 +324,9 @@ export interface paths {
         get: operations["auth.toRead"];
         /**
          * 更新个人信息
-         * @description 需要 JWT 鉴权。可更新 `email`、`phone`、`gender`、`birthday`、`avatar`（asset UUID）。
+         * @description 需要 JWT 鉴权。可更新 `username`、`email`、`phone`、`gender`、`birthday`、`avatar`（asset UUID）。
          *     所有字段可选；`avatar` 传 `null` 可清空头像。
+         *     `username` 须唯一且长度为 2–12 个字符；冲突时返回 code=500102。
          *     `avatar` 须是本人已完成（COMPLETED）的资产；绑定后该资产可见性会提为 `PUBLIC`（头像属于公开档案数据）。
          */
         put: operations["auth.toUpdate"];
@@ -452,6 +453,94 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 列出本租户的定时任务
+         * @description 按创建时间升序返回任务定义与最近一次执行状态。
+         *
+         *     `lastStatus` 记的是**「把任务起起来了」**（dict 001）：`015` = worker 已认领并在起 agent 任务；
+         *     `016` = 起成功（真正的执行结果在 `lastTaskID` 指向的 agent 任务里）；
+         *     `017` 时看 `lastError`；`014` = 等待执行。
+         *
+         *     `nextRunAt` 是下次触发时间（epoch ms），停用时为空。
+         *
+         *     需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员。
+         *
+         *     `body.code`：200000 成功；`200001` 缺少 `X-Tenant-ID`；`200007` `X-Tenant-ID` 格式无效。
+         */
+        get: operations["schedule.list"];
+        put?: never;
+        /**
+         * 新建或整体替换一个定时任务
+         * @description `id` 为空是新建，非空是整体替换（同租户内找不到该 id 回 404）。
+         *
+         *     **cron 与 timezone 在保存时就校验**：表达式要 5 段（分 时 日 月 周），时区要 IANA 名；
+         *     写错当场 400，不会留下一条永远算不出下次时间、每轮 tick 都刷错的任务。
+         *     cron 按任务自己的 `timezone` 解释（缺省 `Asia/Shanghai`），`nextRunAt` 由服务端算，
+         *     请求里带的值会被忽略。
+         *
+         *     `runAsKind`：`user` = 以创建人（或 `runAsUserId` 指定的本人）身份执行，执行时仍会校验
+         *     其为该租户成员；`tenant` = 以租户服务身份执行（团队共享场景）。
+         *
+         *     `enabled=false` 时不排期（`nextRunAt` 为空）。
+         *
+         *     需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员，并具备 agent 任务写权限。
+         *
+         *     `body.code`：200000 成功；`200001` 缺少 `X-Tenant-ID`；`200007` `X-Tenant-ID` 格式无效；
+         *     `500801` 任务不存在（带 id 时）；`500802` cron 或时区不合法；`500803` 名称为空或执行身份非法。
+         */
+        post: operations["schedule.save"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除一个定时任务
+         * @description 删除后不会再被 worker 认领；已经起出来的 agent 任务不受影响（它有自己的台账）。
+         *
+         *     返回被删除的行数（0 或已回 404，正常是 1）。
+         *
+         *     需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员，并具备 agent 任务写权限。
+         *
+         *     `body.code`：200000 成功；`200001` 缺少 `X-Tenant-ID`；`200007` `X-Tenant-ID` 格式无效；
+         *     `500801` 任务不存在（含不属于该租户与 id 不是 UUID，三者合并避免用 id 探测别的租户）。
+         */
+        delete: operations["schedule.remove"];
+        options?: never;
+        head?: never;
+        /**
+         * 局部更新一个定时任务
+         * @description 只改传入的字段；其余保持不变。
+         *
+         *     **启用会从「现在」重排**，不会补停用期间错过的时间点；停用会清空 `nextRunAt`。
+         *     改 cron 或时区同样会重排，并立刻返回新的 `nextRunAt`。
+         *
+         *     需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员，并具备 agent 任务写权限。
+         *
+         *     `body.code`：200000 成功；`200001` 缺少 `X-Tenant-ID`；`200007` `X-Tenant-ID` 格式无效；
+         *     `500801` 任务不存在；`500802` cron 或时区不合法；`500803` 执行身份非法。
+         */
+        patch: operations["schedule.patch"];
         trace?: never;
     };
     "/api/v1/billing/prices": {
@@ -669,6 +758,183 @@ export interface paths {
         put: operations["console.toUpdate"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前租户字典目录
+         * @description 需 JWT 与 X-Tenant-ID。返回已认领且 enabled 的合并条目，以及参与项的最大 revision。
+         */
+        get: operations["dict.findCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 全局字典池 */
+        get: operations["dict.findItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict/items/allocate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 分配下一字典 value */
+        post: operations["dict.allocateItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict/items/{value}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新字典池条目 */
+        put: operations["dict.updateItem"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict/tenants/{tenantId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 租户合并字典视图 */
+        get: operations["dict.findTenantView"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict/tenants/{tenantId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 租户字典覆盖 */
+        put: operations["dict.upsertTenantItems"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 字典类型列表
+         * @description 仅平台 ADMIN。含各类型已认领条目（合并 label）。
+         */
+        get: operations["dict.findTypes"];
+        put?: never;
+        /** 新建字典类型 */
+        post: operations["dict.createType"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict/types/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新字典类型 */
+        put: operations["dict.updateType"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict/types/{code}/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 为类型认领字典 value */
+        post: operations["dict.claimItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dict/types/{code}/claims/{value}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 取消认领 */
+        delete: operations["dict.removeClaim"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1119,7 +1385,7 @@ export interface paths {
          * 给一份资产建索引
          * @description 把一份已上传完成的资产切块、算嵌入、写入向量索引，供后续检索使用。
          *
-         *     **立刻返回**：响应里的任务通常还是 `RUNNING`，进度与结果用查询接口取。一份文档的索引要跑
+         *     **立刻返回**：响应里的任务通常还是 `009`（索引中），进度与结果用查询接口取。一份文档的索引要跑
          *     抽取、分批嵌入、落索引，同步等待会把一个 HTTP 请求拖成分钟级。
          *
          *     **同一资产同时只允许一个在跑的任务**：重复调用会拿到 `500604` 并附带已有任务 ID，
@@ -1167,7 +1433,7 @@ export interface paths {
          *     成功结束时 `result` 是索引结果（区块集 ID、块数、批次数、维度、集合名），
          *     可以拿 `chunkSetID` 去 compute 的检索面查这份资产的内容。
          *
-         *     有一处刻意的延迟：台账显示 `RUNNING` 但编排里查不到该实例时，5 分钟内仍按 `RUNNING` 返回，
+         *     有一处刻意的延迟：台账显示 `009` 但编排里查不到该实例时，5 分钟内仍按 `009` 返回，
          *     超过才判定失败。原因是「刚起、还没被运行时领走」与「实例真丢了」在编排侧长得一样，只有行龄能区分。
          *
          *     需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员，并具备该资产的读权限。
@@ -1178,6 +1444,42 @@ export interface paths {
         get: operations["rag.readIndexTask"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rag/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 在本租户已索引的内容里检索
+         * @description 把查询文本送去嵌入，再在向量索引里取最相近的若干块。
+         *
+         *     **只读**：不建任务、不写台账，重发同一查询是安全的。
+         *
+         *     `assetIDs` 用于把范围收窄到调用方关心的资产（客户端只查自己知识库里已建过索引的文档）；
+         *     省略表示本租户全部，空数组表示「没有可查的资产」（返回空列表，不退化成全租户）。
+         *
+         *     **模型由服务端决定**（`compute.embed_model`），与索引时用的那个必须是同一个：
+         *     不同向量空间的距离没有可比性，所以调用方不能指定模型。
+         *
+         *     空列表是正常结果（没有已索引内容、或没有相近的块），不是错误。
+         *
+         *     需 JWT 且 `X-Tenant-ID` 指向的租户内有效成员，并具备资产的读权限。
+         *
+         *     `body.code`：200000 成功；`200001` 缺少 `X-Tenant-ID`；`200007` `X-Tenant-ID` 格式无效；
+         *     `200003` 检索参数不合法（如 `topK` 超出 1..=50）；`500606` 检索词为空；
+         *     `500607` compute 未接通或检索失败（可重试）。
+         */
+        post: operations["rag.search"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2496,8 +2798,16 @@ export interface components {
              */
             index: number;
         };
+        /** @description 为类型认领池 value */
+        ClaimP: {
+            isDefault: boolean;
+            label?: string | null;
+            /** Format: int32 */
+            sort: number;
+            value: string;
+        };
         /** @enum {string} */
-        Component: "Bookmark" | "Calendar" | "Knowledge" | "Settings" | "Clipchamp" | "Intelligence" | "Navigation" | "Marketplace" | "Developer" | "Collection" | "Signboard" | "Clock" | "Gallery";
+        Component: "Bookmark" | "Calendar" | "Knowledge" | "Settings" | "Clipchamp" | "Agent" | "Navigation" | "Marketplace" | "Developer" | "Collection" | "Signboard" | "Clock" | "Gallery" | "Code" | "Countdown" | "Morph" | "Capture" | "Directive" | "Example";
         /** @description 单个依赖的探测结果 */
         DependencyCheck: {
             /** @description 是否关键依赖：关键依赖故障 ⇒ 503（不接流量） */
@@ -2508,6 +2818,90 @@ export interface components {
             name: string;
             /** @description `up` / `down` / `unconfigured` */
             status: string;
+        };
+        DictCatalogEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: null | components["schemas"]["CatalogR"];
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
+        };
+        DictItemEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: null | components["schemas"]["ItemR"];
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
+        };
+        DictItemListEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: components["schemas"]["ItemR"][] | null;
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
+        };
+        DictTypeEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: null | components["schemas"]["TypeR"];
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
+        };
+        DictTypeItemListEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: components["schemas"]["TypeItemR"][] | null;
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
+        };
+        DictTypeListEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: components["schemas"]["TypeR"][] | null;
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
         };
         /** @enum {string} */
         Direction: "Horizontal" | "Vertical";
@@ -2569,6 +2963,7 @@ export interface components {
              * @description 业务错误码 (非0表示各种业务错误)
              */
             code: number;
+            /** @description 可选的附加载荷。 */
             data?: Record<string, never> | null;
             /** @description 详细错误信息（仅非生产环境返回） */
             details?: Record<string, never> | null;
@@ -2934,13 +3329,136 @@ export interface components {
             progress?: string | null;
             /** @description 编排输出快照（`chunkSetID` / `chunkCount` / `batches` / `dimensions` / `indexed` / `collection`）；成功后才有 */
             result: Record<string, never> | null;
-            /** @description `RUNNING` / `SUCCEEDED` / `FAILED` */
+            /** @description `009` / `010` / `011`（dict 001：CLOUD_RUNNING / CLOUD_SUCCEEDED / CLOUD_FAILED） */
             status: string;
             tenantID: string;
             /** Format: int64 */
             updatedAt: number;
             /** @description 发起人；服务身份触发时为 null */
             userID?: string | null;
+        };
+        /** @description 分配下一全局 value */
+        ItemAllocateP: {
+            key: string;
+            label: string;
+            meta?: string | null;
+            /** Format: int32 */
+            sort?: number | null;
+        };
+        /** @description 全局池条目（管理面 / 合并视图） */
+        ItemR: {
+            enabled: boolean;
+            key: string;
+            label: string;
+            meta?: string | null;
+            /** Format: int32 */
+            revision: number;
+            /** Format: int32 */
+            sort: number;
+            value: string;
+        };
+        /** @description 更新全局池条目（不改 value / key） */
+        ItemUpdateP: {
+            enabled?: boolean | null;
+            label?: string | null;
+            meta?: string | null;
+            /** Format: int32 */
+            sort?: number | null;
+        };
+        JobEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: null | components["schemas"]["JobR"];
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
+        };
+        JobListEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: components["schemas"]["JobR"][] | null;
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
+        };
+        /** @description 新建（`id` 为空）或整体替换（`id` 非空）一个任务 */
+        JobP: {
+            /** @description 5 段 crontab（分 时 日 月 周） */
+            cron: string;
+            enabled?: boolean | null;
+            id?: string | null;
+            name: string;
+            /** @description 起一次 agent 任务的目标 */
+            prompt: string;
+            /** @description user | tenant，缺省 user */
+            runAsKind?: string | null;
+            /** @description `runAsKind=user` 时的执行身份，缺省用创建人 */
+            runAsUserId?: string | null;
+            /** @description IANA 时区，缺省 `Asia/Shanghai` */
+            timezone?: string | null;
+        };
+        /** @description 局部更新：只改传入的项 */
+        JobPatchP: {
+            cron?: string | null;
+            enabled?: boolean | null;
+            name?: string | null;
+            prompt?: string | null;
+            runAsKind?: string | null;
+            runAsUserId?: string | null;
+            timezone?: string | null;
+        };
+        JobR: {
+            /** Format: int64 */
+            createdAt: number;
+            cron: string;
+            enabled: boolean;
+            id: string;
+            lastError?: string | null;
+            /** Format: int64 */
+            lastRunAt?: number | null;
+            /** @description `014` / `015` / `016` / `017`（dict 001：RUN_PENDING … RUN_FAILED） */
+            lastStatus?: string | null;
+            /** @description 最近一次起出来的 agent 任务 id */
+            lastTaskId?: string | null;
+            name: string;
+            /**
+             * Format: int64
+             * @description 下次触发（epoch ms）；停用或非本机排期的任务为空
+             */
+            nextRunAt?: number | null;
+            prompt: string;
+            runAsKind: string;
+            runAsUserId?: string | null;
+            timezone: string;
+            /** Format: int64 */
+            updatedAt: number;
+        };
+        JobRemovedEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            /** Format: int64 */
+            data?: number | null;
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
         };
         /** @description 存活探针 data：只描述进程自身，**不含任何依赖** */
         Liveness: {
@@ -2993,11 +3511,15 @@ export interface components {
             traceID?: string | null;
         };
         MemberR: {
+            /** @description 展示用：邮箱；可能为空 */
+            email?: string | null;
             id: string;
             role: string;
             status: string;
             tenantID: string;
             userID: string;
+            /** @description 展示用：账号用户名；账号已删则为 null */
+            username?: string | null;
         };
         MemberUpdateP: {
             role?: string | null;
@@ -3534,7 +4056,8 @@ export interface components {
          *       "birthday": "1990-01-01",
          *       "email": "admin@example.com",
          *       "gender": "MALE",
-         *       "phone": "13800138000"
+         *       "phone": "13800138000",
+         *       "username": "admin"
          *     }
          */
         ProfileP: {
@@ -3542,12 +4065,22 @@ export interface components {
             avatar?: string | null;
             /** @example 1990-01-01 */
             birthday?: string | null;
-            /** @example admin@example.com */
+            /**
+             * @description 三层语义（四个可清空字段一致）：**缺省 = 不改；`null` = 清空；字符串 = 改成它**。
+             *     用 `Option<String>` 收会把 `null` 折成「没传」，于是「删掉邮箱/性别/生日」永远存不下来：
+             *     服务端不写、返回旧值、界面又把输入框填回去。
+             * @example admin@example.com
+             */
             email?: string | null;
             /** @example MALE */
             gender?: string | null;
             /** @example 13800138000 */
             phone?: string | null;
+            /**
+             * @description 用户名（唯一；2–12 个字符）。缺省 = 不改。
+             * @example admin
+             */
+            username?: string | null;
         };
         ProfileR: {
             /** Format: int32 */
@@ -3882,6 +4415,53 @@ export interface components {
             /** @example 13800138000 */
             target?: string | null;
             username?: string | null;
+        };
+        SearchEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: null | components["schemas"]["SearchR"];
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
+        };
+        /** @description 一块命中。 */
+        SearchHitR: {
+            assetID: string;
+            /** Format: int32 */
+            ordinal: number;
+            /**
+             * Format: double
+             * @description 余弦相似度（1 - 距离），越大越相近
+             */
+            score: number;
+            text: string;
+        };
+        /**
+         * @description 检索请求（`POST /api/v1/rag/search`）。
+         *
+         *     `assetIDs` 是**收窄**而不是必填：不传表示「本租户全部已索引内容」，由 `model` 决定
+         *     用哪个向量空间。客户端要把范围钉在自己库里的文档上时才传它。
+         */
+        SearchP: {
+            /** @description 只在这些资产里检索 */
+            assetIDs?: string[] | null;
+            /** @description 查询文本（原样送去嵌成向量） */
+            query: string;
+            /**
+             * Format: int32
+             * @description 最多返回多少块（1..=50）；缺省由服务端定
+             */
+            topK?: number | null;
+        };
+        /** @description 检索结果。空列表是正常结果（没有已索引内容或没有相近块），不是错误。 */
+        SearchR: {
+            hits: components["schemas"]["SearchHitR"][];
         };
         SelfQuotaEnvelope: {
             /**
@@ -4330,7 +4910,7 @@ export interface components {
             progress?: string | null;
             /** @description 编排输出快照；成功后才有 */
             result: Record<string, never> | null;
-            /** @description `RUNNING` / `SUCCEEDED` / `FAILED` */
+            /** @description `015` / `016` / `017`（dict 001：RUN_RUNNING / RUN_SUCCEEDED / RUN_FAILED） */
             status: string;
             /**
              * Format: int32
@@ -4342,6 +4922,20 @@ export interface components {
             updatedAt: number;
             /** @description 发起人；服务身份触发时为 null */
             userID?: string | null;
+        };
+        TenantDictEnvelope: {
+            /**
+             * Format: int32
+             * @description 业务状态码（200000=成功）
+             */
+            code: number;
+            data?: null | components["schemas"]["TenantViewR"];
+            msg: string;
+            success: boolean;
+            /** Format: int64 */
+            timestamp: number;
+            /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
+            traceID?: string | null;
         };
         TenantEnvelope: {
             /**
@@ -4356,6 +4950,13 @@ export interface components {
             timestamp: number;
             /** @description 链路追踪 ID（W3C `traceparent` 的 trace-id），用于串联入口日志与下游调用 */
             traceID?: string | null;
+        };
+        /** @description 租户级覆盖写入项 */
+        TenantItemP: {
+            enabled?: boolean | null;
+            label?: string | null;
+            typeCode: string;
+            value: string;
         };
         TenantListEnvelope: {
             /**
@@ -4394,12 +4995,50 @@ export interface components {
             /** @description PERSONAL / TEAM */
             type?: string | null;
         };
+        /** @description 租户合并视图（管理面） */
+        TenantViewR: {
+            /** Format: int32 */
+            revision: number;
+            tenantID: string;
+            types: components["schemas"]["TypeR"][];
+        };
         TenantWriteP: {
             name: string;
             /** @description 唯一标识（小写字母/数字/中划线） */
             slug: string;
             /** @description PERSONAL / TEAM；缺省 PERSONAL */
             type?: string | null;
+        };
+        /** @description 类型下已认领条目（合并后的展示字段） */
+        TypeItemR: {
+            enabled: boolean;
+            isDefault: boolean;
+            key: string;
+            label: string;
+            meta?: string | null;
+            /** Format: int32 */
+            revision: number;
+            /** Format: int32 */
+            sort: number;
+            value: string;
+        };
+        /** @description 新建字典类型 */
+        TypeP: {
+            code: string;
+            description?: string | null;
+            name: string;
+        };
+        /** @description 字典类型（含认领条目） */
+        TypeR: {
+            code: string;
+            description?: string | null;
+            items: components["schemas"]["TypeItemR"][];
+            name: string;
+        };
+        /** @description 更新字典类型元数据 */
+        TypeUpdateP: {
+            description?: string | null;
+            name: string;
         };
         /**
          * @description 后台管理员更新用户（账号/密码/资料运维）
@@ -4421,7 +5060,10 @@ export interface components {
              * @example 30
              */
             age?: number | null;
-            /** @example 550e8400-e29b-41d4-a716-446655440000 */
+            /**
+             * @description 缺省 = 不改；`null` = 清空；字符串 = 改成它（`double_option` 才让 `null` 不被折成「没传」）。
+             * @example 550e8400-e29b-41d4-a716-446655440000
+             */
             avatar?: string | null;
             /** @example 1990-01-01 */
             birthday?: string | null;
@@ -4733,7 +5375,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 成功（任务已受理，通常仍在 RUNNING） */
+            /** @description 成功（任务已受理，通常仍在 015 / 执行中） */
             200: {
                 headers: {
                     /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
@@ -5158,7 +5800,8 @@ export interface operations {
                  *       "birthday": "1990-01-01",
                  *       "email": "admin@example.com",
                  *       "gender": "MALE",
-                 *       "phone": "13800138000"
+                 *       "phone": "13800138000",
+                 *       "username": "admin"
                  *     }
                  */
                 "application/json": components["schemas"]["ProfileP"];
@@ -5405,6 +6048,186 @@ export interface operations {
                 };
             };
             /** @description 业务异常（用户名已存在（code=500102） / 验证码错误（code=500302） / 验证码已过期（code=500303） / 其他业务错误）：HTTP 状态码按错误码归属返回，响应体为统一错误信封 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "schedule.list": {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description 目标租户 ID（UUID）。**必填**：任务归属与执行身份都按这个租户判定。
+                 *     调用者须为该租户有效成员，且具备 agent 任务的读/写权限（平台 ADMIN 可旁路）。
+                 */
+                "X-Tenant-ID": string;
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功（可能为空列表） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobListEnvelope"];
+                };
+            };
+            /** @description 业务异常（未登录 / 非租户成员）：HTTP 状态码按错误码归属返回，响应体为统一错误信封 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "schedule.save": {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description 目标租户 ID（UUID）。**必填**：任务归属与执行身份都按这个租户判定。
+                 *     调用者须为该租户有效成员，且具备 agent 任务的读/写权限（平台 ADMIN 可旁路）。
+                 */
+                "X-Tenant-ID": string;
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 任务定义 */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobP"];
+            };
+        };
+        responses: {
+            /** @description 成功（返回落库后的任务，含算好的 nextRunAt） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobEnvelope"];
+                };
+            };
+            /** @description 业务异常（参数不合法 / 任务不存在 / 非租户成员）：HTTP 状态码按错误码归属返回，响应体为统一错误信封 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "schedule.remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description 目标租户 ID（UUID）。**必填**：任务归属与执行身份都按这个租户判定。
+                 *     调用者须为该租户有效成员，且具备 agent 任务的读/写权限（平台 ADMIN 可旁路）。
+                 */
+                "X-Tenant-ID": string;
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path: {
+                /** @description 任务 ID（UUID） */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功（被删除的行数） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobRemovedEnvelope"];
+                };
+            };
+            /** @description 业务异常（任务不存在 / 非租户成员）：HTTP 状态码按错误码归属返回，响应体为统一错误信封 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "schedule.patch": {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description 目标租户 ID（UUID）。**必填**：任务归属与执行身份都按这个租户判定。
+                 *     调用者须为该租户有效成员，且具备 agent 任务的读/写权限（平台 ADMIN 可旁路）。
+                 */
+                "X-Tenant-ID": string;
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path: {
+                /** @description 任务 ID（UUID） */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description 要修改的字段 */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobPatchP"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobEnvelope"];
+                };
+            };
+            /** @description 业务异常（任务不存在 / 参数不合法 / 非租户成员）：HTTP 状态码按错误码归属返回，响应体为统一错误信封 */
             default: {
                 headers: {
                     /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
@@ -5852,6 +6675,446 @@ export interface operations {
                 };
             };
             /** @description 业务异常（参数非法或权限不足）：HTTP 状态码按错误码归属返回，响应体为统一错误信封 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.findCatalog": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictCatalogEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.findItems": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictItemListEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.allocateItem": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemAllocateP"];
+            };
+        };
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictItemEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.updateItem": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path: {
+                /** @description 字典 value */
+                value: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemUpdateP"];
+            };
+        };
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictItemEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.findTenantView": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path: {
+                /** @description 租户 ID（UUID） */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantDictEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.upsertTenantItems": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path: {
+                /** @description 租户 ID（UUID） */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantItemP"][];
+            };
+        };
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmptyEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.findTypes": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictTypeListEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.createType": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypeP"];
+            };
+        };
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictTypeEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.updateType": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path: {
+                /** @description 字典类型 code */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypeUpdateP"];
+            };
+        };
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictTypeEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.claimItems": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path: {
+                /** @description 字典类型 code */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimP"][];
+            };
+        };
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictTypeItemListEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "dict.removeClaim": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path: {
+                /** @description 字典类型 code */
+                code: string;
+                /** @description 字典 value */
+                value: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功（code=200000） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmptyEnvelope"];
+                };
+            };
+            /** @description 业务异常 */
             default: {
                 headers: {
                     /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
@@ -7008,7 +8271,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 成功（任务已受理，通常仍在 RUNNING） */
+            /** @description 成功（任务已受理，通常仍在 009 / 索引中） */
             200: {
                 headers: {
                     /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
@@ -7064,6 +8327,52 @@ export interface operations {
                 };
             };
             /** @description 业务异常（任务不存在 / 非租户成员）：HTTP 状态码按错误码归属返回，响应体为统一错误信封 */
+            default: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    "rag.search": {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description 目标租户 ID（UUID）。**必填**：被索引的资产按租户隔离，缺了这个头没有正确的作用域可进。
+                 *     调用者须为该租户有效成员，且需要该资产的可读权限（平台 ADMIN 可旁路）。
+                 */
+                "X-Tenant-ID": string;
+                /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                traceparent?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 检索词与可选的范围 */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchP"];
+            };
+        };
+        responses: {
+            /** @description 成功（可能为空列表） */
+            200: {
+                headers: {
+                    /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
+                    traceparent?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchEnvelope"];
+                };
+            };
+            /** @description 业务异常（检索词为空 / 非租户成员 / 检索不可用）：HTTP 状态码按错误码归属返回，响应体为统一错误信封 */
             default: {
                 headers: {
                     /** @description W3C Trace Context 链路头（可选）。缺省由服务端生成；响应始终回显该头，响应体信封的 `traceID` 即其 trace-id，可用于串联日志、下游调用与用户反馈。 */
