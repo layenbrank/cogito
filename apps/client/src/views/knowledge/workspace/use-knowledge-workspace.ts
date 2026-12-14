@@ -414,7 +414,10 @@ function useKnowledgeWorkspace() {
 
   function onExternalReload() {
     if (!activePath) return
-    void openPath(activePath).then(function () {
+    // 用户明确选了「重载」= 丢掉本地改动：先清 dirty，否则 openPath 的保护分支会
+    // 拒绝覆盖并把 externalChanged 再置回来（表现为点了没反应）。
+    useKnowledgeStore.getState().toMarkDirty(false)
+    void openPath(activePath, { force: true }).then(function () {
       useKnowledgeStore.getState().toSetExternalChanged(false)
       if (composer) {
         const state = useKnowledgeStore.getState()
@@ -435,6 +438,8 @@ function useKnowledgeWorkspace() {
   function onSaveConflictReload() {
     useKnowledgeStore.getState().toSetSaveConflict(false)
     if (!activePath) return
+    // 同上：重载即放弃本地版本，先清 dirty 才能真的读回磁盘
+    useKnowledgeStore.getState().toMarkDirty(false)
     void openPath(activePath, { force: true }).then(function () {
       if (!composer) return
       const state = useKnowledgeStore.getState()

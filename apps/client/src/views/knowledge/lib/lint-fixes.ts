@@ -5,6 +5,10 @@ import { exists, mkdir, writeTextFile } from '@tauri-apps/plugin-fs'
 
 import { joinPath } from '@/views/knowledge/lib/path.ts'
 import type { LintIssue } from '@/views/knowledge/lib/wiki-lint.ts'
+import {
+  buildTypedWikiPath,
+  findWikiDirForType
+} from '@/views/knowledge/lib/wiki-type-dirs.ts'
 
 const LINT_CONFIG_KEY = 'knowledge.lint.config'
 
@@ -66,13 +70,12 @@ async function fixBrokenLinkStubs(input: {
     const match = issue.detail.match(/\[\[([^\]]+)\]\]/)
     const title = match?.[1]?.trim()
     if (!title) continue
-    const slug = title
-      .toLowerCase()
-      .replace(/[^a-z0-9\u4e00-\u9fff]+/gi, '-')
-      .slice(0, 48)
-    const relative = `wiki/concepts/${slug || `stub-${Date.now()}`}.md`
+    const relative = buildTypedWikiPath('concept', title)
     const absolute = joinPath(input.rootPath, relative)
     if (await exists(absolute)) continue
+    // stub 落在 `wiki/concepts/`：目录不存在时 writeTextFile 会直接失败
+    const typeDir = joinPath(input.rootPath, findWikiDirForType('concept'))
+    if (!(await exists(typeDir))) await mkdir(typeDir, { recursive: true })
     const body = `---\ntitle: ${JSON.stringify(title)}\ntype: concept\n---\n\n# ${title}\n\n> stub：由 Lint 一键修复创建\n`
     await writeTextFile(absolute, body)
     created += 1

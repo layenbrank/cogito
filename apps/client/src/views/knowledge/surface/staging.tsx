@@ -58,6 +58,9 @@ function StagingTab() {
   const merge = useSpacesStore(function (state) {
     return state.merge
   })
+  const isPublishing = useSpacesStore(function (state) {
+    return state.isPublishing
+  })
 
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [mergeTitle, setMergeTitle] = useState('')
@@ -189,8 +192,9 @@ function StagingTab() {
 
   async function publishChosen() {
     if (chosen.length === 0) return
-    await publishMany(chosen, 'replace')
-    clearSelection()
+    const ok = await publishMany(chosen, 'replace')
+    // 失败时保留勾选，用户可以直接重试
+    if (ok) clearSelection()
   }
 
   async function mergeChosen() {
@@ -258,7 +262,7 @@ function StagingTab() {
             <Button
               variant="outline"
               type="button"
-              disabled={chosen.length === 0}
+              disabled={chosen.length === 0 || isPublishing}
               onClick={function () {
                 void discardChosen()
               }}>
@@ -266,7 +270,7 @@ function StagingTab() {
             </Button>
             <Button
               type="button"
-              disabled={chosen.length === 0}
+              disabled={chosen.length === 0 || isPublishing}
               onClick={function () {
                 void publishChosen()
               }}>
@@ -290,6 +294,7 @@ function StagingTab() {
           <Button
             variant="outline"
             type="button"
+            disabled={isPublishing}
             onClick={function () {
               void mergeChosen()
             }}>
@@ -363,6 +368,7 @@ function StagingTab() {
                               size="sm"
                               variant="outline"
                               type="button"
+                              disabled={isPublishing}
                               onClick={function () {
                                 void publish(file, 'replace')
                               }}>
@@ -373,6 +379,7 @@ function StagingTab() {
                               variant="ghost"
                               type="button"
                               aria-label="丢弃草稿"
+                              disabled={isPublishing}
                               onClick={function () {
                                 void discard(file)
                               }}>

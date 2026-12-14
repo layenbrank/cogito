@@ -17,6 +17,10 @@ import {
   type ReviewItem,
   type ReviewItemKind
 } from '@/views/knowledge/lib/review-store.ts'
+import {
+  buildTypedWikiPath,
+  findWikiDirForType
+} from '@/views/knowledge/lib/wiki-type-dirs.ts'
 import { openEditorPath } from '@/views/knowledge/workspace/editor-context.ts'
 import {
   ToolEmpty,
@@ -71,29 +75,25 @@ function ReviewTab() {
     refresh()
   }
 
-  async function openOrCreatePage(item: ReviewItem) {
+  async function openOrCreatePage(item: ReviewItem): Promise<boolean> {
     const space = spaces.find(function (entry) {
       return entry.id === activeSpaceID
     })
     if (!space?.rootPath) {
       toast.error('无活动空间')
-      return
+      return false
     }
     if (item.wikiPath) {
       const absolute = joinPath(space.rootPath, item.wikiPath)
       if (await exists(absolute)) {
         openEditorPath(absolute)
-        return
+        return false
       }
     }
-    const slug =
-      item.title
-        .toLowerCase()
-        .replace(/[^a-z0-9\u4e00-\u9fff]+/gi, '-')
-        .slice(0, 40) || `review-${Date.now()}`
-    const relative = `wiki/${slug}.md`
+    const relative = buildTypedWikiPath('concept', item.title)
     const absolute = joinPath(space.rootPath, relative)
-    const parent = joinPath(space.rootPath, 'wiki')
+    // 落点按 type 走 `wiki/concepts/`，不再堆在库根（否则 Lint 直接报 type-dir-mismatch）
+    const parent = joinPath(space.rootPath, findWikiDirForType('concept'))
     if (!(await exists(parent))) await mkdir(parent, { recursive: true })
     const body = `---\ntitle: ${JSON.stringify(item.title)}\ntype: concept\n---\n\n# ${item.title}\n\n> 由 Review 创建\n\n${item.prompt}\n`
     await writeTextFile(absolute, body)
@@ -101,6 +101,17 @@ function ReviewTab() {
     refresh()
     openEditorPath(absolute)
     toast.success('已建页并打开')
+    return true
+  }
+
+  /** 按钮入口：建页失败要给人看，而不是在控制台里静默 */
+  async function openOrCreateFromButton(item: ReviewItem): Promise<void> {
+    try {
+      await openOrCreatePage(item)
+    } catch (error) {
+      console.error('[review] open/create failed', item.id, error)
+      toast.error(error instanceof Error ? error.message : '建页失败')
+    }
   }
 
   function clearResolved() {
@@ -125,8 +136,8 @@ function ReviewTab() {
       if (item.status !== 'pending') continue
       if (item.kind !== 'missing-page' && item.kind !== 'suggestion') continue
       try {
-        await openOrCreatePage(item)
-        fixed += 1
+        const created = await openOrCreatePage(item)
+        if (created) fixed += 1
       } catch (error) {
         console.error('[review] auto-fix failed', item.id, error)
       }
@@ -223,7 +234,7 @@ function ReviewTab() {
                           size="sm"
                           className="h-7 px-2.5 text-xs"
                           onClick={function () {
-                            void openOrCreatePage(item)
+                            void openOrCreateFromButton(item)
                           }}>
                           打开/建页
                         </Button>

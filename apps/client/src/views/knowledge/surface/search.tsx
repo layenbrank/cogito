@@ -65,6 +65,16 @@ const QUERY_DELAY_MS = 300
 function SearchTab() {
   const state = useDocsTab()
   const [imageHits, setImageHits] = useState<ImageHit[]>([])
+  const [isSearching, setIsSearching] = useState(false)
+
+  async function submitSearch(): Promise<void> {
+    setIsSearching(true)
+    try {
+      await state.runSearch()
+    } finally {
+      setIsSearching(false)
+    }
+  }
 
   useEffect(
     function () {
@@ -132,7 +142,7 @@ function SearchTab() {
         className="mb-4 flex items-center gap-2"
         onSubmit={function (event) {
           event.preventDefault()
-          void state.runSearch()
+          void submitSearch()
         }}>
         <div className="relative min-w-0 flex-1">
           <Icon
@@ -152,8 +162,8 @@ function SearchTab() {
           type="submit"
           size="sm"
           className="h-9 px-3"
-          disabled={state.isLoading || !state.query.trim()}>
-          {state.isLoading ? <Spinner className="size-3.5" /> : '搜索'}
+          disabled={isSearching || state.isLoading || !state.query.trim()}>
+          {isSearching || state.isLoading ? <Spinner className="size-3.5" /> : '搜索'}
         </Button>
         {state.query || state.hits.length > 0 ? (
           <Button

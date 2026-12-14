@@ -124,8 +124,13 @@ function SourcesMain() {
       for (const source of paths) {
         const name = findFileName(source)
         const dest = joinPath(sourcesRoot, name)
-        await copyFile(source, dest)
         const relative = `${WIKI_DIR_RAW_SOURCES}/${name}`
+        // 同名不覆盖：copyFile 会直接盖掉已有原文（raw/sources 是不可变目录）
+        if (await exists(dest)) {
+          skipped.push(`${relative}（同名文件已存在）`)
+          continue
+        }
+        await copyFile(source, dest)
         if (isIngestableSourcePath(dest)) {
           enqueue(relative)
           imported += 1
@@ -212,16 +217,21 @@ function SourcesMain() {
   async function handleDeleteAbsolute(absolute: string): Promise<void> {
     if (!rootPath) return
     const relative = toRelativePath(rootPath, absolute)
-    const result = await deleteSourceCascade({
-      rootPath,
-      sourceRelative: relative
-    })
-    void rescan()
-    toast.success(
-      result.removedWiki.length > 0
-        ? `已删除来源，并清理 ${result.removedWiki.length} 个 wiki 页`
-        : '已删除来源'
-    )
+    try {
+      const result = await deleteSourceCascade({
+        rootPath,
+        sourceRelative: relative
+      })
+      void rescan()
+      toast.success(
+        result.removedWiki.length > 0
+          ? `已删除来源，并清理 ${result.removedWiki.length} 个 wiki 页`
+          : '已删除来源'
+      )
+    } catch (error) {
+      console.error('[sources] delete failed', error)
+      toast.error(error instanceof Error ? error.message : '删除来源失败')
+    }
   }
 
   if (!rootPath || !sourcesRoot) {

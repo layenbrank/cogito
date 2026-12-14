@@ -126,6 +126,8 @@ function ResearchPanel(props: { embedded?: boolean } = {}) {
     }
     setBusyId(draft.id)
     const searchConfig = readWebSearchConfig()
+    const anytxt = readAnyTxtConfig()
+    const hasSearchChannel = searchConfig.provider !== 'none' || anytxt.enabled
     try {
       const dirRel = `raw/sources/research/${draft.id}`
       const dirAbs = joinPath(space.rootPath, dirRel)
@@ -152,7 +154,6 @@ function ResearchPanel(props: { embedded?: boolean } = {}) {
             )
           }
         }
-        const anytxt = readAnyTxtConfig()
         if (anytxt.enabled) {
           try {
             const hits = await anyTxtSearch(query)
@@ -189,11 +190,16 @@ type: research-query
 ${hitsBlock}
 `
         await writeTextFile(joinPath(space.rootPath, fileRel), body)
-        if (searchConfig.autoIngest) {
+        // 占位文件没有检索内容，自动 ingest 只会往 wiki 里灌空页
+        if (searchConfig.autoIngest && hasSearchChannel) {
           enqueue(fileRel)
         }
       }
-      toast.success('已写入 research 源并入队')
+      if (hasSearchChannel) {
+        toast.success('已写入 research 源并入队')
+      } else {
+        toast.warning('未配置网页搜索 / AnyTXT，只写入了查询占位')
+      }
     } catch (error) {
       console.error('[research] enqueue failed', error)
       toast.error(error instanceof Error ? error.message : '写入失败')
@@ -206,9 +212,9 @@ ${hitsBlock}
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-background">
       {embedded ? (
-        <div className="text-muted-foreground border-border flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-1.5 text-[11px]">
+        <div className="text-muted-foreground border-border flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs">
           <span>主题 → 查询 → Web / AnyTXT</span>
-          <span className="border-border bg-background/60 shrink-0 rounded-full border px-1.5 py-px text-[10px] tabular-nums">
+          <span className="border-border bg-background/60 shrink-0 rounded-full border px-1.5 py-px text-xs tabular-nums">
             {drafts.length} 草稿
           </span>
         </div>
@@ -219,7 +225,7 @@ ${hitsBlock}
             className="text-muted-foreground size-4 shrink-0"
           />
           <span className="min-w-0 flex-1 truncate text-sm font-semibold">深度研究</span>
-          <span className="text-muted-foreground text-[10px] tabular-nums">{drafts.length}</span>
+          <span className="text-muted-foreground text-xs tabular-nums">{drafts.length}</span>
           <Button
             type="button"
             size="sm"
@@ -282,7 +288,7 @@ ${hitsBlock}
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-1.5 p-2 pb-4">
           {drafts.length === 0 ? (
-            <p className="text-muted-foreground px-1 py-6 text-center text-[11px] leading-relaxed">
+            <p className="text-muted-foreground px-1 py-6 text-center text-xs leading-relaxed">
               填写主题与查询后保存；也可从图谱 Insights 一键转入。
             </p>
           ) : (
@@ -294,7 +300,7 @@ ${hitsBlock}
                   <div className="flex items-start justify-between gap-1.5">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-medium">{draft.topic}</p>
-                      <p className="text-muted-foreground mt-0.5 text-[10px]">
+                      <p className="text-muted-foreground mt-0.5 text-xs">
                         {draft.queries.length} 条 ·{' '}
                         {new Date(draft.createdAt).toLocaleString()}
                       </p>
@@ -302,7 +308,7 @@ ${hitsBlock}
                     <Button
                       size="sm"
                       variant="secondary"
-                      className="h-6 shrink-0 px-2 text-[10px]"
+                      className="h-6 shrink-0 px-2 text-xs"
                       disabled={busyId === draft.id}
                       onClick={function () {
                         void enqueueDraft(draft)
@@ -310,7 +316,7 @@ ${hitsBlock}
                       {busyId === draft.id ? '…' : '检索'}
                     </Button>
                   </div>
-                  <ul className="text-muted-foreground mt-1 space-y-0.5 text-[10px]">
+                  <ul className="text-muted-foreground mt-1 space-y-0.5 text-xs">
                     {draft.queries.slice(0, 3).map(function (query) {
                       return (
                         <li
