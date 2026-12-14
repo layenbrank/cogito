@@ -68,19 +68,19 @@ pnpm --filter @cogito/client size         # 构建 + 体检 + 严格断言（提
 - **压缩用 oxc 而不是 terser**：产物体积基本相同，构建时间从 ~66 s 降到 ~12 s。
   需要复现历史体积时 `COGITO_MINIFY=terser`。
 
-## 三、当前已知债务：首屏 14.4 MB
+## 三、当前已知债务：首屏 14.9 MB
 
-报告现在会告诉你：首屏关键路径 ≈ **14.4 MB**（目标 2.2 MB），命中的包包括 `monaco-editor`、
+报告现在会告诉你：首屏关键路径 ≈ **14.85 MB**（目标 2.2 MB），命中的包包括 `monaco-editor`、
 `shaders`、`shiki`、`highlight.js`…
 
-同一份报告里还能看到 **首屏预加载 ≈ 14.4 MB**：`index.html` 的 25 个 modulepreload link
+同一份报告里还能看到 **首屏预加载 ≈ 14.85 MB**：`index.html` 的 25 个 modulepreload link
 全部落在首屏闭包里，一个也裁不掉 —— 这正是上面这条债在启动时的真实账单。
 
 总量口径下现在是这样（`pnpm size` 的输出）：
 
 ```
-chunks=131 + 独立 JS 6（9.03 MB）  js=29.98 MB（预算 32.00 MB）
-首屏=14.43 MB（预算 15.00 MB）
+chunks=131 + 独立 JS 6（9.03 MB）  js=30.23 MB（预算 32.00 MB）
+首屏=14.85 MB（预算 15.00 MB）
 ```
 
 **根因不是「有人写了错误的 import」，而是分包粒度和目录结构打架：**
@@ -100,6 +100,10 @@ chunks=131 + 独立 JS 6（9.03 MB）  js=29.98 MB（预算 32.00 MB）
 2. 视图内部再分层：`views/<x>/lib/**`（纯函数，可被任何地方引用）与 `views/<x>/**`（组件，
    只能被路由引用）分开成两个 chunk。
 3. 护栏：新的 `views/<x>/` 文件不要被 `stores/`、`features/`、`lib/` 引用；需要共享就下沉。
+4. 组件库分桶别做「一个大桶」：`vite.chunk.ts` 里 `ui` 曾经把 markdown 文本管线
+   （micromark / mdast / 实体表）和 mermaid / cytoscape / katex 放在同一块，首屏只要
+   import 一个实体表就会把 3 MB 图表库拖进来。现在文本管线单独走 `ui-markdown`
+   （priority 55），改这些规则时先看 `bundle-report.txt` 的首屏列表再决定往哪个桶加。
 
 ## 四、加一个新依赖时怎么做
 

@@ -93,7 +93,10 @@ const budget: BundleBudget = {
       reason: '对话页 + xterm + assistant-ui，主界面之一'
     },
     'tile-knowledge': { limit: 1.6 * MB, reason: '知识库页（含 katex）' },
-    'core-routers': { limit: 1.5 * MB, reason: '全部路由表：每个 lazy() 都会在这里留一条登记' },
+    'core-routers': {
+      limit: 2.5 * MB,
+      reason: '路由壳的共享闭包：路由登记 + 设计系统 / assistant-ui / base-ui 等被入口与墙面同时引用的模块；单块仍在 4 MB 通用上限内'
+    },
     'vendor-highlight': { limit: 1.2 * MB, reason: 'highlight.js + lowlight：知识库/对话的代码块回退' },
     'vendor-shiki-engine': { limit: 0.8 * MB, reason: 'oniguruma wasm 引擎，首次渲染代码块才加载' },
     'vendor-monaco': { limit: 0.8 * MB, reason: '代码页与右栏 diff 共享的 monaco 片段' }

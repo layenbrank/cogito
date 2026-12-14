@@ -138,6 +138,25 @@ export const chunks: CodeSplitting[] = [
     }
   },
 
+  // ========== 中优先级 (55)：Markdown 文本管线 ==========
+  //
+  // 这些包是「解析 markdown 字符串」的纯工具（micromark / mdast / 实体表），首屏的
+  // assistant-ui 与知识库都会静态用到；放进下面 `ui` 那个大桶会把 mermaid / cytoscape /
+  // katex（~3 MB）一起拖进首屏关键路径 —— 首屏预算就是这么被撑破的。
+  {
+    name: 'ui-markdown',
+    priority: 55,
+    test(id) {
+      const patterns = [
+        /[\\/]node_modules[\\/](remark-gfm|mdast-|micromark|unified|unist-|hast-|vfile|decode-named-character-reference)[\\/]/,
+        /[\\/]node_modules[\\/](character-|parse-entities|is-hexadecimal|is-alphanumerical|is-decimal|is-alphabetical)[\\/]/,
+        /[\\/]node_modules[\\/](entities|property-information|space-separated-tokens|comma-separated-tokens)[\\/]/,
+        /[\\/]node_modules[\\/](fault|format|devlop|zwitch|longest-streak|trim-lines|markdown-table)[\\/]/
+      ]
+      return patterns.some((pattern) => pattern.test(id))
+    }
+  },
+
   // ========== 中优先级 (50)：UI 组件库 ==========
   {
     name: 'ui',
@@ -150,7 +169,6 @@ export const chunks: CodeSplitting[] = [
         /[\\/]node_modules[\\/]@assistant-ui[\\/]/,
         /[\\/]node_modules[\\/]assistant-stream[\\/]/,
         /[\\/]node_modules[\\/](class-variance-authority|tailwind-merge|tw-shimmer|sonner|react-hook-form)[\\/]/,
-        /[\\/]node_modules[\\/](remark-gfm|mdast-|micromark|unified|unist-|hast-|vfile|decode-named-character-reference)[\\/]/,
         /[\\/]node_modules[\\/]react-remove-scroll[\\/]/,
         /[\\/]node_modules[\\/]@floating-ui[\\/]/,
         /[\\/]node_modules[\\/](mermaid)[\\/]/,
@@ -169,18 +187,10 @@ export const chunks: CodeSplitting[] = [
         /[\\/]node_modules[\\/]chevrotain[\\/]/,
         /[\\/]node_modules[\\/]chevrotain-/,
         /[\\/]node_modules[\\/]@chevrotain[\\/]/,
-        /[\\/]node_modules[\\/]character-/,
-        /[\\/]node_modules[\\/]fault[\\/]/,
-        /[\\/]node_modules[\\/]format[\\/]/,
         /[\\/]node_modules[\\/]delaunator[\\/]/,
-        /[\\/]node_modules[\\/]is-hexadecimal[\\/]/,
-        /[\\/]node_modules[\\/]is-alphanumerical[\\/]/,
-        /[\\/]node_modules[\\/]is-decimal[\\/]/,
-        /[\\/]node_modules[\\/]parse-entities[\\/]/,
         /[\\/]node_modules[\\/]dagre-d3-es[\\/]/,
         /[\\/]node_modules[\\/]internmap[\\/]/,
         /[\\/]node_modules[\\/]robust-predicates[\\/]/,
-        /[\\/]node_modules[\\/]is-alphabetical[\\/]/,
         /[\\/]node_modules[\\/]@braintree[\\/]/,
         /[\\/]node_modules[\\/]classnames[\\/]/,
         /[\\/]node_modules[\\/]lodash.throttle[\\/]/,
