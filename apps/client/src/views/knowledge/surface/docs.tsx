@@ -18,6 +18,7 @@ function DocsTab() {
         docs={state.docs}
         hits={state.hits}
         isLoading={state.isLoading}
+        showAllFolders={state.showAllFolders}
         openDoc={state.openDoc}
       />
     </div>

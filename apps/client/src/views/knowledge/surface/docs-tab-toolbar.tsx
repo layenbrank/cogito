@@ -1,7 +1,7 @@
 /**
- * 侧栏工具栏：搜索 + 新建文档 + 少量操作。
+ * 侧栏工具栏：搜索 + 新建笔记 + 溢出操作。
  *
- * 空间切换在 SpaceSwitcher，新建空间在弹窗；这里只留「在这片空间里找东西 / 写字」。
+ * 空间切换在 SpaceSwitcher，新建空间在弹窗；这里只留「找笔记 / 写笔记」。
  */
 import { Icon } from '@iconify/react/offline'
 import { Button } from '@cogito/design/components/button'
@@ -80,18 +80,6 @@ function DocsTabToolbar(props: DocsTabState) {
             />
             {t('DOC_NEW')}
           </Button>
-          <Button
-            variant="ghost"
-            className="text-muted-foreground hover:text-foreground h-9 shrink-0 gap-1.5 px-2 text-xs font-medium"
-            title="让助手按主题起草，先进待发布区"
-            disabled={!props.activeSpaceID}
-            onClick={props.openNewDocDock}>
-            <Icon
-              icon="lucide:sparkles"
-              className="size-4"
-            />
-            起草
-          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -109,6 +97,16 @@ function DocsTabToolbar(props: DocsTabState) {
             <DropdownMenuContent
               align="end"
               className="min-w-40">
+              <DropdownMenuItem
+                disabled={!props.activeSpaceID}
+                onClick={props.openNewDocDock}>
+                <Icon
+                  icon="lucide:sparkles"
+                  className="size-3.5"
+                />
+                起草
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 disabled={props.isLoading || !props.activeSpaceID}
                 onClick={function () {

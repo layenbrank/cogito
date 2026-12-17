@@ -31,6 +31,20 @@ interface KnowledgeShell {
   recentPaths: string[]
   /** 用户打开的侧栏工作区根；刷新后恢复，避免落回空的 default 库目录 */
   workspaceRoot: string | null
+  /** 侧栏是否显示空间内全部文件夹（默认仅显示 raw/sources 笔记区） */
+  showAllFolders: boolean
+  /** 侧栏视图：默认文件树（笔记），可切到列表 */
+  sidebarMode: 'files' | 'docs'
+  /** 是否显示格式工具条（默认显示；可在视图菜单 / 设置里隐藏） */
+  showFormatToolbar: boolean
+  /** 格式栏默认值迁移版本：1 = 恢复默认显示，忽略旧版默认隐藏留下的 false */
+  formatToolbarVersion: number
+  /** 每个空间上次打开的文档（spaceID → 绝对路径） */
+  lastPathBySpace: Record<string, string>
+  /** 打开过的标签页路径（刷新后可恢复） */
+  openTabPaths: string[]
+  /** 上次激活的文档（用于恢复标签页激活态） */
+  activeTabPath: string | null
 }
 
 interface CodeShell {

@@ -17,6 +17,13 @@ interface KnowledgePreferences {
   isTypewriter: boolean
   recentPaths: string[]
   workspaceRoot: string | null
+  showAllFolders: boolean
+  sidebarMode: 'files' | 'docs'
+  showFormatToolbar: boolean
+  formatToolbarVersion: number
+  lastPathBySpace: Record<string, string>
+  openTabPaths: string[]
+  activeTabPath: string | null
 }
 
 /** isSidebarOpen = 左栏；isOutlineOpen = 右栏（大纲|AI 共用） */
@@ -32,7 +39,14 @@ const PREFERENCES: KnowledgePreferences = {
   isFocusMode: false,
   isTypewriter: false,
   recentPaths: [],
-  workspaceRoot: null
+  workspaceRoot: null,
+  showAllFolders: false,
+  sidebarMode: 'files',
+  showFormatToolbar: true,
+  formatToolbarVersion: 1,
+  lastPathBySpace: {},
+  openTabPaths: [],
+  activeTabPath: null
 }
 
 /** 同步读：依赖 ensurePersist 后的 tiles cache */
@@ -41,7 +55,17 @@ function parsePreferences(): KnowledgePreferences {
     return findKnowledgeTilePrefs()
   } catch (error) {
     console.warn('[knowledge] parsePreferences failed', error)
-    return { ...PREFERENCES, recentPaths: [], workspaceRoot: null }
+    return {
+      ...PREFERENCES,
+      recentPaths: [],
+      workspaceRoot: null,
+      showAllFolders: false,
+      showFormatToolbar: true,
+      formatToolbarVersion: 1,
+      lastPathBySpace: {},
+      openTabPaths: [],
+      activeTabPath: null
+    }
   }
 }
 

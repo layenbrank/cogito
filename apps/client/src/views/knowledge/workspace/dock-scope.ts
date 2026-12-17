@@ -9,6 +9,7 @@ import { toast } from 'sonner'
 
 import { useDockStore, type DockScope } from '@/features/agent/dock'
 import { useSpacesStore } from '@/stores/spaces'
+import { readKnowledgeRagEnabled } from '@/views/knowledge/lib/retrieval-mode.ts'
 import {
   fetchWikiProjectContext,
   formatWikiContextBlock
@@ -19,12 +20,14 @@ import { findEditorContext, writeEditor } from '@/views/knowledge/workspace/edit
 const SYSTEM_BASE = `你是 cogito 知识库里写作助手，与「知识库」磁贴共用同一个库目录。
 
 约定：
-- 需要读正文时用 cogito_knowledge_read_doc / cogito_knowledge_read_wiki / cogito_knowledge_search / cogito_knowledge_graph_search，不要臆造内容；
 - 要落 wiki 页用 cogito_knowledge_write_doc；原料入百科用 cogito_knowledge_ingest（入队 ACP 两阶段，返回 queued）；
 - 草稿/HTML 等生成物先写 .agent/（cogito_knowledge_workspace_write），确认后再 write_doc；
 - Wiki 在 wiki/，原文在 raw/sources/；交叉引用用 [[wikilink]]；
 - 禁止改写 wiki/index.md、wiki/log.md、wiki/overview.md（应用维护）；
-- 好答案也可整理后让用户点「存回 wiki」；跨文档先检索再答并标明引用。`
+- 好答案也可整理后让用户点「存回 wiki」。`
+
+const RETRIEVAL_RULES = `- 需要读正文时用 cogito_knowledge_read_doc / cogito_knowledge_read_wiki / cogito_knowledge_search / cogito_knowledge_graph_search，不要臆造内容；
+- 跨文档先检索再答并标明引用。`
 
 function findBaseName(): string {
   const state = useSpacesStore.getState()
@@ -151,11 +154,15 @@ function useKnowledgeDockScope(): void {
         const token = ++revision
         void fetchWikiProjectContext(rootPath).then(function (project) {
           if (cancelled || token !== revision) return
+          const ragEnabled = readKnowledgeRagEnabled()
+          const systemText = ragEnabled
+            ? `${SYSTEM_BASE}\n\n${RETRIEVAL_RULES}\n\n${formatWikiContextBlock(project)}`
+            : SYSTEM_BASE
           const scope: DockScope = {
             key: 'knowledge',
             title: '空间助手',
             hint: '结果先留在对话里，点「应用到文档」才写入正文',
-            systemText: `${SYSTEM_BASE}\n\n${formatWikiContextBlock(project)}`,
+            systemText,
             toWrite: function (text) {
               const state = useSpacesStore.getState()
               const space = state.spaces.find(function (item) {

@@ -26,6 +26,12 @@ interface KnowledgeSession {
   html: string
   isDirty: boolean
   isLoading: boolean
+  /** 正在写盘（标题栏/状态栏只短暂提示） */
+  isSaving: boolean
+  /** 最近一次成功保存时间戳（用于短暂展示“已保存”） */
+  lastSavedAt: number | null
+  /** 请求聚焦文档标题（新建笔记 / 重命名命令） */
+  titleEditRequest: number
   hasOpened: boolean
   /**
    * 首屏会话是否已完成 hydrate + 尝试恢复上次文件。
@@ -37,6 +43,8 @@ interface KnowledgeSession {
   findQuery: string
   findReplace: string
   fileQuery: string
+  /** 会话内最近选中的目录（相对空间根）；新建笔记优先落在这里（仅限 raw/sources 内） */
+  selectedDir: string | null
   isFindOpen: boolean
   externalChanged: boolean
   isLargeFile: boolean
@@ -45,6 +53,11 @@ interface KnowledgeSession {
   /** 保存时发现库内已被别处改过：等用户选「保留我的 / 重载」 */
   saveConflict: boolean
   treeRevision: number
+  /** 最近关闭的标签（Mod+Shift+T 重开） */
+  closedTabPaths: string[]
+  /** 导航历史：后退栈 / 前进栈 */
+  historyBack: string[]
+  historyForward: string[]
 }
 
 interface KnowledgeStore extends KnowledgeSession, KnowledgePreferences {
@@ -60,6 +73,12 @@ interface KnowledgeStore extends KnowledgeSession, KnowledgePreferences {
   /** 从 tiles.json 灌入（启动后） */
   hydrateFromStore: () => Promise<void>
   toPatchPreferences: (patch: Partial<KnowledgePreferences>) => void
+  toOpenTab: (path: string) => void
+  toCloseTab: (path: string) => void
+  toRetargetTab: (from: string, to: string) => void
+  toReopenClosedTab: () => string | null
+  toPushHistory: (path: string) => void
+  toStepHistory: (direction: 'back' | 'forward') => string | null
   toOpenDocument(params: {
     path: string | null
     markdown: string
@@ -73,6 +92,9 @@ interface KnowledgeStore extends KnowledgeSession, KnowledgePreferences {
   toRevertFailedOpen: () => void
   toMarkSessionReady: () => void
   toSetLoading: (isLoading: boolean) => void
+  toSetSaving: (isSaving: boolean) => void
+  toRequestTitleEdit: () => void
+  toRememberSpacePath: (spaceID: string | null, path: string) => void
   toNewDocument: () => void
   toUpdateMarkdown: (markdown: string) => void
   toUpdateHtml: (html: string) => void
@@ -106,6 +128,7 @@ interface KnowledgeStore extends KnowledgeSession, KnowledgePreferences {
   toSetFindQuery: (query: string) => void
   toSetFindReplace: (value: string) => void
   toSetFileQuery: (query: string) => void
+  toSetSelectedDir: (dir: string | null) => void
   toSetExternalChanged: (isChanged: boolean) => void
   toSetActiveDoc: (doc: KnowledgeDocRef | null) => void
   toSetSaveConflict: (isConflict: boolean) => void
@@ -115,9 +138,17 @@ interface KnowledgeStore extends KnowledgeSession, KnowledgePreferences {
 
 const EMPTY_STATS: DocStats = { chars: 0, words: 0, lines: 0 }
 
+function samePath(left: string | null | undefined, right: string | null | undefined): boolean {
+  if (!left || !right) return false
+  return (
+    left.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() ===
+    right.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  )
+}
+
 const useKnowledgeStore = create<KnowledgeStore>()(
   devtools(
-    immer(function (setters, _finders) {
+    immer(function (setters, finders) {
       const initial = parsePreferences()
 
       function writePrefs(state: KnowledgeStore): void {
@@ -138,7 +169,14 @@ const useKnowledgeStore = create<KnowledgeStore>()(
           isFocusMode: state.isFocusMode,
           isTypewriter: state.isTypewriter,
           recentPaths: [...state.recentPaths],
-          workspaceRoot: state.workspaceRoot
+          workspaceRoot: state.workspaceRoot,
+          showAllFolders: state.showAllFolders,
+          sidebarMode: state.sidebarMode,
+          showFormatToolbar: state.showFormatToolbar,
+          formatToolbarVersion: 1,
+          lastPathBySpace: { ...state.lastPathBySpace },
+          openTabPaths: [...state.openTabPaths],
+          activeTabPath: state.activeTabPath
         })
       }
 
@@ -150,6 +188,9 @@ const useKnowledgeStore = create<KnowledgeStore>()(
         html: '',
         isDirty: false,
         isLoading: false,
+        isSaving: false,
+        lastSavedAt: null,
+        titleEditRequest: 0,
         hasOpened: false,
         isSessionReady: false,
         stats: EMPTY_STATS,
@@ -157,6 +198,7 @@ const useKnowledgeStore = create<KnowledgeStore>()(
         findQuery: '',
         findReplace: '',
         fileQuery: '',
+        selectedDir: null,
         isFindOpen: false,
         externalChanged: false,
         isLargeFile: false,
@@ -164,6 +206,9 @@ const useKnowledgeStore = create<KnowledgeStore>()(
         saveConflict: false,
         treeRevision: 0,
         editRevision: 0,
+        closedTabPaths: [],
+        historyBack: [],
+        historyForward: [],
         ...initial,
 
         hydratePreferences() {
@@ -202,6 +247,125 @@ const useKnowledgeStore = create<KnowledgeStore>()(
           )
         },
 
+        toOpenTab(path) {
+          setters(
+            function (state) {
+              const exists = state.openTabPaths.some(function (item) {
+                return samePath(item, path)
+              })
+              if (!exists) state.openTabPaths = [...state.openTabPaths, path].slice(-20)
+              state.activeTabPath = path
+              writePrefs(state)
+            },
+            false,
+            'toOpenTab'
+          )
+        },
+
+        toCloseTab(path) {
+          setters(
+            function (state) {
+              state.openTabPaths = state.openTabPaths.filter(function (item) {
+                return !samePath(item, path)
+              })
+              state.closedTabPaths = [path, ...state.closedTabPaths.filter(function (item) {
+                return !samePath(item, path)
+              })].slice(0, 20)
+              if (state.activeTabPath && samePath(state.activeTabPath, path)) {
+                state.activeTabPath = null
+              }
+              writePrefs(state)
+            },
+            false,
+            'toCloseTab'
+          )
+        },
+
+        toRetargetTab(from, to) {
+          setters(
+            function (state) {
+              state.openTabPaths = state.openTabPaths.map(function (item) {
+                return samePath(item, from) ? to : item
+              })
+              if (state.activeTabPath && samePath(state.activeTabPath, from)) {
+                state.activeTabPath = to
+              }
+              if (state.activePath && samePath(state.activePath, from)) {
+                state.activePath = to
+              }
+              writePrefs(state)
+            },
+            false,
+            'toRetargetTab'
+          )
+        },
+
+        toReopenClosedTab(): string | null {
+          const state = finders()
+          const target: string | null = state.closedTabPaths[0] ?? null
+          if (!target) return null
+          setters(
+            function (draft) {
+              draft.closedTabPaths = draft.closedTabPaths.slice(1)
+            },
+            false,
+            'toReopenClosedTab'
+          )
+          return target
+        },
+
+        toPushHistory(path) {
+          setters(
+            function (state) {
+              if (!path || samePath(path, state.activePath)) return
+              const last = state.historyBack[state.historyBack.length - 1]
+              if (!last || !samePath(last, path)) {
+                state.historyBack = [...state.historyBack, path].slice(-50)
+              }
+              state.historyForward = []
+            },
+            false,
+            'toPushHistory'
+          )
+        },
+
+        toStepHistory(direction: 'back' | 'forward'): string | null {
+          const state = finders()
+          const current = state.activePath
+          if (direction === 'back') {
+            const target: string | null = state.historyBack[state.historyBack.length - 1] ?? null
+            if (!target) return null
+            const back = state.historyBack.slice(0, -1)
+            const forward: string[] = current
+              ? [current, ...state.historyForward].slice(0, 50)
+              : [...state.historyForward]
+            setters(
+              function (draft) {
+                draft.historyBack = back
+                draft.historyForward = forward
+              },
+              false,
+              'toStepHistoryBack'
+            )
+            return target
+          }
+          const target: string | null = state.historyForward[0] ?? null
+          if (!target) return null
+          const forward = state.historyForward.slice(1)
+          const back: string[] = current
+            ? [...state.historyBack, current].slice(-50)
+            : [...state.historyBack]
+          setters(
+            function (draft) {
+              draft.historyBack = back
+              draft.historyForward = forward
+            },
+            false,
+            'toStepHistoryForward'
+          )
+          return target
+        },
+
         toOpenDocument(params) {
           setters(
             function (state) {
@@ -212,6 +376,7 @@ const useKnowledgeStore = create<KnowledgeStore>()(
               state.isDirty = false
               state.hasOpened = true
               state.isLoading = false
+              state.isSaving = false
               state.externalChanged = false
               state.activeDoc = null
               state.saveConflict = false
@@ -243,11 +408,13 @@ const useKnowledgeStore = create<KnowledgeStore>()(
           setters(
             function (state) {
               state.activePath = null
+              state.activeTabPath = null
               state.markdown = ''
               state.frontMatter = null
               state.html = ''
               state.isDirty = false
               state.isLoading = false
+              state.isSaving = false
               state.hasOpened = false
               state.externalChanged = false
               state.activeDoc = null
@@ -281,6 +448,39 @@ const useKnowledgeStore = create<KnowledgeStore>()(
           )
         },
 
+        toSetSaving(isSaving) {
+          setters(
+            function (state) {
+              state.isSaving = isSaving
+            },
+            false,
+            'toSetSaving'
+          )
+        },
+
+        toRequestTitleEdit() {
+          setters(
+            function (state) {
+              state.titleEditRequest += 1
+            },
+            false,
+            'toRequestTitleEdit'
+          )
+        },
+
+        toRememberSpacePath(spaceID, path) {
+          if (!spaceID) return
+          setters(
+            function (state) {
+              if (state.lastPathBySpace[spaceID] === path) return
+              state.lastPathBySpace = { ...state.lastPathBySpace, [spaceID]: path }
+              writePrefs(state)
+            },
+            false,
+            'toRememberSpacePath'
+          )
+        },
+
         toNewDocument() {
           setters(
             function (state) {
@@ -289,6 +489,7 @@ const useKnowledgeStore = create<KnowledgeStore>()(
               state.frontMatter = null
               state.html = '<p></p>'
               state.isDirty = false
+              state.isSaving = false
               state.hasOpened = true
               state.isSessionReady = true
               state.externalChanged = false
@@ -371,6 +572,8 @@ const useKnowledgeStore = create<KnowledgeStore>()(
               state.isDirty = false
               state.externalChanged = false
               state.saveConflict = false
+              state.isSaving = false
+              state.lastSavedAt = Date.now()
             },
             false,
             'toCommitSaved'
@@ -502,6 +705,16 @@ const useKnowledgeStore = create<KnowledgeStore>()(
             },
             false,
             'toSetFileQuery'
+          )
+        },
+
+        toSetSelectedDir(dir) {
+          setters(
+            function (state) {
+              state.selectedDir = dir
+            },
+            false,
+            'toSetSelectedDir'
           )
         },
 

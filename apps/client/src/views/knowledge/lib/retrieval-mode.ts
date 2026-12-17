@@ -2,6 +2,7 @@
  * 知识库对话检索模式（对齐 llm_wiki standard / smart / faithful）。
  */
 const RETRIEVAL_MODE_KEY = 'knowledge.wiki.retrievalMode'
+const RAG_ENABLED_KEY = 'knowledge.wiki.ragEnabled'
 
 type RetrievalMode = 'standard' | 'smart' | 'faithful'
 
@@ -56,6 +57,32 @@ function writeRetrievalMode(mode: RetrievalMode): void {
   }
 }
 
+function readKnowledgeRagEnabled(): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    const raw = window.localStorage.getItem(RAG_ENABLED_KEY)
+    if (raw === 'false') return false
+    return true
+  } catch (error) {
+    console.warn('[retrieval-mode] read rag enabled failed:', error)
+    return true
+  }
+}
+
+function writeKnowledgeRagEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(RAG_ENABLED_KEY, String(enabled))
+    window.dispatchEvent(
+      new CustomEvent(RETRIEVAL_MODE_EVENT, {
+        detail: { mode: readRetrievalMode(), enabled }
+      })
+    )
+  } catch (error) {
+    console.warn('[retrieval-mode] write rag enabled failed:', error)
+  }
+}
+
 function findRetrievalModeHint(mode: RetrievalMode): string {
   switch (mode) {
     case 'smart':
@@ -68,12 +95,15 @@ function findRetrievalModeHint(mode: RetrievalMode): string {
 }
 
 export {
+  RAG_ENABLED_KEY,
   RETRIEVAL_MODE_KEY,
   RETRIEVAL_MODE_EVENT,
   RETRIEVAL_MODE_OPTIONS,
   findRetrievalModeHint,
   isRetrievalMode,
+  readKnowledgeRagEnabled,
   readRetrievalMode,
+  writeKnowledgeRagEnabled,
   writeRetrievalMode,
   type RetrievalMode,
   type RetrievalModeOption

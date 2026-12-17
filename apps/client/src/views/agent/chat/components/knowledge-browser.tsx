@@ -55,6 +55,7 @@ import {
   buildNewDocRelative
 } from '@/views/agent/chat/components/knowledge-doc.ts'
 import { KnowledgeDocPane } from '@/views/agent/chat/components/knowledge-doc-pane.tsx'
+import { filterByNoteScope, toNoteDisplayPath } from '@/views/knowledge/lib/note-scope.ts'
 import { findParentDir, joinPath } from '@/views/knowledge/lib/path.ts'
 import {
   WIKI_TEMPLATE_GENERAL,
@@ -104,6 +105,9 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
   const [createMode, updateCreateMode] = useState<CreateMode>(null)
   const [createName, updateCreateName] = useState('')
   const [templateId, updateTemplateId] = useState(WIKI_TEMPLATE_GENERAL)
+  const showAllFolders = useKnowledgeStore(function (state) {
+    return state.showAllFolders
+  })
   const insertKnowledgeSpace = useSpacesStore(function (state) {
     return state.addSpace
   })
@@ -227,7 +231,8 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
   )
   const currentBase = spaceID ? (baseById.get(spaceID) ?? null) : null
   const isSearchMode = query.trim().length > 0
-  const visible = spaceID ? docs : []
+  const visible = spaceID ? filterByNoteScope(docs, showAllFolders) : []
+  const visibleHits = filterByNoteScope(hits, showAllFolders)
   const openBase = open ? (baseById.get(open.spaceId) ?? null) : null
 
   function refreshDocs() {
@@ -701,10 +706,10 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
 
           {isSearchMode ? (
             <>
-              {hits.length > 0 ? (
-                <p className="text-muted-foreground px-2 py-1 text-xs">命中 {hits.length} 篇</p>
+              {visibleHits.length > 0 ? (
+                <p className="text-muted-foreground px-2 py-1 text-xs">命中 {visibleHits.length} 篇</p>
               ) : null}
-              {hits.map(function (hit) {
+              {visibleHits.map(function (hit) {
                 return (
                   <Button
                     key={hit.docId}
@@ -772,7 +777,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
                         {doc.title}
                       </span>
                       <span className="text-muted-foreground w-full truncate text-start text-xs">
-                        {doc.relPath}
+                        {toNoteDisplayPath(doc.relPath) || doc.title}
                         {doc.wordCount > 0 ? ` · ${doc.wordCount} 字` : ''}
                       </span>
                     </span>
@@ -854,7 +859,7 @@ const KnowledgeBrowser = function KnowledgeBrowser(props: KnowledgeBrowserProps)
             })
           )}
 
-          {!isLoading && isSearchMode && hits.length === 0 && !isSearching ? (
+          {!isLoading && isSearchMode && visibleHits.length === 0 && !isSearching ? (
             <p className="text-muted-foreground p-2.5 text-xs">没有匹配的文档</p>
           ) : null}
         </div>

@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 
 import { useDockStore } from '@/features/agent/dock'
 import { useSpacesStore } from '@/stores/spaces'
+import { useKnowledgeStore } from '@/stores/knowledge'
 import { openSpaceDoc } from '@/views/knowledge/lib/open-space-doc.ts'
 
 function useDocsTab() {
@@ -44,6 +45,9 @@ function useDocsTab() {
   const exportBundle = useSpacesStore(function (state) {
     return state.exportBundle
   })
+  const showAllFolders = useKnowledgeStore(function (state) {
+    return state.showAllFolders
+  })
 
   const activeSpace = spaces.find(function (space) {
     return space.id === activeSpaceID
@@ -73,6 +77,7 @@ function useDocsTab() {
     rescan,
     exportBundle,
     activeSpace,
+    showAllFolders,
     openDoc,
     openNewDocDock
   }

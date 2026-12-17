@@ -25,6 +25,7 @@ import {
 } from '@/apis/vector'
 
 import {
+  hasUsableEmbeddingEndpoint,
   prefixEmbeddingQuery,
   readEmbeddingConfig,
   toReadEmbeddingEndpoint,
@@ -68,11 +69,39 @@ interface VectorRecord {
 
 type VectorIndex = Record<string, VectorRecord>
 
+/** 端点刚失败后的冷却：期间直接走 FTS，避免每条笔记都等一次超时重试 */
+const EMBEDDING_RETRY_COOLDOWN_MS = 60_000
+let embeddingCooldownUntil = 0
+
+function canUseEmbedding(config: EmbeddingConfig): boolean {
+  if (!config.enabled) return false
+  if (!hasUsableEmbeddingEndpoint(config)) return false
+  const now = Date.now()
+  if (now < embeddingCooldownUntil) return false
+  if (
+    config.lastProbe &&
+    !config.lastProbe.ok &&
+    now - config.lastProbe.at < EMBEDDING_RETRY_COOLDOWN_MS
+  ) {
+    return false
+  }
+  return true
+}
+
+function markEmbeddingCooldown(): void {
+  embeddingCooldownUntil = Date.now() + EMBEDDING_RETRY_COOLDOWN_MS
+}
+
+function resetEmbeddingAvailability(): void {
+  embeddingCooldownUntil = 0
+}
+
 /** 取消标记：切库 / 关开关 / 用户点「停止」时置位，正在跑的批次会尽快退出。 */
 let cancelEpoch = 0
 
 function cancelEmbeddingWork(): void {
   cancelEpoch += 1
+  resetEmbeddingAvailability()
 }
 
 function isCancelled(epoch: number): boolean {
@@ -261,12 +290,13 @@ async function fetchEmbedding(
  */
 async function probeEmbeddingEndpoint(config: EmbeddingConfig): Promise<{ dim: number }> {
   const embedding = await fetchEmbedding('probe', config, PROBE_TIMEOUT_MS)
+  resetEmbeddingAvailability()
   return { dim: embedding.length }
 }
 
 async function searchVectors(query: string, topK = 8): Promise<VectorHit[]> {
   const config = readEmbeddingConfig()
-  if (!config.enabled) return []
+  if (!canUseEmbedding(config)) return []
   if (!query.trim()) return []
   try {
     const queryVec = await fetchEmbedding(
@@ -309,7 +339,8 @@ async function searchVectors(query: string, topK = 8): Promise<VectorHit[]> {
       })
       .slice(0, topK)
   } catch (error) {
-    // 降级：让上层（search-hybrid）继续用 FTS 结果
+    // 降级：让上层（search-hybrid）继续用 FTS 结果；冷却期内不再重复等超时
+    markEmbeddingCooldown()
     console.warn('[vector-store] search failed, fallback to FTS', error)
     return []
   }
@@ -320,7 +351,7 @@ async function upsertPageEmbedding(input: {
   text: string
 }): Promise<boolean> {
   const config = readEmbeddingConfig()
-  if (!config.enabled) return false
+  if (!canUseEmbedding(config)) return false
   try {
     const embedding = await fetchEmbedding(input.text, config, UPSERT_TIMEOUT_MS)
     if (config.store === 'lancedb') {
@@ -347,6 +378,7 @@ async function upsertPageEmbedding(input: {
     writeIndex(index)
     return true
   } catch (error) {
+    markEmbeddingCooldown()
     console.warn('[vector-store] upsert failed', input.docId, error)
     return false
   }
@@ -355,6 +387,7 @@ async function upsertPageEmbedding(input: {
 /** 带退避重试的单条写入。 */
 async function upsertWithRetry(item: { docId: string; text: string }): Promise<boolean> {
   for (let attempt = 0; attempt < UPSERT_ATTEMPTS; attempt += 1) {
+    if (!canUseEmbedding(readEmbeddingConfig())) return false
     const ok = await upsertPageEmbedding(item)
     if (ok) return true
     if (attempt < UPSERT_ATTEMPTS - 1) {
@@ -372,7 +405,7 @@ async function upsertPageEmbeddings(
   items: { docId: string; text: string }[]
 ): Promise<number> {
   const config = readEmbeddingConfig()
-  if (!config.enabled || items.length === 0) return 0
+  if (!canUseEmbedding(config) || items.length === 0) return 0
   const epoch = cancelEpoch
   const batchSize = Math.max(1, config.batchSize)
   let ok = 0
@@ -471,13 +504,16 @@ async function clearVectorIndex(): Promise<void> {
 }
 
 export {
+  EMBEDDING_RETRY_COOLDOWN_MS,
   INDEX_KEY,
   MAX_UPSERT_CONCURRENCY,
   cancelEmbeddingWork,
+  canUseEmbedding,
   clearVectorIndex,
   countVectors,
   probeEmbeddingEndpoint,
   removePageEmbedding,
+  resetEmbeddingAvailability,
   searchVectors,
   upsertPageEmbedding,
   upsertPageEmbeddings

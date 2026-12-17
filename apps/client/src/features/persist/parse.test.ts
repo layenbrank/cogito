@@ -102,6 +102,21 @@ describe('code 工作区解析', function () {
   })
 })
 
+describe('knowledge 显示偏好解析', function () {
+  it('showAllFolders 默认 false，非布尔值回落默认', function () {
+    expect(parseNamespace('tiles', {}).knowledge.showAllFolders).toBe(false)
+    expect(parseNamespace('tiles', { knowledge: { showAllFolders: 'yes' } }).knowledge.showAllFolders).toBe(
+      false
+    )
+  })
+
+  it('显式开启后保留 true', function () {
+    expect(
+      parseNamespace('tiles', { knowledge: { showAllFolders: true } }).knowledge.showAllFolders
+    ).toBe(true)
+  })
+})
+
 describe('诊断偏好解析', function () {
   it('默认开启崩溃上报', function () {
     expect(parseNamespace('diagnostics', null).reportCrashes).toBe(true)

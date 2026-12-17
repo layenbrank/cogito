@@ -1,15 +1,15 @@
 /**
- * 可选向量检索配置（默认关闭，对齐 llm_wiki Embedding）。
+ * 向量检索配置（默认开启；端点不可用时自动降级到 FTS，对齐 llm_wiki Embedding）。
  *
- * 与旧版的差异：多了 `probeBeforeEnable` / `lastProbe` —— 打开开关前先探一次
- * `/embeddings`，端点填错时**不落 enabled=true**，避免「一开就整库 embedding、
- * 一 embed 就卡死」。
+ * `enabled` 表达用户意图；`lastProbe` 记录最近一次探测结果，向量层据此与失败冷却
+ * 决定是否真的发请求（未配置端点 / 探测失败直接走 FTS，不阻塞 ingest/search）。
  *
  * 端点不吃「本机」默认值：留空时用 `VITE_EMBEDDING_ENDPOINT` 指定的部署入口
  * （打包版 = `https://cogito-corex.cn/embed/v1`，由 nginx 的 `location /embed/` 反代）。
  * 注意 **不能用 API 域名** `api.cogito-corex.cn`：那个站点整站透传到 3000，没有 `/embed/`。
  */
 const STORAGE_KEY = 'knowledge.embedding.config'
+const EMBEDDING_CONFIG_VERSION = 2
 
 /** 本机 llama-server（Qwen3-Embedding-0.6B），不是 Ollama 的 :11434。仅作显式调试预设。 */
 const QWEN3_EMBED_ENDPOINT = 'http://127.0.0.1:11435/v1'
@@ -36,6 +36,7 @@ interface EmbeddingProbe {
 }
 
 interface EmbeddingConfig {
+  version: number
   enabled: boolean
   /** 持久层：LanceDB（库目录 .cogito/lancedb）或 JSON 回退 */
   store: EmbeddingStore
@@ -61,7 +62,8 @@ interface EmbeddingConfig {
 }
 
 const EMBEDDING_DEFAULTS: EmbeddingConfig = {
-  enabled: false,
+  version: EMBEDDING_CONFIG_VERSION,
+  enabled: true,
   store: 'lancedb',
   endpoint: '',
   apiKey: '',
@@ -94,18 +96,34 @@ function readEmbeddingConfig(): EmbeddingConfig {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return { ...EMBEDDING_DEFAULTS }
     const parsed = JSON.parse(raw) as Partial<EmbeddingConfig>
+    const endpoint = typeof parsed.endpoint === 'string' ? parsed.endpoint : ''
+    const lastProbe = parseProbe(parsed.lastProbe)
+    const legacyVersion =
+      typeof parsed.version === 'number' && Number.isFinite(parsed.version) ? parsed.version : 1
+    // 旧版默认关闭且从未配置过端点 / 探测：视为未动过的默认值，迁移为新版默认开启。
+    const untouchedLegacyDefault =
+      legacyVersion < EMBEDDING_CONFIG_VERSION &&
+      parsed.enabled === false &&
+      !endpoint.trim() &&
+      lastProbe === null
+    const enabled = untouchedLegacyDefault
+      ? true
+      : typeof parsed.enabled === 'boolean'
+        ? parsed.enabled
+        : EMBEDDING_DEFAULTS.enabled
     return {
       ...EMBEDDING_DEFAULTS,
       ...parsed,
-      enabled: Boolean(parsed.enabled),
+      version: EMBEDDING_CONFIG_VERSION,
+      enabled,
       store: parsed.store === 'json' ? 'json' : 'lancedb',
       // 手改 / 旧版留下的非字符串会让 `.trim()` 在渲染期直接抛，读入时统一收窄
-      endpoint: typeof parsed.endpoint === 'string' ? parsed.endpoint : '',
+      endpoint,
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
       model: typeof parsed.model === 'string' ? parsed.model : EMBEDDING_DEFAULTS.model,
       embedOnIngest: parsed.embedOnIngest !== false,
       probeBeforeEnable: parsed.probeBeforeEnable !== false,
-      lastProbe: parseProbe(parsed.lastProbe),
+      lastProbe,
       queryPrefix: typeof parsed.queryPrefix === 'string' ? parsed.queryPrefix : '',
       maxChunkChars: Math.max(200, Number(parsed.maxChunkChars) || EMBEDDING_DEFAULTS.maxChunkChars),
       overlapChunkChars: Math.max(
@@ -123,14 +141,17 @@ function readEmbeddingConfig(): EmbeddingConfig {
 
 function writeEmbeddingConfig(config: EmbeddingConfig): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config))
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...config, version: EMBEDDING_CONFIG_VERSION })
+    )
   } catch (error) {
     console.warn('[embedding-config] write failed', error)
   }
 }
 
 function patchEmbeddingConfig(patch: Partial<EmbeddingConfig>): EmbeddingConfig {
-  const next = { ...readEmbeddingConfig(), ...patch }
+  const next = { ...readEmbeddingConfig(), ...patch, version: EMBEDDING_CONFIG_VERSION }
   writeEmbeddingConfig(next)
   return next
 }
@@ -243,13 +264,10 @@ function toReadEmbeddingURL(endpoint: string): string {
 /**
  * 打开/关闭 embedding 开关的决策。
  *
- * 抽成纯函数是为了让「端点没填、探测失败 → 绝不落 `enabled=true`」这条不变式
- * 可以被单测锁住：旧版开关「写 localStorage 就完事」，端点填错时下一次 ingest
- * 立刻全量 embedding，用户看到的就是「一点就卡死、整机跟着崩」。
+ * 开关表达用户意图；无端点也允许开启（向量层自动降级 FTS），有端点时仍先探测。
  */
 type EmbeddingTogglePlan =
   | { kind: 'disable' }
-  | { kind: 'reject'; message: string }
   | { kind: 'enable' }
   | { kind: 'probe' }
 
@@ -271,6 +289,16 @@ function ollamaEmbeddingPreset(): Pick<EmbeddingConfig, 'endpoint' | 'model' | '
   }
 }
 
+/** 是否解析得到可用端点；空端点/部署默认均未配置时返回 false（走 FTS）。 */
+function hasUsableEmbeddingEndpoint(config: Pick<EmbeddingConfig, 'endpoint'>): boolean {
+  try {
+    return Boolean(toReadEmbeddingEndpoint(config).trim())
+  } catch (error) {
+    console.debug('[embedding-config] 端点不可用:', error)
+    return false
+  }
+}
+
 /**
  * 查询侧前缀。空白前缀原样返回。
  * 前缀以空格或换行结尾时直接拼接，避免把 `Query: ` 和问句拆开。
@@ -287,15 +315,16 @@ function planEmbeddingToggle(input: {
   probeBeforeEnable: boolean
 }): EmbeddingTogglePlan {
   if (!input.checked) return { kind: 'disable' }
-  if (!input.endpoint.trim()) return { kind: 'reject', message: '先填 embedding 端点，再启用' }
+  // 无端点也允许开启：向量层会自动降级到 FTS，不再把开关当成硬失败。
+  if (!input.endpoint.trim()) return { kind: 'enable' }
   if (!input.probeBeforeEnable) return { kind: 'enable' }
   return { kind: 'probe' }
 }
 
-/** 探测失败要写的补丁：`enabled` 恒为 false —— 端点不可达时开关不生效。 */
+/** 探测失败只记录结果；保留用户「启用」意图，向量层按失败记录自动降级 FTS。 */
 function embeddingProbeFailurePatch(error: unknown, at: number): Partial<EmbeddingConfig> {
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 500)
-  return { enabled: false, lastProbe: { at, ok: false, error: message } }
+  return { lastProbe: { at, ok: false, error: message } }
 }
 
 /** 探测成功要写的补丁：这时才允许 `enabled=true`，并记下维度。 */
@@ -304,6 +333,7 @@ function embeddingProbeSuccessPatch(dim: number, at: number): Partial<EmbeddingC
 }
 
 export {
+  EMBEDDING_CONFIG_VERSION,
   EMBEDDING_DEFAULTS,
   OLLAMA_EMBED_ENDPOINT,
   QWEN3_EMBED_ENDPOINT,
@@ -312,6 +342,7 @@ export {
   embeddingProbeFailurePatch,
   embeddingProbeSuccessPatch,
   findDefaultEmbeddingEndpoint,
+  hasUsableEmbeddingEndpoint,
   ollamaEmbeddingPreset,
   patchEmbeddingConfig,
   planEmbeddingToggle,

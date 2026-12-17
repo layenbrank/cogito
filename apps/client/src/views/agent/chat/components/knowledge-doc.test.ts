@@ -18,23 +18,23 @@ describe('toDocSlug', function () {
 })
 
 describe('buildNewDocRelative', function () {
-  it('默认落在 wiki/notes/ 下', function () {
-    expect(buildNewDocRelative('Monthly Note')).toBe('wiki/notes/monthly-note.md')
+  it('默认落在 raw/sources/ 下', function () {
+    expect(buildNewDocRelative('Monthly Note')).toBe('raw/sources/monthly-note.md')
   })
 
   it('重名时按 index 加后缀，不覆盖已有文档', function () {
-    expect(buildNewDocRelative('Monthly Note', 1)).toBe('wiki/notes/monthly-note.md')
-    expect(buildNewDocRelative('Monthly Note', 3)).toBe('wiki/notes/monthly-note-3.md')
+    expect(buildNewDocRelative('Monthly Note', 1)).toBe('raw/sources/monthly-note.md')
+    expect(buildNewDocRelative('Monthly Note', 3)).toBe('raw/sources/monthly-note-3.md')
   })
 })
 
 describe('buildNewDocContent', function () {
-  it('带 front matter 与一级标题', function () {
-    expect(buildNewDocContent('周报')).toBe('---\ntitle: "周报"\ntype: note\n---\n\n# 周报\n\n')
+  it('普通笔记只带一级标题，不写 Wiki front matter', function () {
+    expect(buildNewDocContent('周报')).toBe('# 周报\n\n')
   })
 
-  it('标题里的引号要转义', function () {
-    expect(buildNewDocContent('a "b" c')).toContain('title: "a \\"b\\" c"')
+  it('保留标题原文', function () {
+    expect(buildNewDocContent('  a "b" c  ')).toBe('# a "b" c\n\n')
   })
 })
 

@@ -11,9 +11,11 @@ import {
   fetchWikiProjectContext,
   formatWikiContextBlock
 } from '@/views/knowledge/lib/wiki-context.ts'
+import { readKnowledgeRagEnabled } from '@/views/knowledge/lib/retrieval-mode.ts'
 
 function bootstrapWikiContextBridge(): void {
   registerWikiContextSource(async function () {
+    if (!readKnowledgeRagEnabled()) return null
     const state = useSpacesStore.getState()
     const space = state.spaces.find(function (item) {
       return item.id === state.activeSpaceID

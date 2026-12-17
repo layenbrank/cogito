@@ -40,7 +40,14 @@ const PERSIST_DEFAULTS: PersistShape = {
       isFocusMode: false,
       isTypewriter: false,
       recentPaths: [],
-      workspaceRoot: null
+      workspaceRoot: null,
+      showAllFolders: false,
+      sidebarMode: 'files',
+      showFormatToolbar: true,
+      formatToolbarVersion: 1,
+      lastPathBySpace: {},
+      openTabPaths: [],
+      activeTabPath: null
     },
     code: {
       workspaceRoots: [],

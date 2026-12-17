@@ -7,8 +7,8 @@
  */
 import { findImageSrc } from '@/views/knowledge/lib/image-src.ts'
 
-/** 新文档落在 wiki/notes/ 下：与 `type: note` 的规范落点一致 */
-const NEW_DOC_DIR = 'wiki/notes'
+/** 新笔记落在 raw/sources 下：用户笔记是来源；Wiki 页由 ingest 生成 */
+const NEW_DOC_DIR = 'raw/sources'
 
 /**
  * 标题 → 文件名。保留中文（库里很多中文标题），其余非字母数字压成 `-`；
@@ -34,10 +34,10 @@ function buildNewDocRelative(title: string, index = 1): string {
   return `${NEW_DOC_DIR}/${toDocSlug(title)}${suffix}.md`
 }
 
-/** 新文档正文：带 front matter，写进去就会被索引成 note（标题也取自它） */
+/** 新笔记正文：普通 Markdown 笔记，不写 Wiki 专用 front matter */
 function buildNewDocContent(title: string): string {
-  const safeTitle = title.trim().replace(/"/g, '\\"')
-  return `---\ntitle: "${safeTitle}"\ntype: note\n---\n\n# ${safeTitle}\n\n`
+  const safeTitle = title.trim()
+  return `# ${safeTitle}\n\n`
 }
 
 /** 代码块（围栏 / 行内）：里面的 `![](...)` 是示例文本，不能当图片改写 */

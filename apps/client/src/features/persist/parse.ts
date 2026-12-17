@@ -42,6 +42,15 @@ function parseBoolean(raw: unknown, fallback: boolean): boolean {
   return typeof raw === 'boolean' ? raw : fallback
 }
 
+function parseStringRecord(raw: unknown): Record<string, string> {
+  if (!isRecord(raw)) return {}
+  const next: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (key && typeof value === 'string' && value.trim()) next[key] = value
+  }
+  return next
+}
+
 /** 路径列表归一化：去空、去重（忽略分隔符/尾斜杠/大小写）、截断 */
 function parsePathList(raw: unknown, cap: number): string[] {
   if (!Array.isArray(raw)) return []
@@ -159,6 +168,20 @@ function parseTiles(raw: unknown): TilesPref {
       workspaceRoot:
         typeof knowledge.workspaceRoot === 'string' && knowledge.workspaceRoot.trim()
           ? knowledge.workspaceRoot
+          : null,
+      showAllFolders: parseBoolean(knowledge.showAllFolders, base.knowledge.showAllFolders),
+      sidebarMode: knowledge.sidebarMode === 'docs' ? 'docs' : 'files',
+      // 上一版把格式栏默认隐藏，旧偏好里留下了 false；恢复默认显示一次，之后用户仍可自行隐藏
+      showFormatToolbar:
+        knowledge.formatToolbarVersion === 1
+          ? parseBoolean(knowledge.showFormatToolbar, base.knowledge.showFormatToolbar)
+          : true,
+      formatToolbarVersion: 1,
+      lastPathBySpace: parseStringRecord(knowledge.lastPathBySpace),
+      openTabPaths: parsePathList(knowledge.openTabPaths, 20),
+      activeTabPath:
+        typeof knowledge.activeTabPath === 'string' && knowledge.activeTabPath.trim()
+          ? knowledge.activeTabPath
           : null
     },
     code: {

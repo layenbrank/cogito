@@ -1,20 +1,19 @@
 /**
- * embedding 开关的决策与会话状态：**端点不可达时开关不生效**。
+ * embedding 开关的决策与会话状态：默认开启，端点缺失/失败自动降级 FTS。
  *
- * 锁的三条不变式：
- * 1. 没填端点 → 直接拒绝，不写 enabled=true；
- * 2. 默认必须先探测，探测失败只留下一条失败记录（enabled 仍是 false）；
- * 3. 只有探测成功（拿到维度）才允许 enabled=true。
- *
- * 这三条对应「点上 embedding 就卡死、整机跟着崩」的根因：
- * 旧版开关只写 localStorage，端点填错时下一次 ingest 立刻全量 embedding。
+ * 锁的不变式：
+ * 1. 默认 enabled=true，旧版未配置端点的默认关闭迁移为开启；
+ * 2. 无端点也允许开启（向量层跳过请求，交给 FTS）；
+ * 3. 探测失败保留启用意图但记录 lastProbe，向量层按失败记录与冷却降级。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  EMBEDDING_CONFIG_VERSION,
   embeddingProbeFailurePatch,
   embeddingProbeSuccessPatch,
   findDefaultEmbeddingEndpoint,
+  hasUsableEmbeddingEndpoint,
   ollamaEmbeddingPreset,
   patchEmbeddingConfig,
   planEmbeddingToggle,
@@ -32,6 +31,32 @@ beforeEach(function () {
   localStorage.clear()
 })
 
+describe('默认开启与旧配置迁移', function () {
+  it('没有落盘配置时 Embedding 默认开启', function () {
+    const config = readEmbeddingConfig()
+    expect(config.enabled).toBe(true)
+    expect(config.version).toBe(EMBEDDING_CONFIG_VERSION)
+  })
+
+  it('旧版未配置过端点的默认关闭迁移为开启', function () {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ enabled: false }))
+    expect(readEmbeddingConfig().enabled).toBe(true)
+  })
+
+  it('已配置端点或探测结果时保留显式关闭', function () {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ enabled: false, endpoint: 'http://embed.local/v1' })
+    )
+    expect(readEmbeddingConfig().enabled).toBe(false)
+  })
+
+  it('未配置端点时不可用，配置后可用', function () {
+    expect(hasUsableEmbeddingEndpoint({ endpoint: '' })).toBe(false)
+    expect(hasUsableEmbeddingEndpoint({ endpoint: 'http://embed.local/v1' })).toBe(true)
+  })
+})
+
 describe('planEmbeddingToggle', function () {
   it('关闭开关：不探测直接落 enabled=false', function () {
     expect(
@@ -39,12 +64,10 @@ describe('planEmbeddingToggle', function () {
     ).toEqual({ kind: 'disable' })
   })
 
-  it('端点为空白：拒绝启用，并给出人话提示', function () {
-    const plan = planEmbeddingToggle({ checked: true, endpoint: '   ', probeBeforeEnable: true })
-    expect(plan.kind).toBe('reject')
-    if (plan.kind === 'reject') {
-      expect(plan.message).toContain('端点')
-    }
+  it('端点为空白：允许开启（自动降级 FTS）', function () {
+    expect(
+      planEmbeddingToggle({ checked: true, endpoint: '   ', probeBeforeEnable: true })
+    ).toEqual({ kind: 'enable' })
   })
 
   it('默认（probeBeforeEnable=true）必须先探测', function () {
@@ -188,15 +211,15 @@ describe('探测结果落盘', function () {
     expect(config.model).toBe('text-embedding-3-small')
   })
 
-  it('失败补丁永远 enabled=false，并记一条可读错误', function () {
+  it('失败补丁只记录可读错误，不改写启用意图', function () {
     const patch = embeddingProbeFailurePatch(new Error('embedding 请求超时（6000ms）'), 1_700_000_000_000)
-    expect(patch.enabled).toBe(false)
+    expect(patch.enabled).toBeUndefined()
     expect(patch.lastProbe).toMatchObject({ ok: false, error: 'embedding 请求超时（6000ms）' })
   })
 
   it('失败补丁对非 Error 值也不抛，转成字符串', function () {
     const patch = embeddingProbeFailurePatch('FetchError: <no response>', 1)
-    expect(patch.enabled).toBe(false)
+    expect(patch.enabled).toBeUndefined()
     expect(patch.lastProbe?.error).toContain('no response')
   })
 
@@ -205,14 +228,14 @@ describe('探测结果落盘', function () {
     expect(patch).toMatchObject({ enabled: true, lastProbe: { at: 42, ok: true, dim: 1536 } })
   })
 
-  it('探测失败写回后读出来仍是未启用（真机点的就是这条路径）', function () {
+  it('探测失败后仍保持启用意图，但记录失败供自动降级', function () {
     patchEmbeddingConfig({ endpoint: 'http://127.0.0.1:9/v1', enabled: true })
     patchEmbeddingConfig(embeddingProbeFailurePatch(new Error('HTTP 500'), Date.now()))
 
     const config = readEmbeddingConfig()
-    expect(config.enabled).toBe(false)
+    expect(config.enabled).toBe(true)
     expect(config.lastProbe?.ok).toBe(false)
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as { enabled?: boolean }
-    expect(stored.enabled).toBe(false)
+    expect(stored.enabled).toBe(true)
   })
 })

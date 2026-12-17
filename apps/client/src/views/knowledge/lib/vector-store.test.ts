@@ -29,6 +29,7 @@ import {
   cancelEmbeddingWork,
   countVectors,
   probeEmbeddingEndpoint,
+  resetEmbeddingAvailability,
   searchVectors,
   upsertPageEmbedding,
   upsertPageEmbeddings
@@ -66,6 +67,7 @@ function stubEmbedding(vector: number[]): void {
 
 beforeEach(function () {
   localStorage.clear()
+  resetEmbeddingAvailability()
   invoke.mockReset()
   vi.spyOn(console, 'warn').mockImplementation(function () {
     /* 失败路径本来就要 warn，静音避免刷屏 */
@@ -122,6 +124,27 @@ describe('vector-store', function () {
     await expect(upsertPageEmbeddings([{ docId: 'wiki/c.md', text: '丙' }])).resolves.toBe(0)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(localStorage.getItem(INDEX_KEY)).toBeNull()
+  })
+
+  it('默认开启但未配置端点时直接降级 FTS，不发请求', async function () {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(searchVectors('丙', 5)).resolves.toEqual([])
+    await expect(upsertPageEmbeddings([{ docId: 'raw/sources/c.md', text: '丙' }])).resolves.toBe(0)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('端点失败后进入冷却，后续搜索不再重复等超时', async function () {
+    useJsonStore()
+    const fetchMock = vi.fn(async function () {
+      throw new Error('FetchError: <no response>')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(searchVectors('甲', 5)).resolves.toEqual([])
+    await expect(searchVectors('乙', 5)).resolves.toEqual([])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('批量写入可被 cancelEmbeddingWork() 中途停掉', async function () {

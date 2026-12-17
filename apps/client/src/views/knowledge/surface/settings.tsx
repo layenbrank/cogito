@@ -23,6 +23,11 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import styles from '@/views/knowledge/surface/settings.module.scss'
 
 import { useSpacesStore } from '@/stores/spaces'
+import { useKnowledgeStore } from '@/stores/knowledge'
+import {
+  readKnowledgeRagEnabled,
+  writeKnowledgeRagEnabled
+} from '@/views/knowledge/lib/retrieval-mode.ts'
 import {
   embeddingProbeFailurePatch,
   embeddingProbeSuccessPatch,
@@ -139,6 +144,7 @@ const OUTPUT_LANGUAGE_OPTIONS = [
 ] as const
 
 type SettingsSectionId =
+  | 'notes'
   | 'llm'
   | 'embedding'
   | 'multimodal'
@@ -155,6 +161,10 @@ const SECTION_GROUPS: readonly {
   label: string
   items: readonly { id: SettingsSectionId; label: string; icon: string }[]
 }[] = [
+  {
+    label: '笔记',
+    items: [{ id: 'notes', label: '显示与检索', icon: 'lucide:notebook-pen' }]
+  },
   {
     label: '模型',
     items: [
@@ -231,6 +241,18 @@ function SettingsPanel(props: { children: ReactNode }) {
 function SettingsTab() {
   const [section, setSection] = useState<SettingsSectionId>(readStoredSection)
   const [embedding, setEmbedding] = useState<EmbeddingConfig>(() => readEmbeddingConfig())
+  const [ragEnabled, setRagEnabled] = useState(function () {
+    return readKnowledgeRagEnabled()
+  })
+  const showAllFolders = useKnowledgeStore(function (state) {
+    return state.showAllFolders
+  })
+  const showFormatToolbar = useKnowledgeStore(function (state) {
+    return state.showFormatToolbar
+  })
+  const toPatchPreferences = useKnowledgeStore(function (state) {
+    return state.toPatchPreferences
+  })
   const [multimodal, setMultimodal] = useState<MultimodalConfig>(() => readMultimodalConfig())
   const [watchConfig, setWatchConfig] = useState<SourceWatchConfig>(() => readSourceWatchConfig())
   const [watchAllBases, setWatchAllBases] = useState(function () {
@@ -265,6 +287,7 @@ function SettingsTab() {
   useEffect(function () {
     const watch = readSourceWatchConfig()
     setEmbedding(readEmbeddingConfig())
+    setRagEnabled(readKnowledgeRagEnabled())
     setMultimodal(readMultimodalConfig())
     setWatchConfig(watch)
     setWatchAllBases(readWatchAllSpaces())
@@ -330,8 +353,8 @@ function SettingsTab() {
   const probeHint = embedding.lastProbe
     ? embedding.lastProbe.ok
       ? `上次探测通过（${embedding.lastProbe.dim ?? '?'} 维）`
-      : `上次探测失败：${embedding.lastProbe.error ?? '未知错误'}`
-    : '启用前会先探测一次端点，避免填错地址就整库 embedding'
+      : `上次探测失败：${embedding.lastProbe.error ?? '未知错误'}（自动降级 FTS，稍后重试）`
+    : '默认开启；未配置端点或探测失败时自动降级到本地 FTS，不阻塞笔记读写'
 
   /**
    * 启用前先探测端点：失败就不落 `enabled=true`。
@@ -349,10 +372,6 @@ function SettingsTab() {
       setEmbedding(patchEmbeddingConfig({ enabled: false }))
       return
     }
-    if (plan.kind === 'reject') {
-      toast.error(plan.message)
-      return
-    }
     if (plan.kind === 'enable') {
       setEmbedding(patchEmbeddingConfig({ enabled: true }))
       return
@@ -363,11 +382,11 @@ function SettingsTab() {
       setEmbedding(patchEmbeddingConfig(embeddingProbeSuccessPatch(probe.dim, Date.now())))
       toast.success(`端点可用（${probe.dim} 维）`)
     } catch (error) {
-      // 探测失败一律不落 enabled=true：端点不可达时开关不生效，只留一条失败记录
+      // 探测失败保留启用意图并记录失败，向量层自动降级到 FTS
       patchEmbeddingConfig(embeddingProbeFailurePatch(error, Date.now()))
       setEmbedding(readEmbeddingConfig())
       const message = error instanceof Error ? error.message : String(error)
-      toast.error(`端点探测失败，未启用：${message}`)
+      toast.error(`端点探测失败，已降级为 FTS：${message}`)
     } finally {
       setProbingEmbedding(false)
     }
@@ -442,8 +461,8 @@ function SettingsTab() {
         aria-label="Wiki 设置分类"
         className={styles.nav}>
         <div className={styles.navTop}>
-          <p className={styles.navTitle}>Wiki 设置</p>
-          <p className={styles.navSubtitle}>按分类调整流水线</p>
+          <p className={styles.navTitle}>设置</p>
+          <p className={styles.navSubtitle}>笔记、检索与知识流水线</p>
         </div>
         <div className={styles.navBody}>
           {SECTION_GROUPS.map(function (group) {
@@ -482,6 +501,53 @@ function SettingsTab() {
       <div className={styles.main}>
         <ScrollArea className={styles.mainScroll}>
           <div className={styles.mainInner}>
+          {section === 'notes' ? (
+            <SettingsPanel>
+              <SectionTitle
+                title="显示与检索"
+                description="笔记默认收在 raw/sources；Wiki 与说明书仍在后台维护，可随时切回完整视图。"
+              />
+              <Row
+                label="显示全部文件夹"
+                hint="关闭时侧栏只显示 raw/sources 笔记区；开启后显示 wiki、说明书等全部目录。">
+                <Switch
+                  checked={showAllFolders}
+                  onCheckedChange={function (checked) {
+                    toPatchPreferences({ showAllFolders: checked })
+                  }}
+                />
+              </Row>
+              <Row
+                label="显示格式栏"
+                hint="默认显示在文档顶部；关掉后仍可用选中文字气泡菜单、slash 与快捷键。">
+                <Switch
+                  checked={showFormatToolbar}
+                  onCheckedChange={function (checked) {
+                    toPatchPreferences({ showFormatToolbar: checked })
+                  }}
+                />
+              </Row>
+              <Row
+                label="知识库检索（RAG）"
+                hint="默认开启：对话自动注入空间说明书并检索本地笔记；关闭后只按当前文档与会话回答。">
+                <Switch
+                  checked={ragEnabled}
+                  onCheckedChange={function (checked) {
+                    setRagEnabled(checked)
+                    writeKnowledgeRagEnabled(checked)
+                  }}
+                />
+              </Row>
+              <Row
+                label="Embedding"
+                hint="默认启用；在「Embedding」分类中可查看端点、探测与重建索引；不可用时自动降级 FTS。">
+                <span className="text-muted-foreground text-xs">
+                  {embedding.enabled ? '已启用（自动降级）' : '已关闭'}
+                </span>
+              </Row>
+            </SettingsPanel>
+          ) : null}
+
           {section === 'llm' ? (
             <SettingsPanel>
               <SectionTitle
@@ -520,7 +586,7 @@ function SettingsTab() {
             <SettingsPanel>
               <SectionTitle
                 title="Embedding"
-                description="可选向量检索，默认关闭。对齐 llm_wiki：OpenAI 兼容 /v1/embeddings。"
+                description="默认启用；端点未配置或不可用时自动降级到本地 FTS（不阻塞笔记读写）。对齐 llm_wiki：OpenAI 兼容 /v1/embeddings。"
               />
               <Row label="启用">
                 <Switch
