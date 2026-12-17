@@ -107,7 +107,7 @@ function LightboxThumbStrip(props: {
   return (
     <div
       ref={stripRef}
-      className="flex h-16 shrink-0 gap-1.5 overflow-x-auto border-t border-border/50 bg-background px-3 py-2">
+      className="flex h-16 shrink-0 gap-1.5 overflow-x-auto border-t border-border/60 bg-muted/40 px-3 py-2">
       {range.start > 0 ? (
         <div
           className="shrink-0"
@@ -125,10 +125,10 @@ function LightboxThumbStrip(props: {
             data-thumb-index={index}
             aria-label={`切换到第 ${index + 1} 项`}
             className={cn(
-              'size-12 shrink-0 overflow-hidden rounded-md border transition-[opacity,border-color,transform] duration-150',
+              'size-12 shrink-0 overflow-hidden rounded-lg bg-muted p-0 outline-1 -outline-offset-1 transition-[opacity,outline-color,transform] duration-150 hover:bg-transparent',
               index === activeIndex
-                ? 'scale-105 border-primary opacity-100 ring-1 ring-primary/40'
-                : 'border-transparent opacity-65 hover:opacity-100'
+                ? 'scale-105 opacity-100 outline-2 outline-primary'
+                : 'opacity-70 outline-border/80 hover:opacity-100 hover:outline-foreground/30'
             )}
             onClick={function () {
               onSelect(index)

@@ -45,11 +45,15 @@ function Chip(props: { active: boolean; label: string; count?: number; onClick: 
       }}
       variant="outline"
       size="sm"
-      className="h-6 min-w-0 gap-1 rounded-full px-2 text-xs font-normal"
+      className={[
+        'h-7 min-w-0 gap-1.5 rounded-full border-border/70 px-2.5 text-xs font-normal text-muted-foreground',
+        'transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground',
+        'aria-pressed:border-primary/35 aria-pressed:bg-primary/10 aria-pressed:text-primary'
+      ].join(' ')}
     >
       {props.label}
       {props.count !== undefined ? (
-        <span className="tabular-nums opacity-70">{props.count}</span>
+        <span className="text-xs tabular-nums opacity-60">{props.count}</span>
       ) : null}
     </Toggle>
   )
@@ -77,9 +81,11 @@ function FilterBar(props: FilterBarProps) {
   const keywordSet = new Set(filter.keywords)
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-background/60 px-3 py-1.5">
-      <span className="mr-1 text-xs text-muted-foreground">
-        {props.visibleCount} / {facets?.total ?? props.visibleCount}
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/70 bg-background px-4 py-2">
+      <span className="mr-1 inline-flex items-baseline gap-1.5 text-xs tabular-nums">
+        <Icon icon="lucide:sliders-horizontal" className="size-3.5 self-center text-muted-foreground" />
+        <span className="font-semibold text-foreground">{props.visibleCount}</span>
+        <span className="text-muted-foreground">/ {facets?.total ?? props.visibleCount}</span>
       </span>
 
       {[5, 4, 3, 2, 1].map(function (value) {
@@ -104,7 +110,7 @@ function FilterBar(props: FilterBarProps) {
         }}
       />
 
-      <span className="mx-1 h-4 w-px bg-border" />
+      <span className="mx-0.5 h-4 w-px shrink-0 bg-border/70" aria-hidden />
 
       {(['red', 'yellow', 'green', 'blue'] as GalleryLabel[]).map(function (label) {
         return (
@@ -120,7 +126,7 @@ function FilterBar(props: FilterBarProps) {
         )
       })}
 
-      <span className="mx-1 h-4 w-px bg-border" />
+      <span className="mx-0.5 h-4 w-px shrink-0 bg-border/70" aria-hidden />
 
       {(['image', 'video'] as GalleryKind[]).map(function (kind) {
         return (
@@ -180,7 +186,7 @@ function FilterBar(props: FilterBarProps) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-6 gap-1 px-1.5 text-xs"
+          className="h-7 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
           onClick={props.onSaveSmart}
         >
           <Icon icon="lucide:bookmark-plus" className="size-3.5" />
@@ -189,7 +195,7 @@ function FilterBar(props: FilterBarProps) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-6 gap-1 px-1.5 text-xs"
+          className="h-7 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
           onClick={props.onReset}
         >
           <Icon icon="lucide:filter-x" className="size-3.5" />

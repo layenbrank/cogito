@@ -48,9 +48,9 @@ function SelectionBar(props: SelectionBarProps) {
   const [pendingAlbum, setPendingAlbum] = useState<string | null>(null)
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-primary/5 px-3 py-1.5">
-      <span className="mr-1 inline-flex items-center gap-1 text-xs font-medium tabular-nums">
-        <Icon icon="lucide:check-check" className="size-3.5 text-primary" />
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-primary/20 bg-primary/[0.06] px-4 py-2">
+      <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary/10 px-2.5 text-xs font-medium tabular-nums text-primary">
+        <Icon icon="lucide:check-check" className="size-3.5" />
         已选 {props.count}
       </span>
 
@@ -62,7 +62,7 @@ function SelectionBar(props: SelectionBarProps) {
               key={value}
               variant="ghost"
               size="icon"
-              className="size-6 text-muted-foreground/50 hover:text-amber-500"
+              className="size-7 rounded-lg text-muted-foreground/50 hover:text-amber-500"
               title={`${value}★`}
               aria-label={`${value} 星`}
               onClick={function () {
@@ -76,7 +76,7 @@ function SelectionBar(props: SelectionBarProps) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-6 px-1.5 text-[11px]"
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
           onClick={function () {
             props.onRate(0)
           }}
@@ -85,10 +85,10 @@ function SelectionBar(props: SelectionBarProps) {
         </Button>
       </div>
 
-      <span className="h-4 w-px bg-border" />
+      <span className="h-4 w-px bg-border/80" aria-hidden />
 
       {/* 色彩标签 */}
-      <div className="flex items-center gap-1" role="group" aria-label="设置颜色标签">
+      <div className="flex items-center gap-1.5" role="group" aria-label="设置颜色标签">
         {LABELS.map(function (label) {
           return (
             <Button
@@ -97,7 +97,7 @@ function SelectionBar(props: SelectionBarProps) {
               size="icon"
               title={label.text}
               aria-label={label.text}
-              className="size-4 rounded-full p-0 ring-1 ring-border/70 hover:ring-ring"
+              className="size-5 rounded-full p-0 ring-1 ring-black/10 transition-transform hover:scale-110 hover:ring-2 hover:ring-ring"
               style={{ backgroundColor: LABEL_COLORS[label.value] }}
               onClick={function () {
                 props.onLabel(label.value)
@@ -107,12 +107,12 @@ function SelectionBar(props: SelectionBarProps) {
         })}
       </div>
 
-      <span className="h-4 w-px bg-border" />
+      <span className="h-4 w-px bg-border/80" aria-hidden />
 
       <Button
         variant="ghost"
         size="sm"
-        className="h-6 gap-1 px-1.5 text-xs"
+        className="h-7 gap-1.5 px-2 text-xs"
         title="标记为已拒绝（X）"
         onClick={props.onReject}
       >
@@ -129,7 +129,7 @@ function SelectionBar(props: SelectionBarProps) {
           setPendingAlbum(null)
         }}
       >
-        <SelectTrigger className="h-6 w-28 text-xs" aria-label="加入相簿">
+        <SelectTrigger className="w-32" aria-label="加入相簿">
           <span className="truncate text-muted-foreground">加入相簿…</span>
         </SelectTrigger>
         <SelectContent>
@@ -149,7 +149,12 @@ function SelectionBar(props: SelectionBarProps) {
         </SelectContent>
       </Select>
 
-      <Button variant="ghost" size="sm" className="h-6 gap-1 px-1.5 text-xs" onClick={props.onRename}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 gap-1.5 px-2 text-xs"
+        onClick={props.onRename}
+      >
         <Icon icon="lucide:text-cursor-input" className="size-3.5" />
         重命名
       </Button>
@@ -158,7 +163,7 @@ function SelectionBar(props: SelectionBarProps) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-6 gap-1 px-1.5 text-xs"
+          className="h-7 gap-1.5 px-2 text-xs"
           onClick={props.onDetachFromAlbum}
         >
           <Icon icon="lucide:folder-minus" className="size-3.5" />
@@ -169,7 +174,7 @@ function SelectionBar(props: SelectionBarProps) {
       <Button
         variant="ghost"
         size="sm"
-        className="h-6 gap-1 px-1.5 text-xs text-destructive hover:text-destructive"
+        className="h-7 gap-1.5 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
         onClick={props.onTrash}
       >
         <Icon icon="lucide:trash-2" className="size-3.5" />
@@ -180,13 +185,18 @@ function SelectionBar(props: SelectionBarProps) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-6 px-1.5 text-xs"
+          className="h-7 px-2 text-xs"
           title="全选当前视图（Ctrl/⌘ + A）"
           onClick={props.onSelectAll}
         >
           全选
         </Button>
-        <Button variant="secondary" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={props.onClear}>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="h-7 gap-1 px-2.5 text-xs"
+          onClick={props.onClear}
+        >
           <Icon icon="lucide:x" className="size-3.5" />
           完成
         </Button>

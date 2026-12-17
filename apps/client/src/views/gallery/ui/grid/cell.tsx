@@ -55,11 +55,16 @@ function GalleryCellBase(props: GalleryCellProps) {
       aria-selected={props.isSelected}
       data-gallery-cell={row.id}
       className={[
-        'group relative block size-full overflow-hidden rounded-md p-0 hover:bg-transparent',
-        'bg-muted/40 ring-1 ring-transparent transition-shadow',
+        'group relative block size-full overflow-hidden rounded-lg p-0 hover:bg-transparent',
+        'bg-muted/50 shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_10%,transparent),0_0_0_1px_color-mix(in_oklab,var(--border)_60%,transparent)]',
+        'transition-[box-shadow,transform] duration-200 ease-out active:scale-[0.99]',
+        'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
         'hover:ring-1 hover:ring-border',
-        props.isSelected ? 'ring-2 ring-primary hover:ring-2 hover:ring-primary' : '',
-        props.isActive ? 'ring-2 ring-ring' : ''
+        props.isSelected
+          ? 'ring-2 ring-primary ring-offset-1 ring-offset-background hover:ring-2 hover:ring-primary'
+          : props.isActive
+            ? 'ring-2 ring-ring'
+            : ''
       ].join(' ')}
       onClick={function (event) {
         props.onActivate(row, { additive: event.metaKey || event.ctrlKey, range: event.shiftKey })
@@ -69,7 +74,7 @@ function GalleryCellBase(props: GalleryCellProps) {
       }}
     >
       {/* 兜底图标：媒体还没加载出来 / 解码失败时，至少能看出格子里是什么，而不是一块空灰 */}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground/60">
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground/50">
         <Icon
           icon={isVideo ? 'lucide:film' : 'lucide:image-off'}
           className="size-6"
@@ -83,7 +88,7 @@ function GalleryCellBase(props: GalleryCellProps) {
           playsInline
           preload="metadata"
           aria-hidden
-          className="relative size-full object-cover"
+          className="relative size-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
           onError={function () {
             updateFrameBroken(true)
           }}
@@ -94,7 +99,7 @@ function GalleryCellBase(props: GalleryCellProps) {
           alt=""
           loading="lazy"
           decoding="async"
-          className="relative size-full object-cover"
+          className="relative size-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
           onError={function () {
             setFailedSrc(thumb)
           }}
@@ -102,39 +107,40 @@ function GalleryCellBase(props: GalleryCellProps) {
       ) : null}
 
       {/* 顶部：勾选圈 / 星级 / 组标记 / 颜色 */}
-      <div className="pointer-events-none absolute inset-x-1 top-1 flex items-start justify-between gap-1">
-        <div className="flex items-center gap-1">
+      <div className="pointer-events-none absolute inset-x-1.5 top-1.5 flex items-start justify-between gap-1.5">
+        <div className="flex items-center gap-1.5">
           {props.isSelecting ? (
             <span
               className={[
-                'flex size-3.5 items-center justify-center rounded-full border transition-opacity',
-                'border-white/80 bg-black/35',
-                props.isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                'flex size-5 items-center justify-center rounded-full border shadow-sm backdrop-blur-sm transition-all',
+                props.isSelected
+                  ? 'border-primary bg-primary text-primary-foreground opacity-100'
+                  : 'border-white/85 bg-black/40 text-white opacity-0 group-hover:opacity-100'
               ].join(' ')}
             >
-              {props.isSelected ? <Icon icon="lucide:check" className="size-2.5 text-white" /> : null}
+              {props.isSelected ? <Icon icon="lucide:check" className="size-3" /> : null}
             </span>
           ) : null}
           {row.rating > 0 ? (
-            <span className="rounded bg-black/55 px-1 text-[10px] leading-4 text-white">
+            <span className="flex h-5 items-center rounded-md bg-black/55 px-1.5 text-xs leading-none text-white backdrop-blur-sm">
               {'★'.repeat(Math.min(row.rating, 5))}
             </span>
           ) : null}
           {row.stackID ? (
-            <span className="rounded bg-black/55 px-1 text-[10px] leading-4 text-white">
-              <Icon icon="lucide:layers" className="inline size-3" />
+            <span className="flex size-5 items-center justify-center rounded-md bg-black/55 text-white backdrop-blur-sm">
+              <Icon icon="lucide:layers" className="size-3" />
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           {row.flag === 'rejected' ? (
-            <span className="rounded bg-destructive px-1 text-[10px] leading-4 text-white">
-              <Icon icon="lucide:ban" className="inline size-3" />
+            <span className="flex h-5 items-center justify-center rounded-md bg-destructive/90 px-1.5 text-destructive-foreground backdrop-blur-sm">
+              <Icon icon="lucide:ban" className="size-3" />
             </span>
           ) : null}
           {row.label ? (
             <span
-              className="size-2.5 rounded-full ring-1 ring-white/70"
+              className="size-3 rounded-full shadow-sm ring-2 ring-white/80"
               style={{ backgroundColor: LABEL_COLORS[row.label] ?? '#888' }}
             />
           ) : null}
@@ -142,17 +148,17 @@ function GalleryCellBase(props: GalleryCellProps) {
       </div>
 
       {/* 底部：时长 / 位置失效 */}
-      <div className="pointer-events-none absolute inset-x-1 bottom-1 flex items-end justify-between gap-1">
+      <div className="pointer-events-none absolute inset-x-1.5 bottom-1.5 flex items-end justify-between gap-1.5">
         <div>
           {row.missing ? (
-            <span className="rounded bg-amber-600/85 px-1 text-[10px] leading-4 text-white">
+            <span className="flex h-5 items-center rounded-md bg-amber-600/90 px-1.5 text-xs leading-none text-white backdrop-blur-sm">
               位置失效
             </span>
           ) : null}
         </div>
         <div>
           {duration ? (
-            <span className="rounded bg-black/55 px-1 text-[10px] leading-4 tabular-nums text-white">
+            <span className="flex h-5 items-center rounded-md bg-black/60 px-1.5 text-xs leading-none tabular-nums text-white backdrop-blur-sm">
               {duration}
             </span>
           ) : null}

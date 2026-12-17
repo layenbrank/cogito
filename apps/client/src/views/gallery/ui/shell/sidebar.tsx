@@ -1,5 +1,6 @@
 import { Button } from '@cogito/design/components/button'
 import { Input } from '@cogito/design/components/input'
+import { Kbd } from '@cogito/design/components/kbd'
 import { Icon } from '@iconify/react'
 import { useState, type ReactNode } from 'react'
 
@@ -37,7 +38,7 @@ interface SidebarProps {
 function Section(props: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <div className="px-2 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground/70">
+      <div className="px-2.5 pb-1 pt-4 text-xs font-medium tracking-wide text-muted-foreground/80">
         {props.title}
       </div>
       {props.children}
@@ -54,20 +55,33 @@ function Row(props: {
   onRemove?: () => void
 }) {
   return (
-    <div className="group flex items-center gap-1">
+    <div className="group flex items-center gap-0.5">
       <Button
         variant="ghost"
         size="sm"
         className={[
-          'h-7 min-w-0 flex-1 justify-start gap-2 px-2 text-sm font-normal',
-          props.active ? 'bg-accent text-accent-foreground hover:bg-accent' : ''
+          'h-8 min-w-0 flex-1 justify-start gap-2 rounded-lg px-2.5 text-sm font-normal',
+          props.active
+            ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground hover:bg-sidebar-accent'
+            : 'text-foreground/80 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground'
         ].join(' ')}
         onClick={props.onClick}
       >
-        <Icon icon={props.icon} className="size-4 shrink-0 opacity-70" />
+        <Icon
+          icon={props.icon}
+          className={[
+            'size-4 shrink-0',
+            props.active ? 'text-primary opacity-100' : 'opacity-65'
+          ].join(' ')}
+        />
         <span className="truncate">{props.label}</span>
         {props.count !== undefined ? (
-          <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
+          <span
+            className={[
+              'ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-xs leading-none tabular-nums',
+              props.active ? 'bg-primary/15 text-primary' : 'bg-muted/70 text-muted-foreground'
+            ].join(' ')}
+          >
             {props.count}
           </span>
         ) : null}
@@ -75,9 +89,9 @@ function Row(props: {
       {props.onRemove ? (
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           title="删除相簿（照片不会被删除）"
-          className="size-6 opacity-0 transition-opacity group-hover:opacity-70 hover:opacity-100"
+          className="shrink-0 rounded-lg text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
           onClick={props.onRemove}
         >
           <Icon icon="lucide:x" className="size-3.5" />
@@ -103,13 +117,16 @@ function Sidebar(props: SidebarProps) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between px-2 pt-2">
-        <span className="text-sm font-semibold">图库</span>
-        <span className="text-[11px] text-muted-foreground">{props.searchHint} 搜索</span>
+    <div className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-sidebar-border/70 px-3">
+        <span className="text-sm font-semibold tracking-tight">图库</span>
+        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          搜索
+          <Kbd>{props.searchHint}</Kbd>
+        </span>
       </div>
 
-      <div className="mt-1 min-h-0 flex-1 overflow-y-auto pb-4">
+      <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         <Section title="浏览">
           {VIEWS.filter(function (view) {
             return view.group === 'library'
@@ -163,7 +180,7 @@ function Sidebar(props: SidebarProps) {
             )
           })}
           {props.smartAlbums.length === 0 ? (
-            <p className="px-2 py-1 text-[11px] leading-relaxed text-muted-foreground/70">
+            <p className="px-2.5 py-1 text-xs leading-relaxed text-muted-foreground/80">
               在筛选条里点「保存为智能相簿」即可存下当前筛选
             </p>
           ) : null}
@@ -187,11 +204,11 @@ function Sidebar(props: SidebarProps) {
               />
             )
           })}
-          <div className="mt-1 flex items-center gap-1 px-1">
+          <div className="mt-1.5 flex items-center gap-1">
             <Input
               value={draft}
               placeholder="新建相簿"
-              className="h-7 text-xs"
+              className="h-8 rounded-lg bg-background/70 text-xs"
               onChange={function (event) {
                 setDraft(event.target.value)
               }}
@@ -199,7 +216,13 @@ function Sidebar(props: SidebarProps) {
                 if (event.key === 'Enter') submitAlbum()
               }}
             />
-            <Button size="icon" variant="ghost" className="size-7" onClick={submitAlbum} title="新建相簿">
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-8 shrink-0 rounded-lg"
+              onClick={submitAlbum}
+              title="新建相簿"
+            >
               <Icon icon="lucide:plus" className="size-4" />
             </Button>
           </div>

@@ -26,7 +26,7 @@ function StatusBar(props: StatusBarProps) {
       : 0
 
   return (
-    <div className="relative flex items-center gap-3 border-t border-border px-3 py-1 text-[11px] text-muted-foreground">
+    <div className="relative flex h-8 shrink-0 items-center gap-3 border-t border-border/70 bg-background/60 px-4 text-xs text-muted-foreground">
       {progress ? (
         <div
           className="absolute inset-x-0 top-0 h-0.5 bg-muted"
@@ -48,7 +48,9 @@ function StatusBar(props: StatusBarProps) {
         <span className="tabular-nums">筛后 {props.visible.toLocaleString('zh-CN')}</span>
       ) : null}
       {props.selected > 0 ? (
-        <span className="tabular-nums text-foreground">已选 {props.selected}</span>
+        <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 font-medium tabular-nums text-primary">
+          已选 {props.selected}
+        </span>
       ) : null}
       <span className="tabular-nums">待筛 {props.unrated}</span>
       {props.probed < props.total ? (

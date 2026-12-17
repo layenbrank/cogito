@@ -15,11 +15,11 @@ import { GalleryCell } from '@/views/gallery/ui/grid/cell'
  * 而且分组头作为普通虚拟项渲染（**不做 sticky**）就不会和绝对定位打架 ——
  * 顶部另用一个浮动日期胶囊承担「我在哪一天」的锚点。
  */
-const GAP = 4
-const HEADER_HEIGHT = 34
+const GAP = 8
+const HEADER_HEIGHT = 38
 const OVERSCAN_ROWS = 4
-/** 滚动容器的上内边距（`pt-8`）；块坐标是内层容器的，换算时需要它 */
-const PAD_TOP = 32
+/** 滚动容器的上内边距（`pt-6`）；块坐标是内层容器的，换算时需要它 */
+const PAD_TOP = 24
 /** 刻度条最多画多少个 ——— 再多就挤成一条实线 */
 const MAX_SCRUBBED_MARKS = 40
 
@@ -29,6 +29,7 @@ interface GridBlock {
   top: number
   height: number
   label?: string
+  count?: number
   rows?: GalleryRow[]
 }
 
@@ -62,7 +63,8 @@ function buildBlocks(
       kind: 'header',
       top,
       height: HEADER_HEIGHT,
-      label: section.label
+      label: section.label,
+      count: section.rows.length
     })
     top += HEADER_HEIGHT
     for (let index = 0; index < section.rows.length; index += columns) {
@@ -105,16 +107,16 @@ function findFirstVisible(blocks: GridBlock[], offset: number): number {
 function GridSkeleton(props: { columns: number }) {
   const cells = Math.max(props.columns * 4, 16)
   return (
-    <div className="h-full overflow-hidden px-3 pb-6 pt-8" aria-busy aria-label="正在载入图库">
+    <div className="h-full overflow-hidden px-4 pb-8 pt-6" aria-busy aria-label="正在载入图库">
       <div
-        className="grid animate-pulse gap-1"
-        style={{ gridTemplateColumns: `repeat(${props.columns}, minmax(0, 1fr))` }}
+        className="grid animate-pulse"
+        style={{ gridTemplateColumns: `repeat(${props.columns}, minmax(0, 1fr))`, gap: GAP }}
       >
         {Array.from({ length: cells }, function (_, index) {
           return (
             <div
               key={index}
-              className="aspect-square rounded-md bg-muted/60"
+              className="aspect-square rounded-lg bg-muted/60"
             />
           )
         })}
@@ -220,8 +222,8 @@ function VirtualGrid(props: VirtualGridProps) {
   return (
     <div className="relative min-h-0 flex-1">
       {floatingLabel ? (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center pt-1">
-          <span className="rounded-full bg-background/85 px-2.5 py-0.5 text-xs font-medium text-muted-foreground shadow-sm ring-1 ring-border backdrop-blur">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center pt-1.5">
+          <span className="rounded-full border border-border/70 bg-background/80 px-3 py-1 text-xs font-medium text-foreground/80 shadow-sm backdrop-blur-md">
             {floatingLabel}
           </span>
         </div>
@@ -231,12 +233,12 @@ function VirtualGrid(props: VirtualGridProps) {
         <GridSkeleton columns={props.columns} />
       ) : isEmpty ? (
         <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-          <div className="flex size-11 items-center justify-center rounded-full bg-muted/60">
+          <div className="flex size-12 items-center justify-center rounded-2xl bg-muted/50 ring-1 ring-border/70">
             <Icon icon="lucide:images" className="size-5 text-muted-foreground" />
           </div>
           <p className="max-w-xs text-sm text-muted-foreground">{props.emptyHint}</p>
           {props.emptyAction ? (
-            <div className="flex items-center gap-1.5">{props.emptyAction}</div>
+            <div className="mt-1 flex items-center gap-2">{props.emptyAction}</div>
           ) : null}
         </div>
       ) : (
@@ -246,7 +248,7 @@ function VirtualGrid(props: VirtualGridProps) {
             role="listbox"
             aria-multiselectable
             aria-label="图库"
-            className="h-full overflow-y-auto overflow-x-hidden px-3 pb-6 pt-8"
+            className="h-full overflow-y-auto overflow-x-hidden px-4 pb-8 pt-6"
             onScroll={function (event) {
               setScrollTop(event.currentTarget.scrollTop)
             }}
@@ -258,10 +260,16 @@ function VirtualGrid(props: VirtualGridProps) {
                     <div
                       key={block.key}
                       data-gallery-section={block.key.slice(2)}
-                      className="flex items-center text-xs font-medium text-muted-foreground"
+                      className="flex items-center gap-2 pr-6 text-sm font-semibold tracking-tight text-foreground/90"
                       style={{ position: 'absolute', top: block.top, left: 0, right: 0, height: block.height }}
                     >
-                      {block.label}
+                      <span className="truncate">{block.label}</span>
+                      {block.count !== undefined ? (
+                        <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
+                          {block.count}
+                        </span>
+                      ) : null}
+                      <span className="h-px min-w-4 flex-1 bg-border/60" aria-hidden />
                     </div>
                   )
                 }
@@ -301,11 +309,16 @@ function VirtualGrid(props: VirtualGridProps) {
 
           {scrubMarks.length > 0 ? (
             <div
-              className="absolute inset-y-8 right-0.5 z-10 w-3"
+              className="absolute inset-y-7 right-4 z-10 w-4"
               role="group"
               aria-label="时间刻度"
             >
+              <div
+                className="pointer-events-none absolute inset-y-0 right-1/2 w-px translate-x-1/2 rounded-full bg-border/70"
+                aria-hidden
+              />
               {scrubMarks.map(function (mark) {
+                const isActive = mark.key === activeKey
                 return (
                   <Button
                     key={mark.key}
@@ -313,17 +326,22 @@ function VirtualGrid(props: VirtualGridProps) {
                     size="icon"
                     title={mark.label}
                     aria-label={`跳到 ${mark.label}`}
-                    data-active={mark.key === activeKey}
-                    className={[
-                      'absolute right-0 h-0.5 w-2.5 min-w-0 -translate-y-1/2 rounded-full p-0',
-                      'hover:w-3 hover:bg-primary focus-visible:w-3',
-                      mark.key === activeKey ? 'w-3 bg-primary' : 'bg-border'
-                    ].join(' ')}
+                    data-active={isActive}
+                    className="absolute right-0 size-4 min-w-0 -translate-y-1/2 rounded-full p-0 hover:bg-transparent"
                     style={{ top: `${total > 0 ? (mark.top / total) * 100 : 0}%` }}
                     onClick={function () {
                       jumpTo(mark.top)
                     }}
-                  />
+                  >
+                    <span
+                      className={[
+                        'block rounded-full transition-all duration-150',
+                        isActive
+                          ? 'size-2.5 bg-primary shadow-[0_0_0_2px_color-mix(in_oklab,var(--background)_85%,transparent)]'
+                          : 'size-1.5 bg-muted-foreground/45 group-hover/button:size-2 group-hover/button:bg-foreground/70'
+                      ].join(' ')}
+                    />
+                  </Button>
                 )
               })}
             </div>

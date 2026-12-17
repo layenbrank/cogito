@@ -1,5 +1,6 @@
 import { Button } from '@cogito/design/components/button'
 import { Input } from '@cogito/design/components/input'
+import { Kbd } from '@cogito/design/components/kbd'
 import {
   Select,
   SelectContent,
@@ -772,26 +773,43 @@ function GalleryPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-1.5 border-b border-border px-3 py-1.5">
-        <div className="relative w-56">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 bg-background px-4 py-2">
+        <div className="relative w-64">
           <Icon
             icon="lucide:search"
-            className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
           />
           <Input
             ref={searchRef}
             value={view.query}
             placeholder="搜索文件名 / 拼音 / 关键词"
-            className="h-7 pl-7 text-xs"
+            className="h-8 rounded-lg border-transparent bg-muted/40 pl-8 pr-14 text-xs focus-visible:bg-background"
             onChange={function (event) {
               view.toSetQuery(event.target.value)
             }}
           />
+          <Kbd className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2">
+            {SEARCH_HINT}
+          </Kbd>
         </div>
+
+        <Button
+          size="icon"
+          variant={view.isSidebarOpen ? 'secondary' : 'ghost'}
+          className="size-8 rounded-lg"
+          title="侧栏"
+          aria-pressed={view.isSidebarOpen}
+          onClick={function () {
+            view.toToggleSidebar()
+          }}
+        >
+          <Icon icon="lucide:panel-left" className="size-4" />
+        </Button>
 
         <Button
           size="sm"
           variant={isSelectionMode ? 'secondary' : 'ghost'}
+          className="h-8 gap-1.5 rounded-lg px-2.5 text-xs"
           title="多选（Enter 切换，Esc 退出）"
           onClick={function () {
             useSelectionStore.getState().toToggleMode()
@@ -805,7 +823,7 @@ function GalleryPage() {
             : '选择'}
         </Button>
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Select
             size="sm"
             value={view.sortKey}
@@ -814,7 +832,7 @@ function GalleryPage() {
               if (typeof value === 'string') view.toSetSort(value)
             }}
           >
-            <SelectTrigger className="w-28" aria-label="排序">
+            <SelectTrigger className="w-30" aria-label="排序">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -835,7 +853,7 @@ function GalleryPage() {
               if (value === 'month' || value === 'day') view.toSetSection(value)
             }}
           >
-            <SelectTrigger className="w-24" aria-label="分组粒度">
+            <SelectTrigger className="w-22" aria-label="分组粒度">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -849,11 +867,13 @@ function GalleryPage() {
             </SelectContent>
           </Select>
 
-          <div className="flex items-center gap-0.5">
+          <span className="mx-0.5 h-5 w-px bg-border/70" aria-hidden />
+
+          <div className="flex h-8 items-center rounded-lg border border-border/60 bg-muted/30 px-0.5">
             <Button
               size="icon"
               variant="ghost"
-              className="size-7"
+              className="size-7 rounded-md"
               disabled={view.columnCount <= MIN_COLUMNS}
               onClick={function () {
                 view.toSetColumns(view.columnCount - 1)
@@ -862,13 +882,13 @@ function GalleryPage() {
             >
               <Icon icon="lucide:minus" className="size-3.5" />
             </Button>
-            <span className="w-4 text-center text-xs tabular-nums text-muted-foreground">
+            <span className="w-5 text-center text-xs font-medium tabular-nums text-foreground/80">
               {view.columnCount}
             </span>
             <Button
               size="icon"
               variant="ghost"
-              className="size-7"
+              className="size-7 rounded-md"
               disabled={view.columnCount >= MAX_COLUMNS}
               onClick={function () {
                 view.toSetColumns(view.columnCount + 1)
@@ -879,72 +899,92 @@ function GalleryPage() {
             </Button>
           </div>
 
-          <Button
-            size="sm"
-            variant={view.isStackFolded ? 'secondary' : 'ghost'}
-            onClick={function () {
-              view.toToggleStacks()
-            }}
-            title="RAW+JPEG / Live Photo 折叠成组"
-          >
-            <Icon icon="lucide:layers" className="size-3.5" />
-          </Button>
-          <Button
-            size="sm"
-            variant={view.isInspectorOpen ? 'secondary' : 'ghost'}
-            onClick={function () {
-              view.toToggleInspector()
-            }}
-            title="检查器"
-          >
-            <Icon icon="lucide:panel-right" className="size-3.5" />
-          </Button>
+          <div className="flex h-8 items-center gap-0.5 rounded-lg border border-border/60 bg-muted/30 px-0.5">
+            <Button
+              size="icon"
+              variant={view.isStackFolded ? 'secondary' : 'ghost'}
+              className="size-7 rounded-md"
+              onClick={function () {
+                view.toToggleStacks()
+              }}
+              title="RAW+JPEG / Live Photo 折叠成组"
+            >
+              <Icon icon="lucide:layers" className="size-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant={view.isInspectorOpen ? 'secondary' : 'ghost'}
+              className="size-7 rounded-md"
+              onClick={function () {
+                view.toToggleInspector()
+              }}
+              title="检查器"
+            >
+              <Icon icon="lucide:panel-right" className="size-4" />
+            </Button>
+          </div>
+
+          <span className="mx-0.5 h-5 w-px bg-border/70" aria-hidden />
+
           <Button
             size="icon"
             variant="ghost"
-            className="size-7"
+            className="size-8 rounded-lg text-muted-foreground hover:text-foreground"
             onClick={runDedupe}
             title="扫描重复（内容哈希）"
           >
-            <Icon icon="lucide:copy-check" className="size-3.5" />
+            <Icon icon="lucide:copy-check" className="size-4" />
           </Button>
           <Button
             size="icon"
             variant="ghost"
-            className="size-7"
+            className="size-8 rounded-lg text-muted-foreground hover:text-foreground"
             onClick={runPhash}
             title="计算相似指纹（aHash）"
           >
-            <Icon icon="lucide:fingerprint" className="size-3.5" />
+            <Icon icon="lucide:fingerprint" className="size-4" />
           </Button>
           <Button
             size="icon"
             variant="ghost"
-            className="size-7"
+            className="size-8 rounded-lg text-muted-foreground hover:text-foreground"
             onClick={runRescan}
             title="重扫位置（标记失效 / 恢复）"
           >
-            <Icon icon="lucide:refresh-ccw" className="size-3.5" />
+            <Icon icon="lucide:refresh-ccw" className="size-4" />
           </Button>
           {selectedIDs.size > 0 ? (
-            <Button size="sm" variant="outline" onClick={function () { setIsRenameOpen(true) }}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 rounded-lg text-xs"
+              onClick={function () {
+                setIsRenameOpen(true)
+              }}
+            >
               <Icon icon="lucide:text-cursor-input" className="size-3.5" />
               重命名
             </Button>
           ) : null}
-          <Button size="sm" onClick={onImport} disabled={isImporting} title="导入文件夹（递归收集）">
+          <Button
+            size="sm"
+            className="h-8 gap-1.5 rounded-lg px-3 text-xs"
+            onClick={onImport}
+            disabled={isImporting}
+            title="导入文件夹（递归收集）"
+          >
             <Icon icon="lucide:folder-up" className="size-3.5" />
             导入
           </Button>
           <Button
             size="icon"
             variant="ghost"
-            className="size-7"
+            className="size-8 rounded-lg text-muted-foreground hover:text-foreground"
             onClick={onImportFiles}
             disabled={isImporting}
             title="导入文件"
           >
-            <Icon icon="lucide:file-plus-2" className="size-3.5" />
+            <Icon icon="lucide:file-plus-2" className="size-4" />
           </Button>
         </div>
       </div>
@@ -958,7 +998,6 @@ function GalleryPage() {
               min="14%"
               max="30%"
               collapsible
-              className="border-r border-border"
             >
               <Sidebar
                 activeViewID={view.viewID}
@@ -1110,7 +1149,6 @@ function GalleryPage() {
               min="18%"
               max="38%"
               collapsible
-              className="border-l border-border"
             >
               <Inspector
                 row={activeRow}
