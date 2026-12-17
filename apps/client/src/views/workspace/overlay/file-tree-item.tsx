@@ -12,7 +12,11 @@ interface FileTreeItemProps {
   depth?: number
   activeKey?: string | null
   expandedKeys?: Set<string>
+  /** 当前选中的目录（新建笔记落点） */
+  selectedDirKey?: string | null
   emptyHint?: string
+  rowActions?: boolean
+  onQuickCreate?: (treeKey: string) => void
   /** 行上挂 `data-aside-path` / `data-aside-kind`（右栏文件树接右键菜单用） */
   emitAsidePath?: boolean
   onFetch: (node: FileTreeNode, options?: { force?: boolean; append?: boolean }) => Promise<void>
@@ -48,6 +52,7 @@ function FileTreeItemComponent(props: FileTreeItemProps) {
         depth={depth}
         isActive={isActive}
         treeKey={node.key}
+        rowActions={props.rowActions}
         emitAsidePath={props.emitAsidePath}
         onSelect={function () {
           props.onSelect(node)
@@ -66,7 +71,10 @@ function FileTreeItemComponent(props: FileTreeItemProps) {
       onUncontrolledOpen={setUncontrolledOpen}
       activeKey={props.activeKey}
       expandedKeys={props.expandedKeys}
+      selectedDirKey={props.selectedDirKey}
       emptyHint={props.emptyHint}
+      rowActions={props.rowActions}
+      onQuickCreate={props.onQuickCreate}
       emitAsidePath={props.emitAsidePath}
       onFetch={props.onFetch}
       onSelect={props.onSelect}
@@ -88,10 +96,15 @@ function isFileTreeItemEqual(prev: FileTreeItemProps, next: FileTreeItemProps): 
   const willExpanded = next.expandedKeys ? next.expandedKeys.has(next.node.key) : undefined
   if (wasExpanded !== willExpanded) return false
   if (prev.emptyHint !== next.emptyHint) return false
+  if (prev.rowActions !== next.rowActions) return false
+  if (prev.onQuickCreate !== next.onQuickCreate) return false
   if (prev.emitAsidePath !== next.emitAsidePath) return false
   if (prev.onFetch !== next.onFetch) return false
   if (prev.onSelect !== next.onSelect) return false
   if (prev.onExpandChange !== next.onExpandChange) return false
+  const wasSelected = prev.selectedDirKey === prev.node.key
+  const willSelected = next.selectedDirKey === next.node.key
+  if (wasSelected !== willSelected) return false
   const wasActive = isSameTreeKey(prev.activeKey, prev.node.key)
   const willActive = isSameTreeKey(next.activeKey, next.node.key)
   if (wasActive !== willActive) return false

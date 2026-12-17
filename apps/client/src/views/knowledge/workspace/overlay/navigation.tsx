@@ -5,7 +5,7 @@ import { useSpacesStore } from '@/stores/spaces'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import { findFileName, isSamePath } from '@/views/knowledge/lib/path.ts'
 import { t } from '@/views/knowledge/locale.ts'
-import { DeleteConfirmDialog, NameDialog } from '@/views/knowledge/workspace/overlay/navigation-dialogs.tsx'
+import { DeleteConfirmDialog } from '@/views/knowledge/workspace/overlay/navigation-dialogs.tsx'
 import { NavigationEmpty } from '@/views/knowledge/workspace/overlay/navigation-empty.tsx'
 import { NavigationPanel } from '@/views/knowledge/workspace/overlay/navigation-panel.tsx'
 import { useNavigationMutations } from '@/views/knowledge/workspace/overlay/use-navigation-mutations.tsx'
@@ -41,10 +41,16 @@ function Navigation(props: NavigationProps) {
   const activeSpaceID = useSpacesStore(function (state) {
     return state.activeSpaceID
   })
+  const showAllFolders = useKnowledgeStore(function (state) {
+    return state.showAllFolders
+  })
 
   const activeSpace = spaces.find(function (space) {
     return space.id === activeSpaceID
   })
+  const isActiveSpaceRoot = Boolean(
+    rootDir && activeSpace && isSamePath(rootDir, activeSpace.rootPath)
+  )
   const rootTitle =
     rootDir && activeSpace && isSamePath(rootDir, activeSpace.rootPath)
       ? activeSpace.name
@@ -58,11 +64,18 @@ function Navigation(props: NavigationProps) {
     treeRevision,
     rootTitle,
     fileQuery,
+    // 来源工具页把根直接设在 raw/sources；用户打开的外部文件夹也不做 source 过滤
+    showAllFolders:
+      showAllFolders ||
+      !isActiveSpaceRoot ||
+      Boolean(props.rootOverride),
     onOpenPath: props.onOpenPath
   })
   const mutations = useNavigationMutations(props.onOpenPath, {
     rootOverride: props.rootOverride,
-    onDeleteAbsolute: props.onDeleteAbsolute
+    onDeleteAbsolute: props.onDeleteAbsolute,
+    isSpaceRoot: Boolean(activeSpace && isActiveSpaceRoot && !props.rootOverride),
+    isNoteScoped: Boolean(activeSpace && isActiveSpaceRoot && !props.rootOverride && !showAllFolders)
   })
 
   if (!rootDir) {
@@ -87,41 +100,6 @@ function Navigation(props: NavigationProps) {
         }}
       />
 
-      <NameDialog
-        title={t('RENAME')}
-        name={mutations.renameTarget?.name ?? null}
-        onChange={function (name) {
-          mutations.setRenameTarget(function (prev) {
-            if (!prev) return prev
-            return { ...prev, name }
-          })
-        }}
-        onCancel={function () {
-          mutations.setRenameTarget(null)
-        }}
-        onConfirm={function () {
-          void mutations.onConfirmRename(tree.clearAbsolutePathCache)
-        }}
-      />
-
-      <NameDialog
-        title={
-          mutations.newTarget?.kind === 'folder' ? t('NEW_FOLDER') : t('NEW_FILE')
-        }
-        name={mutations.newTarget?.name ?? null}
-        onChange={function (name) {
-          mutations.setNewTarget(function (prev) {
-            if (!prev) return prev
-            return { ...prev, name }
-          })
-        }}
-        onCancel={function () {
-          mutations.setNewTarget(null)
-        }}
-        onConfirm={function () {
-          void mutations.onConfirmCreate()
-        }}
-      />
     </>
   )
 }

@@ -5,6 +5,7 @@ import { resolve } from '@tauri-apps/api/path'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { useKnowledgeStore } from '@/stores/knowledge'
 import {
   TREE_PAGE_SIZE,
   clearDirListCache,
@@ -12,6 +13,7 @@ import {
   listMarkdownEntries,
   type TreeEntry
 } from '@/views/knowledge/lib/fs.ts'
+import { NOTES_ROOT_REL } from '@/views/knowledge/lib/note-scope.ts'
 import { normalizeSeparators } from '@/views/knowledge/lib/path.ts'
 import { openFolderAsWorkspace } from '@/views/knowledge/lib/session.ts'
 import { t } from '@/views/knowledge/locale.ts'
@@ -39,7 +41,8 @@ function mapEntriesToNodes(
 ): FileTreeNode[] {
   const nodes: FileTreeNode[] = entries.map(function (entry) {
     return {
-      title: entry.name,
+      // 文件树按笔记习惯只显示标题，不把 .md 后缀塞进每一行
+      title: entry.isDirectory ? entry.name : entry.name.replace(/\.md$/i, ''),
       key: entry.path,
       isLeaf: !entry.isDirectory,
       isDirectory: entry.isDirectory,
@@ -74,9 +77,10 @@ export function useNavigationTree(input: {
   treeRevision: number
   rootTitle: string
   fileQuery: string
+  showAllFolders: boolean
   onOpenPath: (path: string) => void
 }) {
-  const { rootDir, activePath, treeRevision, rootTitle, fileQuery } = input
+  const { rootDir, activePath, treeRevision, rootTitle, fileQuery, showAllFolders } = input
 
   const [treeNodes, setTreeNodes] = useState<FileTreeNode[]>([
     {
@@ -158,6 +162,23 @@ export function useNavigationTree(input: {
       }
       if (gen !== fetchGenRef.current) return
 
+      if (node.key === ROOT_KEY && !showAllFolders) {
+        const notesFolder: FileTreeNode = {
+          title: t('NOTES_FOLDER'),
+          key: NOTES_ROOT_REL,
+          isLeaf: false,
+          isDirectory: true,
+          isLoaded: false
+        }
+        setTreeNodes(function (origin) {
+          return updateFileTreeNodes(origin, ROOT_KEY, [notesFolder], {
+            hasMore: false,
+            nextOffset: 1
+          })
+        })
+        return
+      }
+
       const relative = node.key === ROOT_KEY ? '' : node.key
       const offset = options.append
         ? (current.nextOffset ??
@@ -235,32 +256,35 @@ export function useNavigationTree(input: {
       }
       toast.error(t('OPEN_FAILED'))
     }
-  }, [rootDir])
+  }, [rootDir, showAllFolders])
 
-  // 工作区根 / revision：清缓存并 reload ROOT（分帧灌入）
+  const lastRevisionRef = useRef(treeRevision)
+
+  function reloadRoot(): void {
+    // 不预置 isLoading：由 fetchChildren 置位。预置 true 会与「isLoading 则 return」互锁，骨架永不结束
+    setTreeNodes([
+      {
+        title: rootTitle,
+        key: ROOT_KEY,
+        isDirectory: true,
+        isLoaded: false,
+        isLoading: false
+      }
+    ])
+  }
+
+  // 工作区根 / 显示范围变化：清缓存、重置树与展开集
   useEffect(
     function () {
       clearDirListCache()
       absolutePathCacheRef.current.clear()
       cancelPendingChunk()
       fetchGenRef.current += 1
-
-      // 不预置 isLoading：由 fetchChildren 置位。预置 true 会与「isLoading 则 return」互锁，骨架永不结束
-      // 换根/revision 时重置树，副作用里同时清缓存并 fetch
-      setTreeNodes([
-        {
-          title: rootTitle,
-          key: ROOT_KEY,
-          isDirectory: true,
-          isLoaded: false,
-          isLoading: false
-        }
-      ])
-      setExpandedKeys(function (prev) {
-        const next = new Set(prev)
-        next.add(ROOT_KEY)
-        return next
-      })
+      lastRevisionRef.current = treeRevision
+      reloadRoot()
+      setExpandedKeys(
+        new Set(showAllFolders ? [ROOT_KEY] : [ROOT_KEY, NOTES_ROOT_REL])
+      )
 
       // 无工作区根时不 ensureRootDir：否则会把空的 default 库目录塞进侧栏
       if (!rootDir) return function () {
@@ -276,7 +300,51 @@ export function useNavigationTree(input: {
         cancelPendingChunk()
       }
     },
-    [rootDir, treeRevision, rootTitle, fetchChildren]
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reloadRoot 只读当前 rootTitle
+    [rootDir, rootTitle, fetchChildren, showAllFolders]
+  )
+
+  // 文件增删改名 / 外部写入：只刷新树，保留用户已展开的目录
+  useEffect(
+    function () {
+      if (treeRevision === lastRevisionRef.current) return
+      lastRevisionRef.current = treeRevision
+      clearDirListCache()
+      absolutePathCacheRef.current.clear()
+      cancelPendingChunk()
+      fetchGenRef.current += 1
+      reloadRoot()
+      if (!rootDir) return
+      void fetchChildren(
+        { title: rootTitle, key: ROOT_KEY, isDirectory: true },
+        { force: true }
+      )
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reloadRoot/fetchChildren 已由 root effect 绑定
+    [treeRevision]
+  )
+
+  // 刷新后按展开集逐个补载子目录（保留展开状态的同时把内容重新拉回来）
+  useEffect(
+    function () {
+      if (!rootDir) return
+      for (const key of expandedKeys) {
+        if (key === ROOT_KEY) continue
+        if (
+          !showAllFolders &&
+          key !== NOTES_ROOT_REL &&
+          !key.startsWith(`${NOTES_ROOT_REL}/`)
+        ) {
+          continue
+        }
+        const node = findFileTreeNode(treeNodes, key)
+        if (node && node.isDirectory !== false && !node.isLoaded && !node.isLoading) {
+          void fetchChildren(node)
+          return
+        }
+      }
+    },
+    [showAllFolders, rootDir, expandedKeys, treeNodes, fetchChildren]
   )
 
   // 恢复上次文件后：展开祖先目录并按需灌入，避免只看见根文件夹
@@ -327,6 +395,7 @@ export function useNavigationTree(input: {
         return next
       })
       if (!open) return
+      if (key !== ROOT_KEY) useKnowledgeStore.getState().toSetSelectedDir(key)
       const node = findFileTreeNode(treeNodesRef.current, key)
       if (node && !node.isLoaded && !node.isLoading) {
         void fetchChildren(node)
@@ -355,6 +424,11 @@ export function useNavigationTree(input: {
       }
 
       if (node.isDirectory || !node.isLeaf) return
+
+      const parentKey = normalizeSeparators(node.key).replace(/\/[^/]+$/, '')
+      useKnowledgeStore
+        .getState()
+        .toSetSelectedDir(parentKey === normalizeSeparators(node.key) ? null : parentKey)
 
       void (async function () {
         const cached = absolutePathCacheRef.current.get(node.key)

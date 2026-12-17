@@ -8,6 +8,7 @@ import { findFolderIcon } from '@/views/workspace/overlay/file-icon.ts'
 import { FileTreeItem } from '@/views/workspace/overlay/file-tree-item.tsx'
 import type { FileTreeNode } from '@/views/workspace/overlay/file-tree-node.ts'
 import { rowPadLeft } from '@/views/workspace/overlay/file-tree-utils.ts'
+import { openRowContextMenu } from '@/views/workspace/overlay/open-row-contextmenu.ts'
 
 /** 展开 / 收起的高度过渡时长（chevron 同步用同一个时长） */
 const TOGGLE_MS = 200
@@ -42,7 +43,11 @@ interface FileTreeDirectoryItemProps {
   onUncontrolledOpen: (open: boolean) => void
   activeKey?: string | null
   expandedKeys?: Set<string>
+  selectedDirKey?: string | null
   emptyHint?: string
+  /** hover 时显示 `+`（在该目录内新建笔记）与 `⋯`（同一套右键菜单） */
+  rowActions?: boolean
+  onQuickCreate?: (treeKey: string) => void
   /** 给目录行挂 `data-aside-path` / `data-aside-kind`（右栏文件树的右键菜单用） */
   emitAsidePath?: boolean
   onFetch: (node: FileTreeNode, options?: { force?: boolean; append?: boolean }) => Promise<void>
@@ -70,6 +75,7 @@ interface FileTreeDirectoryItemProps {
 function FileTreeDirectoryItem(props: FileTreeDirectoryItemProps) {
   const requestedRef = useRef<Set<string>>(new Set())
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const rowRef = useRef<HTMLLIElement | null>(null)
   const hasChildren = Boolean(props.node.children && props.node.children.length > 0)
   const isEmptyLoaded = Boolean(
     props.node.isLoaded && !props.node.isLoading && !hasChildren
@@ -145,7 +151,9 @@ function FileTreeDirectoryItem(props: FileTreeDirectoryItemProps) {
   }
 
   return (
-    <li>
+    <li
+      ref={rowRef}
+      className="group relative">
       <Collapsible
         open={props.isOpen}
         onOpenChange={function (open) {
@@ -157,10 +165,15 @@ function FileTreeDirectoryItem(props: FileTreeDirectoryItemProps) {
         <CollapsibleTrigger
           data-tree-key={props.node.key}
           data-tree-kind="directory"
+          data-tree-selected={props.selectedDirKey === props.node.key ? 'true' : undefined}
           data-aside-path={props.emitAsidePath ? props.node.key : undefined}
           data-aside-kind={props.emitAsidePath ? 'dir' : undefined}
+          draggable={props.rowActions ? true : undefined}
           className={cn(
             'flex w-full items-center gap-1 py-0.75 pr-2 text-left text-sm transition-colors hover:bg-muted/60',
+            props.rowActions &&
+              'pr-12 data-[drop-target=true]:bg-primary/10 data-[drop-target=true]:ring-primary/30 data-[drop-target=true]:ring-2 data-[drop-target=true]:ring-inset',
+            props.selectedDirKey === props.node.key && 'bg-primary/5 ring-primary/25 ring-inset ring-1',
             props.isActive && 'bg-primary/10 font-medium text-foreground'
           )}
           style={{ paddingLeft: rowPadLeft(props.depth) }}>
@@ -221,7 +234,10 @@ function FileTreeDirectoryItem(props: FileTreeDirectoryItemProps) {
                         depth={props.depth + 1}
                         activeKey={props.activeKey}
                         expandedKeys={props.expandedKeys}
+                        selectedDirKey={props.selectedDirKey}
                         emptyHint={props.emptyHint}
+                        rowActions={props.rowActions}
+                        onQuickCreate={props.onQuickCreate}
                         emitAsidePath={props.emitAsidePath}
                         onFetch={props.onFetch}
                         onSelect={props.onSelect}
@@ -232,17 +248,70 @@ function FileTreeDirectoryItem(props: FileTreeDirectoryItemProps) {
                 </ul>
               ) : (
                 <ul className="list-none py-0.5">
-                  <li
-                    className="text-muted-foreground py-0.75 pr-2 text-xs"
-                    style={{ paddingLeft: rowPadLeft(props.depth + 1) }}>
-                    {props.emptyHint ?? 'Empty'}
-                  </li>
+                  {props.onQuickCreate ? (
+                    <li>
+                      <button
+                        type="button"
+                        className="text-muted-foreground hover:bg-muted/50 hover:text-foreground flex h-7 w-full items-center gap-1 rounded pr-2 text-xs transition-colors"
+                        style={{ paddingLeft: rowPadLeft(props.depth + 1) }}
+                        onClick={function (event) {
+                          event.stopPropagation()
+                          props.onQuickCreate?.(props.node.key)
+                        }}>
+                        <Icon
+                          icon="lucide:plus"
+                          className="size-3"
+                        />
+                        在此新建笔记
+                      </button>
+                    </li>
+                  ) : (
+                    <li
+                      className="text-muted-foreground py-0.75 pr-2 text-xs"
+                      style={{ paddingLeft: rowPadLeft(props.depth + 1) }}>
+                      {props.emptyHint ?? 'Empty'}
+                    </li>
+                  )}
                 </ul>
               )}
             </div>
           </div>
         ) : null}
       </Collapsible>
+      {props.rowActions ? (
+        <div className="absolute top-1 right-0.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          {props.onQuickCreate ? (
+            <button
+              type="button"
+              aria-label="在此新建笔记"
+              title="在此新建笔记"
+              className="text-muted-foreground hover:bg-foreground/10 hover:text-foreground flex size-6 items-center justify-center rounded outline-none"
+              onClick={function (event) {
+                event.stopPropagation()
+                props.onQuickCreate?.(props.node.key)
+              }}>
+              <Icon
+                icon="lucide:plus"
+                className="size-3.5"
+              />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="更多操作"
+            title="更多操作（或右键）"
+            className="text-muted-foreground hover:bg-foreground/10 hover:text-foreground flex size-6 items-center justify-center rounded outline-none"
+            onClick={function (event) {
+              event.stopPropagation()
+              openRowContextMenu(rowRef.current?.querySelector('[data-tree-key]') ?? null)
+            }}>
+            <Icon
+              icon="lucide:ellipsis"
+              className="size-3.5"
+            />
+          </button>
+        </div>
+      ) : null}
     </li>
   )
 }

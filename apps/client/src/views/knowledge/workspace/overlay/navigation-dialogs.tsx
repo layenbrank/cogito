@@ -32,9 +32,13 @@ function DeleteConfirmDialog(props: {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {target?.isDirectory ? t('DELETE_FOLDER_CONFIRM') : t('DELETE_CONFIRM')}
+            {target
+              ? `删除「${target.absolute.split(/[/\\]/).pop() ?? ''}」${target.isDirectory ? ' 及其内容' : ''}？`
+              : t('DELETE_CONFIRM')}
           </AlertDialogTitle>
-          <AlertDialogDescription>{target?.absolute}</AlertDialogDescription>
+          <AlertDialogDescription>
+            {target?.relativePath ? `${target.relativePath} · 删除后无法在应用内恢复` : target?.absolute}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t('CONFIRM_CANCEL')}</AlertDialogCancel>
