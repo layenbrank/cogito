@@ -349,7 +349,7 @@ function ColorPalette(props: ColorPaletteProps) {
       <div className="flex gap-2">
         <div
           aria-label="饱和度与明度"
-          className="relative size-40 cursor-crosshair touch-none"
+          className="relative h-40 min-w-0 flex-1 cursor-crosshair touch-none"
           onPointerDown={onSquarePointerDown}
           onPointerMove={function (event) {
             onPointerMove(event, paintSquare)
@@ -369,7 +369,7 @@ function ColorPalette(props: ColorPaletteProps) {
         </div>
         <div
           aria-label="色相"
-          className="relative h-40 w-11 shrink-0 cursor-ns-resize touch-none"
+          className="relative h-40 w-9 shrink-0 cursor-ns-resize touch-none"
           onPointerDown={onHuePointerDown}
           onPointerMove={function (event) {
             onPointerMove(event, paintHue)

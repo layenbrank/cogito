@@ -19,7 +19,6 @@ interface Hsv {
 const TEXT_COLOR = '#FFFFFF'
 const RAMP_LIGHT = 0.97
 const RAMP_DARK = 0.08
-const PRESET_STEPS = 7
 const DERIVED_STEPS = 9
 
 interface RampSeed {
@@ -34,7 +33,7 @@ interface RampStop {
   hex: string
 }
 
-/** 同一明度节奏的色相，每组再展开成浅→深色阶。不用旧的零散主色。 */
+/** 预设只放各色相的代表主色；同色系浅→深由下方衍生色展开 */
 const RAMP_SEEDS: RampSeed[] = [
   { name: '石板', hue: 222, saturation: 14, lightness: 46 },
   { name: '红', hue: 4, saturation: 72, lightness: 52 },
@@ -202,16 +201,13 @@ function buildRamp(hex: string, steps: number): string[] {
   })
 }
 
-function buildPresetRamps(): RampStop[][] {
+function buildPresetColors(): RampStop[] {
   return RAMP_SEEDS.map(function (seed) {
-    const hex = hslToHex(seed.hue, seed.saturation, seed.lightness)
-    return buildRamp(hex, PRESET_STEPS).map(function (stop) {
-      return { name: seed.name, hex: stop }
-    })
+    return { name: seed.name, hex: hslToHex(seed.hue, seed.saturation, seed.lightness) }
   })
 }
 
-const PRESET_RAMPS = buildPresetRamps()
+const PRESET_COLORS = buildPresetColors()
 
 function buildDerivedRamp(hex: string) {
   return buildRamp(hex, DERIVED_STEPS)
@@ -219,7 +215,7 @@ function buildDerivedRamp(hex: string) {
 
 export type { ColorFieldName, Hsv, RampStop, Rgb, RgbChannel }
 export {
-  PRESET_RAMPS,
+  PRESET_COLORS,
   TEXT_COLOR,
   buildDerivedRamp,
   hsvToHex,

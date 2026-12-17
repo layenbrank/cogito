@@ -81,6 +81,9 @@ function ImageFieldBody(props: ImageFieldBodyProps) {
     function () {
       const node = activeRef.current
       if (!node) return
+      const viewport = node.closest('[role="radiogroup"]')?.getBoundingClientRect()
+      const rect = node.getBoundingClientRect()
+      if (viewport && rect.left >= viewport.left && rect.right <= viewport.right) return
       node.scrollIntoView({
         behavior: 'smooth',
         inline: 'center',
@@ -290,7 +293,7 @@ function Fields(props: FieldsProps) {
           return (
             <FormItem>
               <div className="flex items-center justify-between">
-                <FormLabel>背景透明</FormLabel>
+                <FormLabel>背景不透明度</FormLabel>
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {Math.round((field.value ?? 0) * 100)}%
                 </span>
@@ -301,7 +304,7 @@ function Fields(props: FieldsProps) {
                   max={1}
                   step={0.05}
                   value={field.value ?? 0}
-                  aria-label="背景透明"
+                  aria-label="背景不透明度"
                   onValueChange={function (next) {
                     field.onChange(parseSliderValue(next))
                   }}

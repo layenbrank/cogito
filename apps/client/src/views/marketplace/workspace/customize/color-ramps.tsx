@@ -2,7 +2,7 @@ import { Button } from '@cogito/design/components/button'
 import type { ReactNode } from 'react'
 
 import { Glide } from '@/components/glide/glide'
-import { PRESET_RAMPS, buildDerivedRamp, type RampStop } from './colors.ts'
+import { PRESET_COLORS, buildDerivedRamp } from './colors.ts'
 
 interface RampPickProps {
   activeHex: string
@@ -29,8 +29,8 @@ function Swatch(props: SwatchProps) {
       style={{
         backgroundColor: props.hex,
         boxShadow: props.isSelected
-          ? 'inset 0 0 0 2px var(--background), inset 0 0 0 4px var(--foreground)'
-          : 'inset 0 0 0 1px var(--border)'
+          ? 'inset 0 0 0 1px color-mix(in oklab, var(--foreground) 72%, transparent), inset 0 0 0 3px var(--card)'
+          : 'inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent)'
       }}
       onClick={function () {
         props.onPick(props.hex)
@@ -60,36 +60,19 @@ function RampGlide(props: { label: string; children: ReactNode }) {
 function PresetRamps(props: RampPickProps) {
   return (
     <RampGlide label="预设">
-      {PRESET_RAMPS.map(function (stops: RampStop[], index) {
-        const name = stops[0]?.name ?? ''
-        return (
-          <div
-            key={name}
-            role="group"
-            aria-label={`${name}色阶`}
-            className="flex shrink-0 items-center">
-            {index > 0 ? (
-              <span
-                aria-hidden
-                className="bg-border mx-1.5 h-4 w-px"
-              />
-            ) : null}
-            <div className="flex gap-0.5">
-              {stops.map(function (stop) {
-                return (
-                  <Swatch
-                    key={`${name}:${stop.hex}`}
-                    hex={stop.hex}
-                    label={`${name} ${stop.hex}`}
-                    isSelected={stop.hex === props.activeHex}
-                    onPick={props.onPick}
-                  />
-                )
-              })}
-            </div>
-          </div>
-        )
-      })}
+      <div className="flex flex-wrap items-center gap-1">
+        {PRESET_COLORS.map(function (stop) {
+          return (
+            <Swatch
+              key={`${stop.name}:${stop.hex}`}
+              hex={stop.hex}
+              label={`${stop.name} ${stop.hex}`}
+              isSelected={stop.hex === props.activeHex}
+              onPick={props.onPick}
+            />
+          )
+        })}
+      </div>
     </RampGlide>
   )
 }
