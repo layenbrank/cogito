@@ -125,7 +125,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build SEA
-        run: pnpm --filter @cogito/agentd build:sea
+        run: |
+          pnpm --filter @cogito/browser-worker build:sea
+          pnpm --filter @cogito/agentd build:sea
 
       # `--version` 在 readConfig 之前早退，所以不需要 AGENTD_TOKEN / AGENTD_DB。
       # 这也是打包链路的活体验证：产物能跑，说明 blob 注入成功、fuse 已翻转。

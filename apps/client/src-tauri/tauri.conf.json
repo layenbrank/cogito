@@ -127,7 +127,8 @@
       "binaries/corex-mcp",
       "binaries/cogito-mcp",
       "binaries/goose",
-      "binaries/agentd"
+      "binaries/agentd",
+      "binaries/browser-worker"
     ],
     "icon": [
       "icons/32x32.png",

@@ -83,12 +83,12 @@ $env:COGITO_BROWSE_CDP_PORT = 'off'; pnpm dev:client:isolated
 | 能力 | 执行方 | 为什么 |
 | --- | --- | --- |
 | 建/关标签页、地址栏、历史 | 宿主（Rust `lifecycle`） | 只有宿主能 `add_child` |
-| `read` / `act` / `wait` | agentd（Playwright） | 只有 Playwright 能穿透 iframe + actionability |
+| `read` / `act` / `wait` | `browser-worker`（Playwright SEA 侧车） | 只有 Playwright 能穿透 iframe + actionability；agentd 只转发 |
 | 截图 | 宿主（`capture::screenshot`） | `CapturePreview` 更快，页面不可见时也能拍 |
 | 网络面板 / 拦截 / 设备模拟 | 宿主（`network` / `intercept` / `emulate`） | 直接服务 UI，且靠 CDP 域就够 |
 
 调用链：`goose → cogito-mcp → /internal/tools/call → app_tools::forward_to_page_host
-→ agentd POST /browser/call → Playwright`。回包仍是 `{ok, value|error}`，
+→ agentd POST /browser/call → browser-worker（JSON 行 RPC）→ Playwright`。回包仍是 `{ok, value|error}`，
 所以 `cogito-mcp` 侧完全看不到这层转发。
 
 ## label ↔ page 的对齐
@@ -102,7 +102,7 @@ $env:COGITO_BROWSE_CDP_PORT = 'off'; pnpm dev:client:isolated
 window.__cogitoLabel = 'browser-<uuid>'
 ```
 
-agentd 的 `session.ts` 扫页时读这个值，精确命中；读不到才会退回「第一个 page」。
+browser-worker 的 `session.ts` 扫页时读这个值，精确命中；读不到才会退回「第一个 page」。
 注入失败不影响面板，只影响自动化选页（错误信息里会列出当前可见的 label）。
 
 ## 标签持久化与惰性恢复
@@ -153,8 +153,9 @@ pnpm --filter @cogito/agentd browse:probe -- --port 19999 --stress
 
 ## 打包：playwright-core 进 SEA，两份数据在**构建期**内联
 
-agentd 最终是 Node SEA 单文件（`dist/main.cjs` → `dist/agentd.blob`），里面没有
-`node_modules`。`playwright-core` 有两处在**运行期**从包目录读自身数据：
+`playwright-core` 只进 `apps/browser-worker`（SEA 侧车：`dist/worker.cjs` → `dist/worker.blob`），
+agentd 自身 bundle 不再包含 Playwright。worker 是单文件 SEA，里面没有 `node_modules`，
+而 `playwright-core` 有两处在**运行期**从包目录读自身数据：
 
 ```js
 const packageRoot = path.join(__dirname, '..')
@@ -168,7 +169,7 @@ require(path.join(packageRoot, 'browsers.json'))    // 下载浏览器的注册�
 Node 原生错误 —— 原生报的是 `Cannot find module`）。早期用 `Module._load` 钩子改写的方案
 在这里**拦不到**，因为请求根本没走 Node 的 `require`。
 
-所以在**构建期**解决：`apps/agentd/vite.config.ts` 里一个 `transform` 插件，只对
+所以在**构建期**解决：`apps/browser-worker/vite.config.ts` 里一个 `transform` 插件，只对
 `playwright-core` 的模块，把上面两处 `require(<p>.join(packageRoot, "*.json"))` 换成内联
 对象字面量（`<p>` 用 `[\w$.]+` 覆盖 `path` / `node_path` / `import_path8.default` 等重命名），
 运行期不再碰磁盘。换 Vite 后插件原样保留（SSR transform 阶段同样生效，实测产物里两处
@@ -176,13 +177,16 @@ require 已被内联）。
 
 约束：
 
-- 内联数据单一源在 `apps/agentd/src/browser/playwright-data.ts`；升级 playwright 后改这里，
+- 内联数据单一源在 `apps/browser-worker/src/playwright-data.ts`；升级 playwright 后改这里，
   `playwright-shim.test.ts` 会因版本号不一致而红；
 - 只内联**包根**那两处；`browser.referenceDir` / `linkTarget` 这类「每个浏览器 / 别家包」的
   `package.json` / `browsers.json` **不碰**（install/launch 才走，我们永不触发，换成
   playwright 包数据是错误的）；
 - `browsers.json` 只需「结构成立」，我们永不下载浏览器（接的是现成的 WebView2）；
 - `playwright-shim.ts` 保留 `Module._load` 兜底（万一某版 rolldown 又还原成 Node `require`）。
+
+worker 由 agentd 经 stdin/stdout JSON 行协议按需拉起（SEA 同目录 `browser-worker` 侧车；
+dev 可用 `COGITO_BROWSER_WORKER` 指定路径或先构建 `apps/browser-worker/dist/worker.cjs`）。
 
 另有一条硬结论：**不要对 `connectOverCDP` 返回的 Browser 调 `close()`** —— 语义是
 「关闭浏览器并确保进程终止」，会把 WebView2 一起带走。断开连接只能靠丢弃引用。

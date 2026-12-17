@@ -5,7 +5,7 @@
  * - 档位单一来源 **`CLIENT_SIDECAR_VARIANT`**，一处解析、三处消费
  *   （本脚本挑文件 → 生成的 config 决定 externalBin/resources → 运行期
  *   `capabilities:probe` 与 `diagnostics:capabilities` 给出档位与工具存在性）；
- * - **slim 保 `corex-daemon` / `corex-mcp` / `cogito-mcp` / `goose` / `pdfium.dll`**
+ * - **slim 保 `corex-daemon` / `corex-mcp` / `cogito-mcp` / `goose` / `agentd` / `browser-worker` / `pdfium.dll`**
  *   （goose 是 agent 运行时，裁掉等于没有对话能力）；
  * - **full 才带 `pandoc` / `ffmpeg` / `ffprobe`**（体积大头，且可运行期降级）。
  *
@@ -17,7 +17,7 @@
  *
  * - 基础 `tauri.conf.json` 的 `resources` **只保留永远在包里的**（icons / pdfium），
  *   可选件默认不在里面 —— 于是 slim 不需要做任何「删除」，full 只需要**追加**。
- * - `externalBin` 两个档位相同（4 个必带），生成 conf 里原样写一遍，便于未来按档位裁剪。
+ * - `externalBin` 两个档位相同（6 个必带），生成 conf 里原样写一遍，便于未来按档位裁剪。
  *
  * 校验：读 `binaries/checksums.json`（契约见 `packages/sidecar/src/schema.ts`，
  * `schemaVersion: 2`），逐个比对 sha256。这里**刻意不 import `@cogito/sidecar`**：
@@ -42,7 +42,14 @@ const LOG_PREFIX = '[prepare-binaries]'
 const SIDECAR_SCHEMA_VERSION = 2
 
 /** 两个档位都必带的侧车（externalBin） */
-const ALWAYS_BINARIES = ['corex-daemon', 'corex-mcp', 'cogito-mcp', 'goose', 'agentd'] as const
+const ALWAYS_BINARIES = [
+  'corex-daemon',
+  'corex-mcp',
+  'cogito-mcp',
+  'goose',
+  'agentd',
+  'browser-worker'
+] as const
 /** 两个档位都必带的资源 */
 const ALWAYS_RESOURCES: Record<string, string> = {
   'icons/': 'icons/',

@@ -1,0 +1,20 @@
+{
+  "name": "@cogito/browser-worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "隔离的 Playwright 页面工具 worker：经 stdin/stdout JSON 行协议为 agentd 提供 read/act/wait",
+  "scripts": {
+    "build": "vite build",
+    "build:sea": "node scripts/build-sea.ts",
+    "type-check": "tsc --noEmit",
+    "unit": "vitest run"
+  },
+  "dependencies": {
+    "playwright-core": "^1.65.2"
+  },
+  "devDependencies": {
+    "postject": "1.0.0-alpha.6",
+    "vite": "catalog:"
+  }
+}

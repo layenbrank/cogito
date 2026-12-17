@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 
 import { describe, expect, it } from 'vitest'
 
-import { PLAYWRIGHT_VERSION } from '@/browser/playwright-shim'
+import { PLAYWRIGHT_VERSION } from '@/playwright-shim'
 
 const requireFromHere = createRequire(import.meta.url)
 
@@ -25,7 +25,7 @@ describe('playwright shim', function () {
   })
 
   it('dependencies 里锁的是 playwright-core（不带浏览器下载）', function () {
-    const pkg = JSON.parse(readFileSync(requireFromHere.resolve('../../package.json'), 'utf8')) as {
+    const pkg = JSON.parse(readFileSync(requireFromHere.resolve('../package.json'), 'utf8')) as {
       dependencies: Record<string, string>
     }
     expect(pkg.dependencies['playwright-core']).toBeTruthy()

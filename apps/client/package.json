@@ -5,7 +5,8 @@
   "version": "1.5.0",
   "scripts": {
     "build": "pnpm run build:agentd && node scripts/build.ts",
-    "build:agentd": "pnpm --filter @cogito/agentd build:sea",
+    "build:agentd": "pnpm run build:sidecars",
+    "build:sidecars": "pnpm --filter @cogito/browser-worker build:sea && pnpm --filter @cogito/agentd build:sea",
     "build:core": "run-p type-check lint \"build-only {@}\" --",
     "icons": "node scripts/build-icon-subset.ts",
     "build-only": "vite build",

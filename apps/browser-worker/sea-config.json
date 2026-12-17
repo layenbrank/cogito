@@ -1,0 +1,7 @@
+{
+  "main": "dist/worker.cjs",
+  "output": "dist/worker.blob",
+  "disableExperimentalSEAWarning": true,
+  "useSnapshot": false,
+  "useCodeCache": false
+}
