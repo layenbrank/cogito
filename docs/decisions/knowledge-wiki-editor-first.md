@@ -240,6 +240,28 @@ schema 是「规则」，注入错规则比多读几次文件严重得多。
 | `cargo test -p cogito-core` / `-p cogito-database` | 168 / 26 passed（含新增 `knowledge_rename_patch_keeps_rows`） |
 | 视觉 | 无左轨；侧栏默认 300px（可拖、可折叠）；三栏分割（右栏 320px 可拖、默认收起）；新建空间为弹窗 |
 
+## D35 笔记优先：淡化知识库操作而不删除
+
+用户要求第一眼像笔记软件（语雀 / Typora / Obsidian）：知识库 RAG 默认开启，用户笔记默认落在 `raw/sources/`，默认只展示 source、之外目录可配置显示；但所有知识库操作仍然保留。
+
+- **笔记区范围**：`note-scope.ts` 定义 `raw/sources` 范围；树根仍是空间名，`showAllFolders=false` 时只挂一个 `raw/sources` 分支（显示「笔记」），不读取隐藏目录；文档列表、搜索、对话右栏列表面板同样过滤。`showAllFolders` 存入 `KnowledgeShell`（默认 false），在标题栏「视图」与设置 → 显示与检索中切换。
+- **新建笔记**：侧栏 / 空态 / 快捷键 / source 内文件夹右键直接落盘 `raw/sources`（优先选中子目录），不再先 untitled 再弹另存为；`KnowledgeBrowser` 新建也改落 `raw/sources` 且不写 Wiki frontmatter。后台 watcher/autoIngest 继续生成 `wiki/<type>/`。
+- **视觉淡化**：侧栏默认文件树，去掉顶行文档/文件 toggle、起草按钮与常驻活动底条；活动队列移到「空间 → 进阶功能」且仅在有任务时露出；状态与入口仍在，不删功能。空态/标题/菜单文案去 Wiki 管理感。
+- **RAG 默认开**：`knowledge.wiki.ragEnabled` 默认 true；bridge 在开启且有活动空间时注入说明书与检索提示（不再只限 `knowledge` 场景）；dock 与完整会话 handoff 保留知识库场景；AI 侧栏保留开关与检索模式。
+- **Embedding 默认开**：默认 `enabled: true`，迁移旧版未配置端点的默认关闭；`vector-store` 增加端点可用性与 60s 失败冷却，未配置/失败时直接降级 FTS，不阻塞 ingest/search。
+
+## D36 笔记交互按人类操作习惯重构
+
+调研 Obsidian / Craft / Bear / 语雀 / Typora / Notion / Apple Notes 的官方交互规范后，按「编辑器安静、创建即命名、自动保存不打断、检索三分、键盘优先、上下文可恢复」改造主流程：
+
+- **可编辑标题 / 新建即命名**：`createNoteInSource()` 写空 Markdown；打开后用 `titleEditRequest` 聚焦并全选标题；`DocumentHeader` 标题点击即可编辑，普通笔记提交时重命名文件（唯一名 `-2`）并同步已有 H1，Wiki 页只更新 frontmatter `title` 不移动文件。放弃「先建未命名笔记再右键重命名」。
+- **保存优先于弹窗**：切换 / 打开 / 新建 / 空间切换前静默 `flushDocument()`；只有保存失败或 hash 冲突才弹框。保存态只在文档头短暂显示。
+- **检索三分**：`Mod+P` Fuse 快速切换（当前空间文档 + 最近打开；空输入显示最近；无匹配 Enter 新建）；侧栏搜索走 `searchKnowledgeHybrid` + 本地标题兜底 + 片段高亮 + 键盘操作；`Mod+F/H` 文内查找（源码模式委托 Monaco）。放弃「侧栏只过滤已加载树节点」。
+- **标签页 / 历史**：`openTabPaths`/`activeTabPath` 落偏好；标签条支持关闭、重开、`Mod+Tab`、`Mod+1..9`；`Alt+←/→` 后退前进；按路径恢复滚动比例与光标。当前为单编辑器 + 恢复缓存（跨标签 undo 栈的独立挂载留作后续），接口按标签模型保留。
+- **编辑器 chrome**：顶部格式工具栏默认显示（`showFormatToolbar=true`，可通过视图菜单/设置隐藏；`formatToolbarVersion` 迁移旧版隐藏偏好）；移除常驻 `SelectionEditBar`，选区气泡提供格式 + AI 改写；`Summary` 去掉重复文件名/保存态/英文 `viewMode`；正文横向 padding 对称。
+- **树与右栏**：`treeRevision` 不再重置展开集；隐藏 `.md` 后缀；右键新建直接创建并聚焦标题；重命名为顶部内联输入（F2 可触发）；删除确认显示相对目录；hover `+`/`⋯`、拖拽移到目录（目标高亮）、空目录「在此新建笔记」；属性可编辑写回 YAML；tags 可点击过滤；大纲滚动高亮；链接可点击、反链带提及片段；AI 检索设置收进弹层。
+- **模式一致与快捷键**：`Ctrl/⌘+Click` 打开链接；源码模式大纲按行号跳转、查找走 Monaco；`Mod+P` 快速切换、`Mod+Shift+F` 全库搜索、`Mod+Alt+E` 切换实时/源码（让位编辑器 `Mod+E` 行内代码）、`F11` 专注；默认不新增依赖（`fuse.js` 已有）。
+
 ## 相关文件
 
 - 规范实现：`apps/client/src-tauri/crates/core/src/knowledge/{front_matter,wiki,wiki_index,text,service}.rs`
