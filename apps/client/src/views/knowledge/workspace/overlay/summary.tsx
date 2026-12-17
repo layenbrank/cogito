@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 
 import { useSpacesStore } from '@/stores/spaces'
 import { useKnowledgeStore } from '@/stores/knowledge'
+import { toNoteDisplayPath } from '@/views/knowledge/lib/note-scope.ts'
 import { isSamePath } from '@/views/knowledge/lib/path.ts'
 import { t } from '@/views/knowledge/locale.ts'
 import {
@@ -32,14 +33,11 @@ function Summary() {
   const activePath = useKnowledgeStore(function (state) {
     return state.activePath
   })
-  const isDirty = useKnowledgeStore(function (state) {
-    return state.isDirty
+  const isSaving = useKnowledgeStore(function (state) {
+    return state.isSaving
   })
   const stats = useKnowledgeStore(function (state) {
     return state.stats
-  })
-  const viewMode = useKnowledgeStore(function (state) {
-    return state.viewMode
   })
   const isFocusMode = useKnowledgeStore(function (state) {
     return state.isFocusMode
@@ -63,7 +61,9 @@ function Summary() {
   if (isFocusMode) return null
 
   const workspaceLabel = findWorkspaceLabel({ rootDir, spaces, activeSpaceID })
-  const fileLabel = activePath?.split(/[/\\]/).pop() ?? t('UNTITLED')
+  const relPath = activePath
+    ? findRelativeDisplayPath(activePath, rootDir) ?? activePath.split(/[/\\]/).pop() ?? t('UNTITLED')
+    : t('UNTITLED')
   const isBootstrapping = !isSessionReady || isDocLoading
 
   function onCopyPath() {
@@ -76,15 +76,15 @@ function Summary() {
   return (
     <div
       className={cn(
-        'flex h-5.5 w-full min-w-0 items-center justify-between text-xs leading-none text-muted-foreground'
+        'text-muted-foreground flex h-5.5 w-full min-w-0 items-center justify-between text-xs leading-none'
       )}>
       <SummaryWorkspaceRow
         workspaceLabel={workspaceLabel}
         rootDir={rootDir}
         isBootstrapping={isBootstrapping}
-        isDirty={isDirty}
+        isSaving={isSaving}
         activePath={activePath}
-        fileLabel={fileLabel}
+        pathLabel={relPath}
         onCopyPath={onCopyPath}
       />
       <div className="flex shrink-0 items-center">
@@ -92,12 +92,19 @@ function Summary() {
           isBootstrapping={isBootstrapping}
           words={stats.words}
           chars={stats.chars}
-          lines={stats.lines}
-          viewMode={viewMode}
         />
       </div>
     </div>
   )
+}
+
+function findRelativeDisplayPath(path: string, rootDir: string | null): string | null {
+  if (!rootDir || !path.toLowerCase().startsWith(rootDir.toLowerCase())) return null
+  const relative = path
+    .slice(rootDir.length)
+    .replace(/^[\\/]/, '')
+    .replace(/\\/g, '/')
+  return toNoteDisplayPath(relative) || relative
 }
 
 export default Summary

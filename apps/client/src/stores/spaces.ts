@@ -31,7 +31,12 @@ import { useKnowledgeStore } from '@/stores/knowledge'
 import { reportCaught } from '@/utils/exception-report'
 import { searchKnowledge } from '@/views/knowledge/lib/doc-search.ts'
 import { exportDocHtml } from '@/views/knowledge/lib/export.ts'
-import { findFileName, isSamePath } from '@/views/knowledge/lib/path.ts'
+import { findFileName, isPathInsideRoot, isSamePath, joinPath } from '@/views/knowledge/lib/path.ts'
+import { isNoteSourcePath } from '@/views/knowledge/lib/note-scope.ts'
+import {
+  flushActiveDocument,
+  openKnowledgePath
+} from '@/views/knowledge/lib/session-bridge.ts'
 import { DEMO_WIKI_NAME, writeDemoWikiTree } from '@/views/knowledge/lib/demo-wiki.ts'
 import { ensureWikiScaffold, writeWikiTemplate } from '@/views/knowledge/lib/wiki-scaffold.ts'
 import { WIKI_TEMPLATE_GENERAL } from '@/views/knowledge/lib/wiki-templates.ts'
@@ -207,6 +212,8 @@ const useSpacesStore = create<SpacesState>()(function (setter, getter) {
     },
 
     async selectSpace(spaceID) {
+      // 先静默保存当前笔记，再切空间，避免旧文档改动丢失或残留
+      await flushActiveDocument()
       setter({ activeSpaceID: spaceID, hits: [], query: '' })
       syncWorkspaceRoot(spaceID, { force: true })
       try {
@@ -215,6 +222,27 @@ const useSpacesStore = create<SpacesState>()(function (setter, getter) {
       } catch (error) {
         reportCaught('spaces.selectSpace', error, 'warning')
         setter({ error: toErrorMessage(error) })
+      }
+      try {
+        const space = getter().spaces.find(function (item) {
+          return item.id === spaceID
+        })
+        const root = space?.rootPath ?? null
+        const knowledge = useKnowledgeStore.getState()
+        const last = spaceID ? knowledge.lastPathBySpace[spaceID] : null
+        if (last && root && isPathInsideRoot(root, last)) {
+          if (await openKnowledgePath(last)) return
+        }
+        const firstNote = getter().docs.find(function (doc) {
+          return isNoteSourcePath(doc.relPath)
+        })
+        if (firstNote && root) {
+          if (await openKnowledgePath(joinPath(root, firstNote.relPath))) return
+        }
+        knowledge.toRevertFailedOpen()
+      } catch (error) {
+        reportCaught('spaces.selectSpace.restore', error, 'warning')
+        useKnowledgeStore.getState().toRevertFailedOpen()
       }
     },
 

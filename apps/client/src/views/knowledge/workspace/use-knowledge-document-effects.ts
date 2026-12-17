@@ -7,6 +7,7 @@ import { isMainWindow, MAIN_WINDOW_TITLE } from '@/features/magnetic-tile/sessio
 import { useKnowledgeStore } from '@/stores/knowledge'
 import { clearDirListCache, findDisplayTitle } from '@/views/knowledge/lib/fs.ts'
 import { openPath, saveDocument, shouldIgnoreFileWatch } from '@/views/knowledge/lib/session.ts'
+import { findCursor } from '@/views/knowledge/workspace/doc-view-state.ts'
 
 type PendingAction = (() => void) | null
 
@@ -222,6 +223,10 @@ function useKnowledgeDocumentEffects(input: KnowledgeDocumentEffectsInput) {
         composerRef.current.commands.setContent(nextHtml, {
           emitUpdate: false
         })
+        const cursor = findCursor(activePath)
+        if (cursor !== null && cursor <= composerRef.current.state.doc.content.size) {
+          composerRef.current.commands.setTextSelection(cursor)
+        }
         lastSavedRef.current = nextSaved
         queueMicrotask(function () {
           syncingRef.current = false

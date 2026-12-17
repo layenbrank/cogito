@@ -31,7 +31,7 @@
     overflow: hidden scroll;
     /* 正文近实色，保证长文对比度；壳层再透 Mica */
     background: color-mix(in oklab, var(--background) 93%, transparent);
-    padding-inline: 64px 32px;
+    padding-inline: clamp(20px, 4vw, 48px);
     padding-block: 24px 64px;
 
     :global {

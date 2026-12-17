@@ -204,6 +204,7 @@ function FindRow(props: {
                 onChangeQuery(event.target.value)
               }}
               onKeyDown={function (event) {
+                if (event.nativeEvent.isComposing) return
                 if (event.key === 'Enter') {
                   event.preventDefault()
                   event.stopPropagation()
@@ -266,6 +267,7 @@ function ReplaceRow(props: {
           props.onChangeValue(event.target.value)
         }}
         onKeyDown={function (event) {
+          if (event.nativeEvent.isComposing) return
           if (event.key === 'Enter') {
             event.preventDefault()
             props.onReplaceOne()

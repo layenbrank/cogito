@@ -17,6 +17,7 @@ import {
   findParentDir,
   isMarkdownName,
   isPathInsideRoot,
+  isSamePath,
   joinPath,
   normalizeSeparators
 } from '@/views/knowledge/lib/path.ts'
@@ -189,7 +190,12 @@ async function listMarkdownEntries(
   }
 }
 
-async function insertMarkdownFile(root: string, relativeDir: string, name: string): Promise<string> {
+async function insertMarkdownFile(
+  root: string,
+  relativeDir: string,
+  name: string,
+  content = '# New note\n\n'
+): Promise<string> {
   const fileName = isMarkdownName(name) ? name : `${name}.md`
   const relative = relativeDir ? `${relativeDir}/${fileName}` : fileName
   const absolute = joinPath(root, relative)
@@ -201,7 +207,7 @@ async function insertMarkdownFile(root: string, relativeDir: string, name: strin
   if (!hasParent) {
     await mkdir(parent, { recursive: true })
   }
-  await writeTextFile(absolute, '# New note\n\n')
+  await writeTextFile(absolute, content)
   clearDirListCache(parent)
   return absolute
 }
@@ -233,6 +239,42 @@ async function renameMarkdownPath(fromPath: string, toPath: string, root: string
   await rename(fromPath, toPath)
   clearDirListCache(findParentDir(fromPath))
   clearDirListCache(findParentDir(toPath))
+}
+
+/**
+ * 把文件/文件夹移动到目标目录（拖拽用）：
+ * - 目标就是当前父目录 → 原样返回
+ * - 文件夹不能移进自己或自己的子目录
+ * - 重名自动加 `-2` 后缀，不覆盖现有文件
+ */
+async function moveMarkdownPath(
+  fromPath: string,
+  targetDir: string,
+  root: string
+): Promise<string> {
+  if (!isPathInsideRoot(root, fromPath) || !isPathInsideRoot(root, targetDir)) {
+    throw new Error('Path escapes workspace root')
+  }
+  const sourceParent = findParentDir(fromPath)
+  if (isSamePath(sourceParent, targetDir)) return fromPath
+  if (isPathInsideRoot(fromPath, targetDir)) {
+    throw new Error('Cannot move a folder into itself')
+  }
+  const fileName = findFileName(fromPath)
+  const dot = fileName.lastIndexOf('.')
+  const base = dot > 0 ? fileName.slice(0, dot) : fileName
+  const ext = dot > 0 ? fileName.slice(dot) : ''
+  let target = joinPath(targetDir, fileName)
+  let index = 2
+  while (await exists(target)) {
+    if (index > 100) throw new Error('Too many duplicate names')
+    target = joinPath(targetDir, `${base}-${index}${ext}`)
+    index += 1
+  }
+  await rename(fromPath, target)
+  clearDirListCache(sourceParent)
+  clearDirListCache(targetDir)
+  return target
 }
 
 async function removeMarkdownPath(
@@ -286,6 +328,7 @@ export {
   insertMarkdownFile,
   insertMarkdownFolder,
   renameMarkdownPath,
+  moveMarkdownPath,
   removeMarkdownPath,
   ensureAssetsDir,
   writeBinaryBesideDoc,

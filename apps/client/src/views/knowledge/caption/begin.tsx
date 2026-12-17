@@ -18,6 +18,7 @@ import { useShowsTileSession } from '@/features/magnetic-tile/session-bar'
 import { runCommand } from '@/keyboard/commands'
 import { SHORTCUT_COMMAND } from '@/keyboard/definitions'
 import { useKnowledgeStore } from '@/stores/knowledge'
+import { useSpacesStore } from '@/stores/spaces'
 import { t } from '@/views/knowledge/locale.ts'
 import { useSurfaceStore, type PreviewReturnTab } from '@/views/knowledge/surface/store.ts'
 
@@ -31,9 +32,6 @@ const RETURN_LABEL: Record<NonNullable<PreviewReturnTab>, string> = {
 }
 
 function KnowledgeCaptionBegin() {
-  const isDirty = useKnowledgeStore(function (state) {
-    return state.isDirty
-  })
   const activePath = useKnowledgeStore(function (state) {
     return state.activePath
   })
@@ -50,7 +48,7 @@ function KnowledgeCaptionBegin() {
     return state.toReturnFromPreview
   })
   const toolTitles: Partial<Record<typeof railTab, string>> = {
-    settings: 'Wiki 设置',
+    settings: '设置',
     sources: '来源',
     search: '检索',
     graph: '图谱',
@@ -61,10 +59,19 @@ function KnowledgeCaptionBegin() {
   const toolTitle = toolTitles[railTab]
 
   const showsSession = useShowsTileSession()
-  const fileTitle = !hasOpened
-    ? findComponentLabel('knowledge')
-    : (activePath?.split(/[/\\]/).pop() ?? t('UNTITLED'))
-  const title = toolTitle ?? fileTitle
+  const spaces = useSpacesStore(function (state) {
+    return state.spaces
+  })
+  const activeSpaceID = useSpacesStore(function (state) {
+    return state.activeSpaceID
+  })
+  const activeSpace = spaces.find(function (space) {
+    return space.id === activeSpaceID
+  })
+  // 编辑区自己的可编辑文档头已经是标题主语，caption 不再重复文件名；退回到空间名做上下文标识
+  const title =
+    toolTitle ??
+    (!hasOpened ? findComponentLabel('knowledge') : (activeSpace?.name ?? findComponentLabel('knowledge')))
   const showsTitle = Boolean(toolTitle) || hasOpened || !showsSession
   const returnLabel =
     railTab === 'wiki' && previewReturnTab ? RETURN_LABEL[previewReturnTab] : null
@@ -184,11 +191,9 @@ function KnowledgeCaptionBegin() {
       {showsTitle ? (
         <span className="pointer-events-none absolute inset-x-0 top-0 bottom-0 z-0 flex items-center justify-center px-28">
           <span
-            className={cn(
-              'max-w-full truncate text-center text-sm font-medium',
-              !toolTitle && isDirty && 'text-amber-700 dark:text-amber-400'
-            )}            title={toolTitle ? title : (activePath ?? title)}>
-            {!toolTitle && isDirty ? `• ${title}` : title}
+            className={cn('max-w-full truncate text-center text-sm font-medium')}
+            title={toolTitle ? title : (activePath ?? title)}>
+            {title}
           </span>
         </span>
       ) : null}

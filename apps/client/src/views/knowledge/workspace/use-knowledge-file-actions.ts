@@ -5,7 +5,7 @@ import { useKnowledgeStore } from '@/stores/knowledge'
 import { parseMarkdown } from '@/views/knowledge/lib/parse-markdown.ts'
 import { serializeHtmlToMarkdown } from '@/views/knowledge/lib/serialize-markdown.ts'
 import {
-  makeUntitled,
+  createNoteInSource,
   openFolderAsWorkspace,
   openPath,
   openWithDialog,
@@ -32,7 +32,6 @@ interface KnowledgeFileActionsInput {
   syncingRef: { current: boolean }
   pendingActionRef: { current: PendingAction }
   frontMatter: WorkspaceState['frontMatter']
-  isDirty: boolean
   toUpdateMarkdown: WorkspaceState['toUpdateMarkdown']
   toUpdateHtml: WorkspaceState['toUpdateHtml']
   setDiscardOpen: (value: boolean) => void
@@ -46,7 +45,6 @@ function useKnowledgeFileActions(input: KnowledgeFileActionsInput) {
     syncingRef,
     pendingActionRef,
     frontMatter,
-    isDirty,
     toUpdateMarkdown,
     toUpdateHtml,
     setDiscardOpen
@@ -64,11 +62,22 @@ function useKnowledgeFileActions(input: KnowledgeFileActionsInput) {
     }
   }, [])
 
-  function runGuarded(action: () => void) {
-    if (!isDirty) {
+  /**
+   * 导航前先静默落盘：自动保存窗口内切笔记不应该弹「放弃未保存」。
+   * 只有保存失败（或冲突对话框已弹出）才退回旧的放弃确认。
+   */
+  async function runGuarded(action: () => void) {
+    const store = useKnowledgeStore.getState()
+    if (!store.isDirty) {
       action()
       return
     }
+    const saved = await saveDocument({ liveHtml: composerRef.current?.getHTML() })
+    if (saved) {
+      action()
+      return
+    }
+    if (useKnowledgeStore.getState().saveConflict) return
     pendingActionRef.current = action
     setDiscardOpen(true)
   }
@@ -95,7 +104,7 @@ function useKnowledgeFileActions(input: KnowledgeFileActionsInput) {
   }
 
   function handleOpenFile() {
-    runGuarded(function () {
+    void runGuarded(function () {
       void openWithDialog().then(function (ok) {
         if (ok) {
           syncComposerFromStore(useKnowledgeStore.getState().activePath)
@@ -105,7 +114,7 @@ function useKnowledgeFileActions(input: KnowledgeFileActionsInput) {
   }
 
   function handleOpenFolder() {
-    runGuarded(function () {
+    void runGuarded(function () {
       void openFolderAsWorkspace().then(function (ok) {
         if (ok && !useKnowledgeStore.getState().activePath) {
           syncComposerFromStore()
@@ -115,21 +124,24 @@ function useKnowledgeFileActions(input: KnowledgeFileActionsInput) {
   }
 
   function handleNew() {
-    runGuarded(function () {
-      makeUntitled()
-      if (composer) {
-        syncingRef.current = true
-        composer.commands.setContent('<p></p>', { emitUpdate: false })
-        syncingRef.current = false
-      }
+    void runGuarded(function () {
+      void createNoteInSource().then(function (ok) {
+        if (!ok) return
+        const state = useKnowledgeStore.getState()
+        if (composer) {
+          syncingRef.current = true
+          composer.commands.setContent(state.html || '<p></p>', { emitUpdate: false })
+          syncingRef.current = false
+        }
+      })
     })
   }
 
-  function handleOpenPath(path: string) {
-    // 脏确认通过后再切 Wiki + 记 previewReturn；取消则不动 tab
-    runGuarded(function () {
+  function handleOpenPath(path: string, options?: { fromHistory?: boolean }) {
+    // 先静默保存；保存失败才需要确认，通过后再切 Wiki + 记 previewReturn
+    void runGuarded(function () {
       commitWikiReveal()
-      void openPath(path).then(function (ok) {
+      void openPath(path, options).then(function (ok) {
         if (ok) syncComposerFromStore(path)
       })
     })

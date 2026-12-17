@@ -7,10 +7,40 @@ import { joinPath } from '@/views/knowledge/lib/path.ts'
 import { parseWikilinks, type WikiPage } from '@/views/knowledge/lib/wiki-lint.ts'
 import { runInlinePrompt } from '@/features/agent/inline-prompt'
 
+interface InboundEntry {
+  title: string
+  snippet: string
+}
+
 interface PageLinkBuckets {
   outbound: string[]
   inbound: string[]
+  /** 反链来源 + 提及上下文片段（供右栏展示） */
+  inboundEntries: InboundEntry[]
   broken: string[]
+}
+
+/** 从正文里抽出包含 `[[title]]` 的那一行，压成一段可读上下文 */
+function findMentionSnippet(content: string, linkTitle: string): string {
+  const needle = linkTitle.trim().toLowerCase()
+  if (!needle) return ''
+  for (const line of content.split(/\r?\n/)) {
+    const lowered = line.toLowerCase()
+    if (!lowered.includes(`[[${needle}`)) continue
+    const cleaned = line
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g, function (_match, title, alias) {
+        return String(alias || title)
+      })
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/^[#>\-*+\s]+/, '')
+      .replace(/[*_`~]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!cleaned) continue
+    return cleaned.length > 120 ? `${cleaned.slice(0, 118)}…` : cleaned
+  }
+  return ''
 }
 
 /** 文档列表项里参与缓存指纹的字段（store 的 `KnowledgeDocSummary` 本来就带） */
@@ -39,6 +69,8 @@ interface PageLinkIndex {
   outbound: Map<string, string[]>
   /** 小写标题 → 引用它的页面标题集合 */
   inbound: Map<string, Set<string>>
+  /** 小写标题 → 来源页标题 → 提及上下文片段 */
+  inboundSnippets: Map<string, Map<string, string>>
 }
 
 function buildPageLinkIndex(pages: WikiPage[]): PageLinkIndex {
@@ -46,6 +78,7 @@ function buildPageLinkIndex(pages: WikiPage[]): PageLinkIndex {
   const byTitle = new Map<string, WikiPage>()
   const outbound = new Map<string, string[]>()
   const inbound = new Map<string, Set<string>>()
+  const inboundSnippets = new Map<string, Map<string, string>>()
 
   for (const page of pages) {
     const key = normalizeRelPath(page.relative)
@@ -61,10 +94,15 @@ function buildPageLinkIndex(pages: WikiPage[]): PageLinkIndex {
       const sources = inbound.get(title)
       if (sources) sources.add(page.title)
       else inbound.set(title, new Set([page.title]))
+      const snippets = inboundSnippets.get(title) ?? new Map<string, string>()
+      if (!snippets.has(page.title)) {
+        snippets.set(page.title, findMentionSnippet(page.content, link))
+      }
+      inboundSnippets.set(title, snippets)
     }
   }
 
-  return { byPath, byTitle, outbound, inbound }
+  return { byPath, byTitle, outbound, inbound, inboundSnippets }
 }
 
 function findPageLinksFromIndex(
@@ -73,7 +111,7 @@ function findPageLinksFromIndex(
 ): PageLinkBuckets {
   const key = normalizeRelPath(currentRelative)
   const current = index.byPath.get(key)
-  if (!current) return { outbound: [], inbound: [], broken: [] }
+  if (!current) return { outbound: [], inbound: [], inboundEntries: [], broken: [] }
 
   const outbound = index.outbound.get(key) ?? []
   const broken = outbound.filter(function (title) {
@@ -83,8 +121,12 @@ function findPageLinksFromIndex(
   const inbound = [...(index.inbound.get(selfTitle) ?? [])].filter(function (title) {
     return title.trim().toLowerCase() !== selfTitle
   })
+  const snippetMap = index.inboundSnippets.get(selfTitle)
+  const inboundEntries = inbound.map(function (title) {
+    return { title, snippet: snippetMap?.get(title) ?? '' }
+  })
 
-  return { outbound, inbound, broken }
+  return { outbound, inbound, inboundEntries, broken }
 }
 
 /** 一次性版本：手头只有正文时用；高频路径请用索引（见 `readPageLinkBuckets`） */
@@ -214,9 +256,10 @@ async function readPageLinkBuckets(input: {
 }
 
 export {
+  findMentionSnippet,
   findPageLinks,
   insertMissingWikiPage,
   readPageLinkBuckets,
   readWikiPagesFromDocs
 }
-export type { PageLinkBuckets, PageLinkDocPointer }
+export type { InboundEntry, PageLinkBuckets, PageLinkDocPointer }

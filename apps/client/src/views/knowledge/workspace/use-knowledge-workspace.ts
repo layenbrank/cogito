@@ -15,11 +15,18 @@ import { findOutlineFromEditor } from '@/views/knowledge/lib/outline.ts'
 import {
   openPath,
   saveDocument,
-  setLiveHtmlReader
+  setLiveHtmlReader,
+  setTitleWriter
 } from '@/views/knowledge/lib/session.ts'
 import { findDocStats } from '@/views/knowledge/lib/stats.ts'
 import { t } from '@/views/knowledge/locale.ts'
+import { isSamePath } from '@/views/knowledge/lib/path.ts'
 import { rememberEditorBridge } from '@/views/knowledge/workspace/editor-context.ts'
+import { rememberCursor } from '@/views/knowledge/workspace/doc-view-state.ts'
+import {
+  jumpSourceLine,
+  openSourceFind
+} from '@/views/knowledge/workspace/source-editor-bridge.ts'
 import { findMarkdownExtensions } from '@/views/knowledge/workspace/extensions.ts'
 import { useKnowledgeCommands } from '@/views/knowledge/workspace/use-knowledge-commands.ts'
 import {
@@ -48,6 +55,7 @@ const DERIVE_DELAY_MS = 300
 function useKnowledgeWorkspace() {
   const composerRef = useRef<Editor | null>(null)
   const [discardOpen, setDiscardOpen] = useState(false)
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
   const [findPreferReplace, setFindPreferReplace] = useState(false)
   const pendingActionRef = useRef<PendingAction>(null)
   const syncingRef = useRef(false)
@@ -120,6 +128,7 @@ function useKnowledgeWorkspace() {
   }
 
   function toggleFindOpen() {
+    if (useKnowledgeStore.getState().viewMode === 'source' && openSourceFind(false)) return
     useKnowledgeStore.getState().toSetFindOpen(!useKnowledgeStore.getState().isFindOpen)
   }
 
@@ -171,8 +180,10 @@ function useKnowledgeWorkspace() {
             if (!(target instanceof HTMLElement)) return false
             const anchor = target.closest('a')
             if (!(anchor instanceof HTMLAnchorElement)) return false
+            const isModClick = event.metaKey || event.ctrlKey
             if (anchor.hasAttribute('data-wikilink')) {
               event.preventDefault()
+              if (!isModClick) return true
               openWikiLink(anchor.getAttribute('data-wikilink-title') ?? '')
               return true
             }
@@ -180,6 +191,7 @@ function useKnowledgeWorkspace() {
             // 图片是 `img`，走到这里的都是文本链接：外链交给系统浏览器，其余（相对路径/锚点）不接管
             if (!isExternalHref(href)) return false
             event.preventDefault()
+            if (!isModClick) return true
             void openExternalLink(href)
             return true
           },
@@ -216,6 +228,13 @@ function useKnowledgeWorkspace() {
           const handled = insertPastedImages(findClipboardImages(event.dataTransfer))
           if (handled) event.preventDefault()
           return handled
+        }
+      },
+      onSelectionUpdate(params) {
+        if (syncingRef.current) return
+        const path = useKnowledgeStore.getState().activePath
+        if (path && params.editor.isFocused) {
+          rememberCursor(path, params.editor.state.selection.from)
         }
       },
       onUpdate() {
@@ -256,8 +275,18 @@ function useKnowledgeWorkspace() {
       setLiveHtmlReader(function () {
         return composerRef.current?.getHTML() ?? null
       })
+      setTitleWriter(function (title) {
+        const editor = composerRef.current
+        if (!editor) return false
+        const first = editor.state.doc.firstChild
+        if (!first || first.type.name !== 'heading' || first.attrs.level !== 1) return false
+        const tr = editor.state.tr.insertText(title, 1, 1 + first.content.size)
+        editor.view.dispatch(tr)
+        return true
+      })
       return function () {
         setLiveHtmlReader(null)
+        setTitleWriter(null)
       }
     },
     []
@@ -308,7 +337,6 @@ function useKnowledgeWorkspace() {
     syncingRef,
     pendingActionRef,
     frontMatter,
-    isDirty,
     toUpdateMarkdown: useKnowledgeStore.getState().toUpdateMarkdown,
     toUpdateHtml: useKnowledgeStore.getState().toUpdateHtml,
     setDiscardOpen
@@ -318,6 +346,70 @@ function useKnowledgeWorkspace() {
   useLayoutEffect(function () {
     openPathRef.current = handleOpenPath
   })
+
+  function selectTabIndex(index: number) {
+    const tabs = useKnowledgeStore.getState().openTabPaths
+    const target = tabs[index]
+    if (!target) return
+    if (isSamePath(useKnowledgeStore.getState().activePath, target)) return
+    handleOpenPath(target)
+  }
+
+  function cycleTab(direction: 1 | -1) {
+    const state = useKnowledgeStore.getState()
+    const tabs = state.openTabPaths
+    if (tabs.length < 2) return
+    const currentIndex = tabs.findIndex(function (path) {
+      return isSamePath(path, state.activePath)
+    })
+    const nextIndex =
+      currentIndex < 0 ? 0 : (currentIndex + direction + tabs.length) % tabs.length
+    const target = tabs[nextIndex]
+    if (target) handleOpenPath(target, { fromHistory: true })
+  }
+
+  async function closeActiveTab() {
+    const state = useKnowledgeStore.getState()
+    const current = state.activePath
+    if (!current) return
+    if (state.isDirty) {
+      const saved = await saveDocument({ liveHtml: composerRef.current?.getHTML() })
+      if (!saved) return
+    }
+    const tabs = useKnowledgeStore.getState().openTabPaths
+    const currentIndex = tabs.findIndex(function (path) {
+      return isSamePath(path, current)
+    })
+    const remaining = tabs.filter(function (path) {
+      return !isSamePath(path, current)
+    })
+    useKnowledgeStore.getState().toCloseTab(current)
+    if (remaining.length === 0) {
+      useKnowledgeStore.getState().toRevertFailedOpen()
+      return
+    }
+    const next =
+      remaining[Math.min(currentIndex < 0 ? 0 : currentIndex, remaining.length - 1)]
+    if (next) handleOpenPath(next, { fromHistory: true })
+  }
+
+  function reopenClosedTab() {
+    const target = useKnowledgeStore.getState().toReopenClosedTab()
+    if (target) handleOpenPath(target)
+  }
+
+  function historyStep(direction: 'back' | 'forward') {
+    void (async function () {
+      const state = useKnowledgeStore.getState()
+      if (state.isDirty) {
+        const saved = await saveDocument({ liveHtml: composerRef.current?.getHTML() })
+        if (!saved) return
+      }
+      const target = useKnowledgeStore.getState().toStepHistory(direction)
+      if (!target) return
+      handleOpenPath(target, { fromHistory: true })
+    })()
+  }
 
   useEffect(
     function () {
@@ -346,7 +438,13 @@ function useKnowledgeWorkspace() {
           openPathRef.current(path)
         },
         jumpToPos: function (pos) {
-          if (useKnowledgeStore.getState().viewMode === 'source') return
+          const state = useKnowledgeStore.getState()
+          if (state.viewMode === 'source') {
+            const prefix = state.markdown.slice(0, pos)
+            const line = (prefix.match(/\n/g)?.length ?? 0) + 1
+            jumpSourceLine(line)
+            return
+          }
           composer.chain().focus().setTextSelection(pos).run()
           const dom = composer.view.domAtPos(pos)
           const element = (dom.node as HTMLElement).parentElement
@@ -382,9 +480,33 @@ function useKnowledgeWorkspace() {
     onOpenFile: handleOpenFile,
     onOpenFolder: handleOpenFolder,
     onNew: handleNew,
+    onNewTab: handleNew,
+    onCloseTab: function () {
+      void closeActiveTab()
+    },
+    onReopenTab: reopenClosedTab,
+    onNextTab: function () {
+      cycleTab(1)
+    },
+    onPrevTab: function () {
+      cycleTab(-1)
+    },
+    onSelectTabIndex: selectTabIndex,
+    onHistoryBack: function () {
+      historyStep('back')
+    },
+    onHistoryForward: function () {
+      historyStep('forward')
+    },
+    onQuickSwitch: function () {
+      setQuickSwitcherOpen(true)
+    },
     onToggleFocus: toggleFocusMode,
     onExitFocus: exitFocusMode,
     onFind: function (withReplace) {
+      if (useKnowledgeStore.getState().viewMode === 'source' && openSourceFind(withReplace)) {
+        return
+      }
       setFindPreferReplace(withReplace)
       useKnowledgeStore.getState().toSetFindOpen(true)
     }
@@ -464,6 +586,8 @@ function useKnowledgeWorkspace() {
     fontSize,
     findPreferReplace,
     setFindPreferReplace,
+    quickSwitcherOpen,
+    setQuickSwitcherOpen,
     discardOpen,
     setDiscardOpen,
     externalChanged,
@@ -474,6 +598,11 @@ function useKnowledgeWorkspace() {
     handleOpenFolder,
     handleNew,
     handleOpenPath,
+    selectTabIndex,
+    cycleTab,
+    closeActiveTab,
+    reopenClosedTab,
+    historyStep,
     onSourceChange,
     onDiscardPending,
     onSavePending,

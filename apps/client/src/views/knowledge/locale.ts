@@ -21,7 +21,7 @@ const MD_LOCALE = {
   MODE_SPLIT: '分栏',
   FOCUS: '专注',
   FOCUS_EXIT: '退出专注',
-  FOCUS_HINT: 'Ctrl+Shift+F 切换 · Esc 退出',
+  FOCUS_HINT: 'F11 切换 · Esc 退出',
   PREFERENCES: '偏好',
   SAVED: '已保存',
   UNSAVED: '未保存',
@@ -301,8 +301,9 @@ const MD_LOCALE = {
   SPACE_TEMPLATE: '场景模板',
   SPACE_NAME_PLACEHOLDER: '空间名称，例如：产品研究、读书笔记',
   SPACE_CREATE: '创建',
-  DOC_NEW: '新建文档',
-  DOC_SEARCH: '搜索文档'
+  DOC_NEW: '新建笔记',
+  DOC_SEARCH: '搜索笔记',
+  NOTES_FOLDER: '笔记'
 } as const
 
 type MdLocaleKey = keyof typeof MD_LOCALE

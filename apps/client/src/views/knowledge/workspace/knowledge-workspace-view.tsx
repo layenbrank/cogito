@@ -1,9 +1,13 @@
 import { clsx } from 'clsx'
 
+import { useKnowledgeStore } from '@/stores/knowledge'
+import { isSamePath } from '@/views/knowledge/lib/path.ts'
+import { DocumentTabs } from '@/views/knowledge/workspace/document-tabs.tsx'
 import { DiscardDialog } from '@/views/knowledge/workspace/discard-dialog.tsx'
 import { EmptyState } from '@/views/knowledge/workspace/empty-state.tsx'
 import { ExternalDialog } from '@/views/knowledge/workspace/external-dialog.tsx'
 import { FocusExit } from '@/views/knowledge/workspace/focus-exit.tsx'
+import { QuickSwitcher } from '@/views/knowledge/surface/quick-switcher.tsx'
 import { Overlay } from '@/views/knowledge/workspace/overlay/index.ts'
 import type { useKnowledgeWorkspace } from '@/views/knowledge/workspace/use-knowledge-workspace.ts'
 import {
@@ -22,6 +26,24 @@ function KnowledgeWorkspaceView(props: KnowledgeWorkspaceState) {
   return (
     <div className={clsx([styles.markdown, styles.root, 'relative'])}>
       {props.isFocusMode ? <FocusExit onExit={props.exitFocusMode} /> : null}
+
+      {isShellVisible && props.isSessionReady ? (
+        <DocumentTabs
+          onSelect={function (path) {
+            if (isSamePath(path, props.activePath)) return
+            props.handleOpenPath(path)
+          }}
+          onClose={function (path) {
+            if (isSamePath(path, props.activePath)) {
+              void props.closeActiveTab()
+              return
+            }
+            useKnowledgeStore.getState().toCloseTab(path)
+          }}
+          onNew={props.handleNew}
+          onHistory={props.historyStep}
+        />
+      ) : null}
 
       {isShellVisible && props.isSessionReady && props.hasOpened ? (
         <Overlay.DocumentHeader
@@ -76,6 +98,10 @@ function KnowledgeWorkspaceView(props: KnowledgeWorkspaceState) {
         open={props.saveConflict}
         onKeep={props.onSaveConflictKeep}
         onReload={props.onSaveConflictReload}
+      />
+      <QuickSwitcher
+        open={props.quickSwitcherOpen}
+        onOpenChange={props.setQuickSwitcherOpen}
       />
     </div>
   )

@@ -9,7 +9,6 @@ import { useEffect, useRef, useState } from 'react'
 import type { useKnowledgeStore } from '@/stores/knowledge'
 import { FindBar } from '@/views/knowledge/workspace/find-bar.tsx'
 import { Overlay } from '@/views/knowledge/workspace/overlay/index.ts'
-import { SelectionEditBar } from '@/views/knowledge/workspace/selection-edit-bar.tsx'
 import { SourceEditor } from '@/views/knowledge/workspace/source-editor.tsx'
 
 type WorkspaceState = ReturnType<typeof useKnowledgeStore.getState>
@@ -43,28 +42,23 @@ interface WorkspaceSurfacesProps {
 /** 中栏编辑区：源码 / 实时 / 内部分屏；左右栏在窗壳三列里 */
 function WorkspaceSurfaces(props: WorkspaceSurfacesProps) {
   const liveScrollRef = useRef<HTMLDivElement | null>(null)
+  const scrollRatioByPathRef = useRef(new Map<string, number>())
   const [scrollRatio, setScrollRatio] = useState(0)
-  const [scrollDocKey, setScrollDocKey] = useState(props.activePath)
-  const [wasDocLoading, setWasDocLoading] = useState(props.isDocLoading)
-
-  if (props.activePath !== scrollDocKey) {
-    setScrollDocKey(props.activePath)
-    if (scrollRatio !== 0) setScrollRatio(0)
-  }
-  if (props.isDocLoading !== wasDocLoading) {
-    setWasDocLoading(props.isDocLoading)
-    if (!props.isDocLoading && scrollRatio !== 0) setScrollRatio(0)
-  }
 
   useEffect(
     function () {
       if (props.isDocLoading) return
-      function resetLiveScroll() {
+      const ratio =
+        (props.activePath ? scrollRatioByPathRef.current.get(props.activePath) : 0) ?? 0
+      setScrollRatio(ratio)
+      function restoreLiveScroll() {
         const host = liveScrollRef.current
-        if (host) host.scrollTop = 0
+        if (!host) return
+        const max = host.scrollHeight - host.clientHeight
+        host.scrollTop = max > 0 ? max * ratio : 0
       }
-      resetLiveScroll()
-      const frame = window.requestAnimationFrame(resetLiveScroll)
+      restoreLiveScroll()
+      const frame = window.requestAnimationFrame(restoreLiveScroll)
       return function () {
         window.cancelAnimationFrame(frame)
       }
@@ -74,10 +68,12 @@ function WorkspaceSurfaces(props: WorkspaceSurfacesProps) {
 
   function onLiveScroll(ratio: number) {
     setScrollRatio(ratio)
+    if (props.activePath) scrollRatioByPathRef.current.set(props.activePath, ratio)
   }
 
   function onSourceScroll(ratio: number) {
     setScrollRatio(ratio)
+    if (props.activePath) scrollRatioByPathRef.current.set(props.activePath, ratio)
     const host = liveScrollRef.current
     if (!host) return
     const max = host.scrollHeight - host.clientHeight
@@ -86,12 +82,11 @@ function WorkspaceSurfaces(props: WorkspaceSurfacesProps) {
 
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden bg-background/92">
-      {!props.isFocusMode ? <SelectionEditBar editor={props.composer} /> : null}
       {props.isFindOpen ? (
         <FindBar
           editor={props.composer}
           preferReplace={props.findPreferReplace}
-          clearToolbar={props.viewMode === 'live' && !props.isFocusMode}
+          clearToolbar={false}
         />
       ) : null}
       {props.isDocLoading ? (

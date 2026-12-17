@@ -112,6 +112,15 @@ function KnowledgeCaptionFinal() {
   const toSetNewSpaceOpen = useSurfaceStore(function (state) {
     return state.toSetNewSpaceOpen
   })
+  const toSetActivityOpen = useSurfaceStore(function (state) {
+    return state.toSetActivityOpen
+  })
+  const showAllFolders = useKnowledgeStore(function (state) {
+    return state.showAllFolders
+  })
+  const showFormatToolbar = useKnowledgeStore(function (state) {
+    return state.showFormatToolbar
+  })
   const stagingCount = useSpacesStore(function (state) {
     return state.staging.length
   })
@@ -155,10 +164,27 @@ function KnowledgeCaptionFinal() {
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <CheckItem
-            label="专注模式"
-            isActive={false}
+            label="显示全部文件夹"
+            isActive={showAllFolders}
             onClick={function () {
-              toPatchPreferences({ isFocusMode: true })
+              toPatchPreferences({ showAllFolders: !showAllFolders })
+            }}
+          />
+          <CheckItem
+            label="显示格式栏"
+            isActive={showFormatToolbar}
+            onClick={function () {
+              toPatchPreferences({ showFormatToolbar: !showFormatToolbar })
+            }}
+          />
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <CheckItem
+            label="专注模式"
+            isActive={isFocusMode}
+            onClick={function () {
+              toPatchPreferences({ isFocusMode: !isFocusMode })
             }}
           />
         </DropdownMenuGroup>
@@ -177,7 +203,7 @@ function KnowledgeCaptionFinal() {
               icon="lucide:book-open"
               className="size-4"
             />
-            文档
+            笔记
             {railTab === 'wiki' ? (
               <span className="text-muted-foreground ml-auto text-xs">当前</span>
             ) : null}
@@ -197,6 +223,18 @@ function KnowledgeCaptionFinal() {
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuLabel>进阶功能</DropdownMenuLabel>
+          <DropdownMenuItem
+            className="gap-2"
+            onClick={function () {
+              useSurfaceStore.getState().toOpen()
+              toSetActivityOpen(true)
+            }}>
+            <Icon
+              icon="lucide:list-checks"
+              className="size-4"
+            />
+            活动
+          </DropdownMenuItem>
           {TOOL_ITEMS.map(function (item) {
             return (
               <DropdownMenuItem

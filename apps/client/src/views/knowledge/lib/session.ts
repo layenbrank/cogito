@@ -1,23 +1,40 @@
 import { openPath as openExternal } from '@tauri-apps/plugin-opener'
-import { exists } from '@tauri-apps/plugin-fs'
+import { exists, mkdir } from '@tauri-apps/plugin-fs'
 import { toast } from 'sonner'
 
 import { GET_KNOWLEDGE_SPACES, GET_KNOWLEDGE_DOC_REF, PUT_KNOWLEDGE_DOC } from '@/apis/knowledge'
 import { useDictStore } from '@/stores/dict'
 import { useSpacesStore } from '@/stores/spaces'
 import { useKnowledgeStore } from '@/stores/knowledge'
+import { useSurfaceStore } from '@/views/knowledge/surface/store.ts'
 import {
   findDefaultRoot,
   findDisplayTitle,
+  insertMarkdownFile,
   pickOpenMarkdown,
   pickRootDirectory,
   pickSaveMarkdown,
   readMarkdownFile,
+  renameMarkdownPath,
   writeMarkdownFile
 } from '@/views/knowledge/lib/fs.ts'
+import { joinFrontMatter, parseFrontMatter } from '@/views/knowledge/lib/front-matter.ts'
+import {
+  NOTES_ROOT_REL,
+  findNoteTargetDir,
+  normalizeRelativePath
+} from '@/views/knowledge/lib/note-scope.ts'
 import { parseMarkdown } from '@/views/knowledge/lib/parse-markdown.ts'
+import { rememberSessionBridge } from '@/views/knowledge/lib/session-bridge.ts'
+import { toSafeFileName } from '@/views/knowledge/lib/title.ts'
 import { findOutlineFromMarkdown } from '@/views/knowledge/lib/outline.ts'
-import { findFileName, isEditableNoteName, isSamePath } from '@/views/knowledge/lib/path.ts'
+import {
+  findFileName,
+  findParentDir,
+  isEditableNoteName,
+  isSamePath,
+  joinPath
+} from '@/views/knowledge/lib/path.ts'
 import { serializeHtmlToMarkdown } from '@/views/knowledge/lib/serialize-markdown.ts'
 import { findDocStats, isLargeMarkdown } from '@/views/knowledge/lib/stats.ts'
 import { t } from '@/views/knowledge/locale.ts'
@@ -57,6 +74,11 @@ function syncDerived(markdown: string): void {
   const store = useKnowledgeStore.getState()
   store.toUpdateStats(findDocStats(markdown))
   store.toUpdateOutline(findOutlineFromMarkdown(markdown))
+}
+
+function rememberActiveSpacePath(path: string): void {
+  const { activeSpaceID } = useSpacesStore.getState()
+  if (activeSpaceID) useKnowledgeStore.getState().toRememberSpacePath(activeSpaceID, path)
 }
 
 /** 打开后取库内引用（含 hash）：保存时用它判断「期间是否被别人改过」 */
@@ -115,7 +137,9 @@ async function runSessionBootstrap(): Promise<void> {
     await store.hydrateFromStore()
     const state = useKnowledgeStore.getState()
     if (!state.hasOpened) {
-      for (const path of state.recentPaths) {
+      const candidates = [state.activeTabPath, ...state.openTabPaths, ...state.recentPaths]
+      for (const path of candidates) {
+        if (!path) continue
         const opened = await openPath(path)
         if (opened) break
       }
@@ -127,7 +151,10 @@ async function runSessionBootstrap(): Promise<void> {
   }
 }
 
-async function openPath(path: string, options: { force?: boolean } = {}): Promise<boolean> {
+async function openPath(
+  path: string,
+  options: { force?: boolean; fromHistory?: boolean } = {}
+): Promise<boolean> {
   const store = useKnowledgeStore.getState()
   const same = isSamePath(store.activePath, path)
   if (same && !options.force && !store.isDirty && !store.isLoading) {
@@ -173,6 +200,7 @@ async function openPath(path: string, options: { force?: boolean } = {}): Promis
   const wasOpened = store.hasOpened
   // 强制重载同一文件时不闪 loading、不清 dirty（由调用方保证）
   if (!same) {
+    if (!options.fromHistory && store.activePath) store.toPushHistory(store.activePath)
     store.toBeginOpen(path)
   } else if (options.force && !store.isDirty) {
     store.toSetLoading(true)
@@ -204,7 +232,9 @@ async function openPath(path: string, options: { force?: boolean } = {}): Promis
       html: parsed.html,
       isLargeFile: large
     })
+    store.toOpenTab(path)
     void syncActiveDoc(path)
+    rememberActiveSpacePath(path)
     requestAnimationFrame(function () {
       if (sequence !== openSequence) return
       syncDerived(raw)
@@ -254,6 +284,80 @@ function makeUntitled(): void {
   syncDerived('')
 }
 
+async function findUniqueNoteName(absoluteDir: string): Promise<string> {
+  for (let index = 1; index < 100; index += 1) {
+    const name = index === 1 ? '未命名笔记.md' : `未命名笔记-${index}.md`
+    if (!(await exists(joinPath(absoluteDir, name)))) return name
+  }
+  return `未命名笔记-${Date.now()}.md`
+}
+
+/**
+ * 新建笔记：直接落盘到 `raw/sources`（优先当前选中的 source 内子目录），随后打开。
+ * 不再先建无路径 untitled 再弹另存为。
+ */
+async function createNoteInSource(
+  options: { relativeDir?: string | null; title?: string; exactDir?: boolean } = {}
+): Promise<boolean> {
+  try {
+    const spacesState = useSpacesStore.getState()
+    const activeSpace =
+      spacesState.spaces.find(function (space) {
+        return space.id === spacesState.activeSpaceID
+      }) ?? spacesState.spaces[0]
+    const store = useKnowledgeStore.getState()
+    const currentRoot = store.rootDir
+    const externalWorkspace = Boolean(
+      currentRoot && activeSpace?.rootPath && !isSamePath(currentRoot, activeSpace.rootPath)
+    )
+    const baseRoot =
+      externalWorkspace && currentRoot
+        ? currentRoot
+        : (activeSpace?.rootPath ?? (await ensureRootDir()))
+    if (!baseRoot) return false
+
+    if (!externalWorkspace && activeSpace?.rootPath && !isSamePath(store.rootDir, baseRoot)) {
+      store.toSetRootDir(baseRoot, { persist: true })
+    }
+
+    const requestedDir = options.relativeDir ?? store.selectedDir
+    const useExactDir = options.exactDir ?? store.showAllFolders
+    const targetDir = externalWorkspace
+      ? normalizeRelativePath(requestedDir ?? '')
+      : useExactDir && requestedDir
+        ? normalizeRelativePath(requestedDir)
+        : findNoteTargetDir(requestedDir)
+    const absoluteDir = joinPath(baseRoot, targetDir)
+    if (!(await exists(absoluteDir))) {
+      await mkdir(absoluteDir, { recursive: true })
+    }
+    let name: string
+    if (options.title?.trim()) {
+      const safe = toSafeFileName(options.title.trim()) || '未命名笔记'
+      name = `${safe}.md`
+      let index = 2
+      while (await exists(joinPath(absoluteDir, name))) {
+        name = `${safe}-${index}.md`
+        index += 1
+      }
+    } else {
+      name = await findUniqueNoteName(absoluteDir)
+    }
+    const absolute = await insertMarkdownFile(baseRoot, targetDir, name, '')
+    useKnowledgeStore.getState().toBumpTree()
+    const opened = await openPath(absolute)
+    if (opened) {
+      useSurfaceStore.getState().toSetTab('wiki')
+      if (!options.title?.trim()) useKnowledgeStore.getState().toRequestTitleEdit()
+    }
+    return opened
+  } catch (error) {
+    console.error('[knowledge] create note failed', error)
+    toast.error(t('CREATE_FAILED'))
+    return false
+  }
+}
+
 /**
  * 实时正文读取器：编辑器挂载时注册（见 `use-knowledge-workspace`）。
  *
@@ -289,15 +393,32 @@ async function saveDocument(options?: {
   const content = findCurrentMarkdown(options?.liveHtml)
   const sequence = ++saveSequence
   const revisionAtStart = store.editRevision
+  store.toSetSaving(true)
 
   try {
     let path = store.activePath
     if (!path || options?.saveAs) {
       const suggested = path
-        ? path.split(/[/\\]/).pop() ?? 'untitled.md'
-        : 'untitled.md'
-      path = await pickSaveMarkdown(suggested)
-      if (!path) return false
+        ? path.split(/[/\\]/).pop() ?? '未命名笔记.md'
+        : '未命名笔记.md'
+      let defaultPath = suggested
+      try {
+        const baseRoot = (await findActiveBaseRoot()) ?? (await ensureRootDir())
+        if (baseRoot) {
+          const sourceDir = joinPath(baseRoot, NOTES_ROOT_REL)
+          if (!(await exists(sourceDir))) {
+            await mkdir(sourceDir, { recursive: true })
+          }
+          defaultPath = joinPath(sourceDir, suggested)
+        }
+      } catch (error) {
+        console.warn('[knowledge] 解析默认保存目录失败，退回文件名:', error)
+      }
+      path = await pickSaveMarkdown(defaultPath)
+      if (!path) {
+        useKnowledgeStore.getState().toSetSaving(false)
+        return false
+      }
     }
     const wasUntitled = !store.activePath || Boolean(options?.saveAs)
     // 捕获开始保存时的 hash，避免 await 期间 activeDoc 被换掉用错
@@ -313,6 +434,7 @@ async function saveDocument(options?: {
     })
     if (outcome.conflict) {
       useKnowledgeStore.getState().toSetSaveConflict(true)
+      useKnowledgeStore.getState().toSetSaving(false)
       return false
     }
     if (outcome.matched) {
@@ -333,7 +455,10 @@ async function saveDocument(options?: {
     if (sequence !== saveSequence) return true
 
     const latest = useKnowledgeStore.getState()
-    if (!isSamePath(latest.activePath, path)) return true
+    if (!isSamePath(latest.activePath, path)) {
+      latest.toSetSaving(false)
+      return true
+    }
 
     // 写盘期间用户又改了：保留 dirty，切勿用旧 content 覆盖 store / 假装已保存。
     // 判据是编辑代数（每次内容入口 +1），不再把全文重新序列化一遍做字符串比对。
@@ -341,12 +466,14 @@ async function saveDocument(options?: {
       latest.toSetSaveConflict(false)
       if (depth >= 2) {
         // 仍脏着，留给下一次 autosave / 手动保存；不要死循环
+        latest.toSetSaving(false)
         return true
       }
       return saveDocument({ force: options?.force, depth: depth + 1 })
     }
 
     latest.toCommitSaved({ path, markdown: content })
+    rememberActiveSpacePath(path)
     syncDerived(content)
     latest.toPushRecent(path)
     if (wasUntitled) {
@@ -356,10 +483,93 @@ async function saveDocument(options?: {
   } catch (error) {
     if (sequence !== saveSequence) return false
     console.error('[markdown] save failed', error)
+    useKnowledgeStore.getState().toSetSaving(false)
     toast.error(t('SAVE_FAILED'))
     return false
   }
 }
+
+/** 导航前静默落盘：成功才允许离开当前文档 */
+async function flushDocument(): Promise<boolean> {
+  const store = useKnowledgeStore.getState()
+  if (!store.isDirty) return true
+  return saveDocument({ liveHtml: liveHtmlReader?.() ?? undefined })
+}
+
+let liveTitleWriter: ((title: string) => boolean) | null = null
+
+function setTitleWriter(writer: ((title: string) => boolean) | null): void {
+  liveTitleWriter = writer
+}
+
+/** 普通笔记：文件名就是标题；已有 frontmatter 的 Wiki 页只改 title 字段，不移动文件 */
+async function renameActiveDocumentTitle(rawTitle: string): Promise<boolean> {
+  const title = rawTitle.replace(/\s+/g, ' ').trim()
+  if (!title) return false
+  const store = useKnowledgeStore.getState()
+  const path = store.activePath
+  if (!path) return false
+
+  if (store.frontMatter && /^(type|tags|title):/m.test(store.frontMatter)) {
+    const lines = store.frontMatter.split(/\r?\n/)
+    const nextLine = `title: ${JSON.stringify(title)}`
+    const existing = lines.findIndex(function (line) {
+      return /^title:\s*/i.test(line)
+    })
+    if (existing >= 0) lines[existing] = nextLine
+    else lines.unshift(nextLine)
+    const nextFrontMatter = lines.join('\n')
+    const body = parseFrontMatter(store.markdown).body
+    const nextMarkdown = joinFrontMatter(nextFrontMatter, body)
+    store.toUpdateFrontMatter(nextFrontMatter)
+    store.toUpdateMarkdown(nextMarkdown)
+    syncDerived(nextMarkdown)
+    return true
+  }
+
+  if (store.isDirty) {
+    const saved = await saveDocument()
+    if (!saved) return false
+  }
+
+  const latest = useKnowledgeStore.getState()
+  const currentPath = latest.activePath ?? path
+  const parent = findParentDir(currentPath)
+  const extMatch = currentPath.match(/\.[a-z0-9]+$/i)
+  const ext = extMatch ? extMatch[0] : '.md'
+  const safe = toSafeFileName(title) || '未命名笔记'
+  let target = joinPath(parent, `${safe}${ext}`)
+  if (!isSamePath(target, currentPath)) {
+    let index = 2
+    while (await exists(target)) {
+      target = joinPath(parent, `${safe}-${index}${ext}`)
+      index += 1
+    }
+    const root = latest.rootDir ?? parent
+    await renameMarkdownPath(currentPath, target, root)
+    useKnowledgeStore.setState({ activeDoc: null })
+    latest.toRetargetTab(currentPath, target)
+    rememberActiveSpacePath(target)
+    latest.toBumpTree()
+  }
+
+  const live = useKnowledgeStore.getState()
+  if (live.viewMode === 'source') {
+    const next = /^#\s+.*$/m.test(live.markdown)
+      ? live.markdown.replace(/^#\s+.*$/m, `# ${title}`)
+      : live.markdown
+    if (next !== live.markdown) {
+      live.toUpdateMarkdown(next)
+      syncDerived(next)
+      await saveDocument()
+    }
+  } else if (liveTitleWriter?.(title)) {
+    await saveDocument()
+  }
+  return true
+}
+
+rememberSessionBridge({ flush: flushDocument, open: openPath })
 
 async function confirmIfDirty(
   ask: () => Promise<'save' | 'discard' | 'cancel'>
@@ -379,12 +589,16 @@ export {
   openWithDialog,
   openFolderAsWorkspace,
   makeUntitled,
+  createNoteInSource,
   findCurrentMarkdown,
   saveDocument,
+  flushDocument,
+  renameActiveDocumentTitle,
   confirmIfDirty,
   findDisplayTitle,
   syncDerived,
   setLiveHtmlReader,
+  setTitleWriter,
   shouldIgnoreFileWatch,
   noteSelfWrite
 }

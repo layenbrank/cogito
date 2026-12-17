@@ -271,12 +271,15 @@ function Section(props: SectionProps) {
   const isFocusMode = useKnowledgeStore(function (state) {
     return state.isFocusMode
   })
+  const showFormatToolbar = useKnowledgeStore(function (state) {
+    return state.showFormatToolbar
+  })
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <TooltipProvider delay={200}>
         <ComposerContext value={{ editor: composer }}>
-          {!isToolbarHidden && !isFocusMode ? (
+          {!isToolbarHidden && !isFocusMode && showFormatToolbar ? (
             <FormatToolbar composer={composer} />
           ) : null}
           <div
@@ -316,6 +319,18 @@ function Section(props: SectionProps) {
                   hideWhenUnavailable
                   showShortcut={false}
                 />
+                <MarkButton
+                  editor={composer}
+                  type="strike"
+                  hideWhenUnavailable
+                  showShortcut={false}
+                />
+                <MarkButton
+                  editor={composer}
+                  type="code"
+                  hideWhenUnavailable
+                  showShortcut={false}
+                />
                 <LinkPopover
                   editor={composer}
                   hideWhenUnavailable
@@ -327,6 +342,21 @@ function Section(props: SectionProps) {
                   hideWhenUnavailable
                   portal={false}
                 />
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  className="size-7 rounded"
+                  title="AI 改写选区"
+                  aria-label="AI 改写选区"
+                  onClick={function () {
+                    useDockStore.getState().toOpen('rewrite')
+                  }}>
+                  <Icon
+                    icon="lucide:sparkles"
+                    className="size-3.5"
+                  />
+                </Button>
                 {/*
                   这里不能用 portal：Tiptap 气泡菜单的默认 shouldShow 是
                   「编辑器有焦点 或 document.activeElement 在菜单元素内」，

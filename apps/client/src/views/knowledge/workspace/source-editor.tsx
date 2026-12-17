@@ -5,6 +5,7 @@ import { cn } from 'cn'
 
 import { adoptMonaco } from '@/lib/monaco-loader.ts'
 import { CODE_THEME, syncCodeTheme, watchCodeTheme } from '@/lib/monaco-theme.ts'
+import { rememberSourceEditor } from '@/views/knowledge/workspace/source-editor-bridge.ts'
 // worker 装配只有一份，见 lib/monaco-environment.ts
 import '@/lib/monaco-environment.ts'
 
@@ -62,6 +63,22 @@ function SourceEditor(props: SourceEditorProps) {
         contextmenu: true
       })
       editorRef.current = editor
+      rememberSourceEditor({
+        jumpToLine: function (line) {
+          const target = Math.max(1, Math.min(line, editor.getModel()?.getLineCount() ?? 1))
+          editor.revealLineInCenter(target)
+          editor.setPosition({ lineNumber: target, column: 1 })
+          editor.focus()
+        },
+        openFind: function (withReplace) {
+          editor.focus()
+          editor.trigger(
+            'knowledge-source-find',
+            withReplace ? 'editor.action.startFindReplaceAction' : 'actions.find',
+            null
+          )
+        }
+      })
 
       const subChange = editor.onDidChangeModelContent(function () {
         onChangeRef.current(editor.getValue())
@@ -77,6 +94,7 @@ function SourceEditor(props: SourceEditorProps) {
 
       return function () {
         stopThemeWatch()
+        rememberSourceEditor(null)
         subChange.dispose()
         subScroll.dispose()
         editor.dispose()

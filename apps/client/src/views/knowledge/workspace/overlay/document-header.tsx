@@ -21,9 +21,13 @@ import {
   TooltipTrigger
 } from '@cogito/design/components/tooltip'
 import { cn } from 'cn'
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import { useKnowledgeStore } from '@/stores/knowledge'
-import { parseFrontMatter } from '@/views/knowledge/lib/front-matter.ts'
+import { toNoteDisplayPath } from '@/views/knowledge/lib/note-scope.ts'
+import { renameActiveDocumentTitle } from '@/views/knowledge/lib/session.ts'
+import { findDocTitle } from '@/views/knowledge/lib/title.ts'
 import type { KnowledgeViewMode } from '@/views/knowledge/lib/types.ts'
 import { t } from '@/views/knowledge/locale.ts'
 import { useSurfaceStore } from '@/views/knowledge/surface/store.ts'
@@ -33,29 +37,6 @@ const MODES: readonly { mode: KnowledgeViewMode; label: string }[] = [
   { mode: 'source', label: t('MODE_SOURCE') },
   { mode: 'split', label: t('MODE_SPLIT') }
 ]
-
-/**
- * 标题优先级：frontmatter `title` > 正文一级标题 > 文件名。
- * wiki 页的标题写在 frontmatter 里（正文从 ## 起），不读它就会把 slug 当标题。
- */
-function findDocTitle(markdown: string, path: string | null): string {
-  const frontTitle = parseFrontMatter(markdown)
-    .frontMatter?.match(/^title:\s*(.+)$/m)?.[1]
-    ?.trim()
-    .replace(/^["']|["']$/g, '')
-  if (frontTitle) return frontTitle
-
-  const heading = markdown
-    .split('\n')
-    .find(function (line) {
-      return line.startsWith('# ')
-    })
-    ?.replace(/^#\s+/, '')
-    .trim()
-  if (heading) return heading
-  const name = path?.split(/[\\/]/).pop() ?? ''
-  return name.replace(/\.md$/i, '') || '未命名文档'
-}
 
 function findRelPath(path: string | null, rootDir: string | null): string {
   if (!path) return ''
@@ -102,8 +83,14 @@ function DocumentHeader(props: { onToggleFind: () => void }) {
   const stats = useKnowledgeStore(function (state) {
     return state.stats
   })
-  const isDirty = useKnowledgeStore(function (state) {
-    return state.isDirty
+  const isSaving = useKnowledgeStore(function (state) {
+    return state.isSaving
+  })
+  const lastSavedAt = useKnowledgeStore(function (state) {
+    return state.lastSavedAt
+  })
+  const titleEditRequest = useKnowledgeStore(function (state) {
+    return state.titleEditRequest
   })
   const viewMode = useKnowledgeStore(function (state) {
     return state.viewMode
@@ -122,25 +109,137 @@ function DocumentHeader(props: { onToggleFind: () => void }) {
   })
 
   const title = findDocTitle(markdown, activePath)
-  const relPath = findRelPath(activePath, rootDir)
+  const relPath = toNoteDisplayPath(findRelPath(activePath, rootDir))
   const isOutlineOpen = isAsideOpen && asideTab === 'outline'
   const currentMode = MODES.find(function (item) {
     return item.mode === viewMode
   })
 
+  const [isEditingTitle, setIsEditingTitle] = useState(false)
+  const [draftTitle, setDraftTitle] = useState(title)
+  const [showSaved, setShowSaved] = useState(false)
+  const titleInputRef = useRef<HTMLInputElement | null>(null)
+  const skipBlurRef = useRef(false)
+  const lastHandledRequestRef = useRef(titleEditRequest)
+
+  useEffect(
+    function () {
+      if (!lastSavedAt) return
+      setShowSaved(true)
+      const timer = window.setTimeout(function () {
+        setShowSaved(false)
+      }, 1800)
+      return function () {
+        window.clearTimeout(timer)
+      }
+    },
+    [lastSavedAt]
+  )
+
+  useEffect(
+    function () {
+      if (isEditingTitle) return
+      setDraftTitle(title)
+    },
+    [title, isEditingTitle]
+  )
+
+  useEffect(
+    function () {
+      if (titleEditRequest === lastHandledRequestRef.current) return
+      lastHandledRequestRef.current = titleEditRequest
+      if (!activePath) return
+      setDraftTitle(title)
+      setIsEditingTitle(true)
+      window.requestAnimationFrame(function () {
+        titleInputRef.current?.focus()
+        titleInputRef.current?.select()
+      })
+    },
+    [titleEditRequest, activePath, title]
+  )
+
+  function beginTitleEdit() {
+    if (!activePath || isEditingTitle) return
+    setDraftTitle(title)
+    setIsEditingTitle(true)
+    window.requestAnimationFrame(function () {
+      titleInputRef.current?.focus()
+      titleInputRef.current?.select()
+    })
+  }
+
+  async function commitTitleEdit() {
+    if (!isEditingTitle) return
+    const next = draftTitle.trim()
+    setIsEditingTitle(false)
+    if (!next || next === title) {
+      setDraftTitle(title)
+      return
+    }
+    try {
+      const ok = await renameActiveDocumentTitle(next)
+      if (!ok) setDraftTitle(title)
+    } catch (error) {
+      console.error('[knowledge] rename note failed', error)
+      toast.error(t('RENAME'))
+      setDraftTitle(title)
+    }
+  }
+
+  function cancelTitleEdit() {
+    skipBlurRef.current = true
+    setIsEditingTitle(false)
+    setDraftTitle(title)
+  }
+
+  const saveLabel = isSaving ? '保存中…' : showSaved ? '已保存' : null
+
   return (
     <TooltipProvider delay={200}>
       <header className="border-border/60 bg-background/80 flex shrink-0 items-center gap-4 border-b px-6 py-2.5 backdrop-blur-md">
         <div className="min-w-0 flex-1">
-          <h1 className="text-foreground truncate text-[20px] leading-7 font-semibold tracking-tight">
-            {title}
-          </h1>
+          {isEditingTitle ? (
+            <input
+              ref={titleInputRef}
+              value={draftTitle}
+              aria-label="笔记标题"
+              className="text-foreground placeholder:text-muted-foreground/60 w-full truncate bg-transparent text-[20px] leading-7 font-semibold tracking-tight outline-none"
+              onChange={function (event) {
+                setDraftTitle(event.target.value)
+              }}
+              onBlur={function () {
+                if (skipBlurRef.current) {
+                  skipBlurRef.current = false
+                  return
+                }
+                void commitTitleEdit()
+              }}
+              onKeyDown={function (event) {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void commitTitleEdit()
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  cancelTitleEdit()
+                }
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="text-foreground hover:bg-muted/40 -mx-1 block w-full truncate rounded px-1 text-left text-[20px] leading-7 font-semibold tracking-tight transition-colors"
+              title="点击修改标题"
+              onClick={beginTitleEdit}>
+              {title}
+            </button>
+          )}
           <p className="text-muted-foreground truncate text-xs">
-            {relPath}
-            {relPath ? ' · ' : ''}
-            {stats.chars} 字符
-            {' · '}
-            {isDirty ? '未保存' : '已保存'}
+            {relPath ? `${relPath} · ` : ''}
+            {stats.chars} 字
+            {saveLabel ? ` · ${saveLabel}` : ''}
           </p>
         </div>
 

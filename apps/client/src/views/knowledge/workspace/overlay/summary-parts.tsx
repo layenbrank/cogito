@@ -7,9 +7,9 @@ interface SummaryWorkspaceProps {
   workspaceLabel: string
   rootDir: string | null
   isBootstrapping: boolean
-  isDirty: boolean
+  isSaving: boolean
   activePath: string | null
-  fileLabel: string
+  pathLabel: string
   onCopyPath: () => void
 }
 
@@ -27,21 +27,16 @@ function SummaryWorkspaceRow(props: SummaryWorkspaceProps) {
       </span>
       {props.isBootstrapping ? (
         <span className="px-2 opacity-70">{t('SESSION_BOOTSTRAP')}</span>
-      ) : props.isDirty ? (
-        <span className="px-2 text-amber-600 dark:text-amber-400">{t('UNSAVED')}</span>
-      ) : props.activePath ? (
-        <span className="px-2 opacity-70">{t('SAVED')}</span>
-      ) : (
-        <span className="px-2 opacity-70">{t('UNTITLED')}</span>
-      )}
+      ) : null}
       <Button
         variant="ghost"
         type="button"
-        className="h-auto max-w-56 truncate px-2 py-0.5 hover:bg-foreground/5 hover:text-foreground"
+        className="hover:text-foreground h-auto max-w-64 truncate px-2 py-0.5 hover:bg-foreground/5"
         title={props.activePath ?? t('UNTITLED')}
         onClick={props.onCopyPath}>
-        {props.isBootstrapping && !props.activePath ? '…' : props.fileLabel}
+        {props.isBootstrapping && !props.activePath ? '…' : props.pathLabel}
       </Button>
+      {props.isSaving ? <span className="shrink-0 px-1 opacity-70">保存中…</span> : null}
     </div>
   )
 }
@@ -50,16 +45,10 @@ interface SummaryStatsProps {
   isBootstrapping: boolean
   words: number
   chars: number
-  lines: number
-  viewMode: string
 }
 
 function SummaryStatsRow(props: SummaryStatsProps) {
-  if (props.isBootstrapping) {
-    return (
-      <span className="px-2 py-0.5 opacity-70">{t('SESSION_BOOTSTRAP')}</span>
-    )
-  }
+  if (props.isBootstrapping) return null
   return (
     <>
       <span className="px-2 py-0.5">
@@ -68,10 +57,6 @@ function SummaryStatsRow(props: SummaryStatsProps) {
       <span className="px-2 py-0.5">
         {props.chars} {t('CHARS')}
       </span>
-      <span className="px-2 py-0.5">
-        {props.lines} {t('LINES')}
-      </span>
-      <span className="px-2 py-0.5 uppercase tracking-wide">{props.viewMode}</span>
     </>
   )
 }

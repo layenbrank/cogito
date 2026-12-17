@@ -5,12 +5,18 @@
 import { Icon } from '@iconify/react/offline'
 import { Button } from '@cogito/design/components/button'
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger
+} from '@cogito/design/components/popover'
+import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue
 } from '@cogito/design/components/select'
+import { Switch } from '@cogito/design/components/switch'
 import { clsx } from 'clsx'
 import { useEffect, useRef, useState, memo } from 'react'
 import { AgentDock, useDockStore } from '@/features/agent/dock'
@@ -18,7 +24,9 @@ import { useKnowledgeStore } from '@/stores/knowledge'
 import { t } from '@/views/knowledge/locale.ts'
 import {
   RETRIEVAL_MODE_OPTIONS,
+  readKnowledgeRagEnabled,
   readRetrievalMode,
+  writeKnowledgeRagEnabled,
   writeRetrievalMode,
   type RetrievalMode
 } from '@/views/knowledge/lib/retrieval-mode.ts'
@@ -30,6 +38,7 @@ import { PageLinks } from '@/views/knowledge/workspace/overlay/page-links.tsx'
 
 const ASIDE_TABS: readonly { key: AsideTab; label: string; icon: string }[] = [
   { key: 'outline', label: t('OUTLINE'), icon: 'lucide:list-tree' },
+  { key: 'links', label: '链接', icon: 'lucide:link-2' },
   { key: 'assistant', label: 'AI', icon: 'lucide:sparkles' },
   { key: 'research', label: '研究', icon: 'lucide:microscope' }
 ]
@@ -66,9 +75,13 @@ const KnowledgeAside = memo(function KnowledgeAside() {
   const [retrievalMode, setRetrievalMode] = useState<RetrievalMode>(function () {
     return readRetrievalMode()
   })
+  const [ragEnabled, setRagEnabled] = useState(function () {
+    return readKnowledgeRagEnabled()
+  })
 
   const rootRef = useRef<HTMLElement | null>(null)
   const outlineRef = useRef<HTMLDivElement | null>(null)
+  const linksRef = useRef<HTMLDivElement | null>(null)
   const assistantRef = useRef<HTMLDivElement | null>(null)
   const researchRef = useRef<HTMLDivElement | null>(null)
 
@@ -77,21 +90,18 @@ const KnowledgeAside = memo(function KnowledgeAside() {
     function () {
       const wasOpen = prevDockOpen.current
       prevDockOpen.current = isDockOpen
-      // Dock 打开 → 右栏切到 AI；Dock 关闭只退回大纲，不拆掉整列右栏
+      // Dock 打开 → 右栏切到 AI；关闭时不覆盖用户当前页签
       if (isDockOpen && !wasOpen) {
         toOpenAside('assistant')
-        return
-      }
-      if (!isDockOpen && wasOpen && asideTab === 'assistant' && isOpen) {
-        toSetAsideTab('outline')
       }
     },
-    [isDockOpen, asideTab, isOpen, toOpenAside, toSetAsideTab]
+    [isDockOpen, toOpenAside]
   )
 
   useEffect(
     function () {
       if (asideTab !== 'outline') blurFocusedInside(outlineRef.current)
+      if (asideTab !== 'links') blurFocusedInside(linksRef.current)
       if (asideTab !== 'assistant') blurFocusedInside(assistantRef.current)
       if (asideTab !== 'research') blurFocusedInside(researchRef.current)
     },
@@ -113,6 +123,9 @@ const KnowledgeAside = memo(function KnowledgeAside() {
     }
     if (asideTab === 'outline' && next !== 'outline') {
       blurFocusedInside(outlineRef.current)
+    }
+    if (asideTab === 'links' && next !== 'links') {
+      blurFocusedInside(linksRef.current)
     }
     if (asideTab === 'research' && next !== 'research') {
       blurFocusedInside(researchRef.current)
@@ -188,17 +201,17 @@ const KnowledgeAside = memo(function KnowledgeAside() {
           aria-hidden={asideTab !== 'outline'}
           inert={asideTab !== 'outline' ? true : undefined}>
           {/* 非激活页签不挂载：PageLinks 会全库读盘，藏着也跑是纯浪费 */}
-          {asideTab === 'outline' ? (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-[1.2]">
-                <Outline onJump={jumpEditorPos} />
-              </div>
-              <div className="border-border min-h-0 flex-1 border-t">
-                <p className="text-muted-foreground px-3 py-1.5 text-xs font-medium">Page Links</p>
-                <PageLinks />
-              </div>
-            </div>
-          ) : null}
+          {asideTab === 'outline' ? <Outline onJump={jumpEditorPos} /> : null}
+        </div>
+        <div
+          ref={linksRef}
+          className={clsx(
+            'absolute inset-0 flex min-h-0 flex-col',
+            asideTab === 'links' ? 'z-10' : 'pointer-events-none z-0 opacity-0'
+          )}
+          aria-hidden={asideTab !== 'links'}
+          inert={asideTab !== 'links' ? true : undefined}>
+          {asideTab === 'links' ? <PageLinks /> : null}
         </div>
         <div
           ref={assistantRef}
@@ -209,34 +222,81 @@ const KnowledgeAside = memo(function KnowledgeAside() {
           aria-hidden={asideTab !== 'assistant'}
           inert={asideTab !== 'assistant' ? true : undefined}>
           <div className="border-border/60 flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
-            <span className="text-muted-foreground shrink-0 text-xs">检索</span>
-            <Select
-              value={retrievalMode}
-              items={RETRIEVAL_MODE_OPTIONS.map(function (option) {
-                return { value: option.id, label: option.label }
-              })}
-              onValueChange={function (value) {
-                if (typeof value !== 'string') return
-                if (value !== 'standard' && value !== 'smart' && value !== 'faithful') return
-                setRetrievalMode(value)
-                writeRetrievalMode(value)
-              }}>
-              <SelectTrigger className="h-7 flex-1 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {RETRIEVAL_MODE_OPTIONS.map(function (option) {
-                  return (
-                    <SelectItem
-                      key={option.id}
-                      value={option.id}
-                      className="text-xs">
-                      {option.label}
-                    </SelectItem>
-                  )
-                })}
-              </SelectContent>
-            </Select>
+            <span className="text-xs font-medium">AI 助手</span>
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="text-muted-foreground hover:text-foreground ml-auto size-7 rounded-md"
+                    aria-label="检索设置"
+                    title="知识库检索设置"
+                  />
+                }>
+                <Icon
+                  icon="lucide:settings-2"
+                  className="size-3.5"
+                />
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                className="w-64 p-3">
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      checked={ragEnabled}
+                      aria-label="知识库检索"
+                      onCheckedChange={function (checked) {
+                        setRagEnabled(checked)
+                        writeKnowledgeRagEnabled(checked)
+                      }}
+                    />
+                    <span className="text-xs">知识库检索</span>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-muted-foreground text-xs">检索模式</span>
+                    <Select
+                      value={retrievalMode}
+                      items={RETRIEVAL_MODE_OPTIONS.map(function (option) {
+                        return { value: option.id, label: option.label }
+                      })}
+                      onValueChange={function (value) {
+                        if (!ragEnabled) return
+                        if (typeof value !== 'string') return
+                        if (
+                          value !== 'standard' &&
+                          value !== 'smart' &&
+                          value !== 'faithful'
+                        ) {
+                          return
+                        }
+                        setRetrievalMode(value)
+                        writeRetrievalMode(value)
+                      }}>
+                      <SelectTrigger
+                        className="h-7 text-xs"
+                        disabled={!ragEnabled}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {RETRIEVAL_MODE_OPTIONS.map(function (option) {
+                          return (
+                            <SelectItem
+                              key={option.id}
+                              value={option.id}
+                              className="text-xs">
+                              {option.label}
+                            </SelectItem>
+                          )
+                        })}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
           </div>
           <AgentDock
             embedded

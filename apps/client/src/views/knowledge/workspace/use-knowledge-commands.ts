@@ -7,9 +7,22 @@ import { type Editor } from '@tiptap/react'
 import { SHORTCUT_COMMAND } from '@/keyboard/definitions'
 import { useCommands } from '@/keyboard/react'
 import { useKnowledgeStore } from '@/stores/knowledge'
+import { useSurfaceStore } from '@/views/knowledge/surface/store.ts'
 import { exportHtmlDocument, printDocument } from '@/views/knowledge/lib/export.ts'
 import { serializeHtmlToMarkdown } from '@/views/knowledge/lib/serialize-markdown.ts'
 import { t } from '@/views/knowledge/locale.ts'
+
+const TAB_COMMAND_IDS = [
+  SHORTCUT_COMMAND.KNOWLEDGE_TAB_1,
+  SHORTCUT_COMMAND.KNOWLEDGE_TAB_2,
+  SHORTCUT_COMMAND.KNOWLEDGE_TAB_3,
+  SHORTCUT_COMMAND.KNOWLEDGE_TAB_4,
+  SHORTCUT_COMMAND.KNOWLEDGE_TAB_5,
+  SHORTCUT_COMMAND.KNOWLEDGE_TAB_6,
+  SHORTCUT_COMMAND.KNOWLEDGE_TAB_7,
+  SHORTCUT_COMMAND.KNOWLEDGE_TAB_8,
+  SHORTCUT_COMMAND.KNOWLEDGE_TAB_9
+]
 
 export function useKnowledgeCommands(input: {
   composerRef: { current: Editor | null }
@@ -17,13 +30,84 @@ export function useKnowledgeCommands(input: {
   onOpenFile: () => void | Promise<void>
   onOpenFolder: () => void | Promise<void>
   onNew: () => void
+  onNewTab: () => void
+  onCloseTab: () => void
+  onReopenTab: () => void
+  onNextTab: () => void
+  onPrevTab: () => void
+  onSelectTabIndex: (index: number) => void
+  onHistoryBack: () => void
+  onHistoryForward: () => void
+  onQuickSwitch: () => void
   onToggleFocus: () => void
   onExitFocus: () => void
   onFind: (withReplace: boolean) => void
 }) {
   const { composerRef } = input
 
+  const tabCommands = TAB_COMMAND_IDS.map(function (id, index) {
+    return {
+      id,
+      title: `笔记：切到标签 ${index + 1}`,
+      keywords: `tab ${index + 1}`,
+      group: '标签页',
+      run: function () {
+        input.onSelectTabIndex(index)
+      }
+    }
+  })
+
   useCommands([
+    ...tabCommands,
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_TAB_NEW,
+      title: '笔记：新建标签',
+      keywords: 'new tab',
+      group: '标签页',
+      run: input.onNewTab
+    },
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_TAB_CLOSE,
+      title: '笔记：关闭标签',
+      keywords: 'close tab',
+      group: '标签页',
+      run: input.onCloseTab
+    },
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_TAB_REOPEN,
+      title: '笔记：重开已关闭标签',
+      keywords: 'reopen tab',
+      group: '标签页',
+      run: input.onReopenTab
+    },
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_TAB_NEXT,
+      title: '笔记：下一个标签',
+      keywords: 'next tab',
+      group: '标签页',
+      run: input.onNextTab
+    },
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_TAB_PREV,
+      title: '笔记：上一个标签',
+      keywords: 'previous tab',
+      group: '标签页',
+      run: input.onPrevTab
+    },
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_HISTORY_BACK,
+      title: '笔记：后退',
+      keywords: 'back history',
+      group: '笔记',
+      run: input.onHistoryBack
+    },
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_HISTORY_FORWARD,
+      title: '笔记：前进',
+      keywords: 'forward history',
+      group: '笔记',
+      run: input.onHistoryForward
+    },
     {
       id: SHORTCUT_COMMAND.KNOWLEDGE_SAVE,
       title: '笔记：保存',
@@ -51,6 +135,23 @@ export function useKnowledgeCommands(input: {
       keywords: 'new',
       group: '笔记',
       run: input.onNew
+    },
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_QUICK_SWITCH,
+      title: '笔记：快速切换',
+      keywords: 'quick open switcher',
+      group: '笔记',
+      run: input.onQuickSwitch
+    },
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_SEARCH,
+      title: '笔记：搜索全部笔记',
+      keywords: 'search global',
+      group: '笔记',
+      run: function () {
+        useSurfaceStore.getState().toOpen('wiki')
+        window.dispatchEvent(new Event('knowledge:focus-search'))
+      }
     },
     {
       id: SHORTCUT_COMMAND.KNOWLEDGE_FIND,
@@ -108,6 +209,16 @@ export function useKnowledgeCommands(input: {
       group: '笔记',
       run: function () {
         useKnowledgeStore.getState().toSetViewMode('split')
+      }
+    },
+    {
+      id: SHORTCUT_COMMAND.KNOWLEDGE_MODE_TOGGLE,
+      title: '笔记：切换实时 / 源码',
+      keywords: 'toggle source live',
+      group: '笔记',
+      run: function () {
+        const state = useKnowledgeStore.getState()
+        state.toSetViewMode(state.viewMode === 'source' ? 'live' : 'source')
       }
     },
     {

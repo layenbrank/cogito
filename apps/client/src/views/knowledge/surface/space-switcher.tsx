@@ -1,8 +1,7 @@
 /**
- * 侧栏顶部：当前空间 + 切换菜单 + 文档/文件视图切换。
+ * 侧栏顶部：当前空间 + 切换菜单。
  *
- * 空间切换从工具栏挪到最上面一行——用户永远先知道「我在哪个空间」，
- * 其次才是「这个空间里有什么」。
+ * 首屏只保留空间选择；笔记列表 / 文件树切换收进菜单，避免管理型双 toggle 抢注意力。
  */
 import { Icon } from '@iconify/react/offline'
 import { Button } from '@cogito/design/components/button'
@@ -15,13 +14,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@cogito/design/components/dropdown-menu'
-import {
-  ToggleGroup,
-  ToggleGroupItem
-} from '@cogito/design/components/toggle-group'
 import { cn } from 'cn'
 
 import { useSpacesStore } from '@/stores/spaces'
+import { useKnowledgeStore } from '@/stores/knowledge'
+import { findFileName, isSamePath } from '@/views/knowledge/lib/path.ts'
 import { t } from '@/views/knowledge/locale.ts'
 import { NewSpaceDialog } from '@/views/knowledge/surface/new-space-dialog.tsx'
 import { useSurfaceStore } from '@/views/knowledge/surface/store.ts'
@@ -32,11 +29,6 @@ interface SpaceSwitcherProps {
   mode: SidebarMode
   onModeChange: (mode: SidebarMode) => void
 }
-
-const MODE_ITEMS: readonly { key: SidebarMode; label: string; icon: string }[] = [
-  { key: 'docs', label: '文档', icon: 'lucide:files' },
-  { key: 'files', label: '文件', icon: 'lucide:folder-tree' }
-]
 
 function SpaceSwitcher(props: SpaceSwitcherProps) {
   const spaces = useSpacesStore(function (state) {
@@ -60,6 +52,15 @@ function SpaceSwitcher(props: SpaceSwitcherProps) {
   const activeSpace = spaces.find(function (space) {
     return space.id === activeSpaceID
   })
+  const rootDir = useKnowledgeStore(function (state) {
+    return state.rootDir
+  })
+  const isExternalFolder = Boolean(
+    rootDir && activeSpace?.rootPath && !isSamePath(rootDir, activeSpace.rootPath)
+  )
+  const workspaceLabel = isExternalFolder
+    ? findFileName(rootDir!) || t('WORKSPACE')
+    : (activeSpace?.name ?? t('SPACE'))
 
   return (
     <div className="flex h-12 shrink-0 items-center gap-1 px-2">
@@ -73,11 +74,11 @@ function SpaceSwitcher(props: SpaceSwitcherProps) {
             />
           }>
           <Icon
-            icon="lucide:folders"
+            icon={isExternalFolder ? 'lucide:folder-open' : 'lucide:folders'}
             className="text-muted-foreground size-4 shrink-0"
           />
           <span className="min-w-0 flex-1 truncate text-left text-[13px]">
-            {activeSpace?.name ?? t('SPACE')}
+            {workspaceLabel}
           </span>
           <Icon
             icon="lucide:chevron-down"
@@ -89,6 +90,18 @@ function SpaceSwitcher(props: SpaceSwitcherProps) {
           className="min-w-56">
           <DropdownMenuGroup>
             <DropdownMenuLabel>{t('SPACE_SWITCH')}</DropdownMenuLabel>
+            {isExternalFolder ? (
+              <DropdownMenuItem
+                onClick={function () {
+                  if (activeSpaceID) void selectSpace(activeSpaceID)
+                }}>
+                <Icon
+                  icon="lucide:arrow-left"
+                  className="size-3.5"
+                />
+                回到空间「{activeSpace?.name}」
+              </DropdownMenuItem>
+            ) : null}
             {spaces.length === 0 ? (
               <DropdownMenuItem disabled>{t('SPACE_EMPTY')}</DropdownMenuItem>
             ) : (
@@ -136,6 +149,16 @@ function SpaceSwitcher(props: SpaceSwitcherProps) {
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onClick={function () {
+              props.onModeChange(props.mode === 'files' ? 'docs' : 'files')
+            }}>
+            <Icon
+              icon={props.mode === 'files' ? 'lucide:files' : 'lucide:folder-tree'}
+              className="size-3.5"
+            />
+            {props.mode === 'files' ? '笔记列表' : '文件树'}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onClick={function () {
               toSetTab('settings')
             }}>
             <Icon
@@ -147,29 +170,21 @@ function SpaceSwitcher(props: SpaceSwitcherProps) {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ToggleGroup
-        aria-label="侧栏视图"
-        spacing={0}
-        value={[props.mode]}
-        onValueChange={function (value) {
-          const next = value[0]
-          if (next === 'docs' || next === 'files') props.onModeChange(next)
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="text-muted-foreground hover:text-foreground size-8 shrink-0 rounded-md"
+        aria-label={props.mode === 'files' ? '切换到笔记列表' : '切换到文件树'}
+        title={props.mode === 'files' ? '切换到笔记列表' : '切换到文件树'}
+        onClick={function () {
+          props.onModeChange(props.mode === 'files' ? 'docs' : 'files')
         }}>
-        {MODE_ITEMS.map(function (item) {
-          return (
-            <ToggleGroupItem
-              key={item.key}
-              value={item.key}
-              aria-label={item.label}
-              className="text-muted-foreground data-[state=on]:text-foreground size-8">
-              <Icon
-                icon={item.icon}
-                className="size-4"
-              />
-            </ToggleGroupItem>
-          )
-        })}
-      </ToggleGroup>
+        <Icon
+          icon={props.mode === 'files' ? 'lucide:list' : 'lucide:folder-tree'}
+          className="size-4"
+        />
+      </Button>
 
       <NewSpaceDialog
         open={isNewSpaceOpen}

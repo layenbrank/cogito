@@ -26,7 +26,7 @@ type RailTabLegacy =
   | 'activity'
 
 type RailTab = RailTabCanonical | RailTabLegacy
-type AsideTab = 'outline' | 'assistant' | 'research'
+type AsideTab = 'outline' | 'links' | 'assistant' | 'research'
 
 /** 兼容旧名 */
 type SurfaceTab = RailTab
@@ -58,6 +58,9 @@ interface SurfaceState {
   /** 新建空间弹窗（名称 + 模板卡片），任何入口都走这一个 */
   isNewSpaceOpen: boolean
   toSetNewSpaceOpen: (open: boolean) => void
+  /** 左栏活动队列展开态；空闲时默认不占位，可从标题栏菜单打开 */
+  isActivityOpen: boolean
+  toSetActivityOpen: (open: boolean) => void
 }
 
 function normalizeRailTab(tab: RailTab): RailTabCanonical {
@@ -104,9 +107,14 @@ const useSurfaceStore = create<SurfaceState>(function (set, get) {
     asideTab: 'outline',
     previewReturnTab: null,
     isNewSpaceOpen: false,
+    isActivityOpen: false,
 
     toSetNewSpaceOpen: function (open) {
       set({ isNewSpaceOpen: open })
+    },
+
+    toSetActivityOpen: function (open) {
+      set({ isActivityOpen: open })
     },
 
     toSetTab: function (tab) {
