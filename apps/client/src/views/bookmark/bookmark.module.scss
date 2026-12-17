@@ -8,11 +8,6 @@
   flex: 1;
   flex-direction: column;
   overflow: hidden;
-  padding: 0 0.5rem 0.5rem;
-  background:
-    radial-gradient(110% 70% at 10% 0%, color-mix(in oklab, var(--primary) 8%, transparent), transparent 52%),
-    radial-gradient(80% 55% at 90% 0%, color-mix(in oklab, #f9a8d4 12%, transparent), transparent 48%),
-    color-mix(in oklab, var(--background) 72%, transparent);
 }
 
 .surface {
@@ -22,12 +17,6 @@
   flex: 1;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
-  border-radius: 0.85rem;
-  background: color-mix(in oklab, var(--card) 94%, white);
-  box-shadow:
-    0 1px 0 color-mix(in oklab, white 65%, transparent) inset,
-    0 12px 28px -24px color-mix(in oklab, var(--foreground) 22%, transparent);
 }
 
 .toolbar {
@@ -38,7 +27,7 @@
   gap: 0.45rem 0.65rem;
   padding: 0.45rem 0.65rem;
   border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
-  background: color-mix(in oklab, var(--muted) 22%, var(--card));
+  background: color-mix(in oklab, var(--muted) 30%, var(--background));
 }
 
 .tabsList {
@@ -127,7 +116,6 @@
   padding-inline: 0.75rem;
   font-size: 0.75rem;
   font-weight: 560;
-  box-shadow: 0 1px 1px color-mix(in oklab, var(--primary) 30%, transparent);
 }
 
 .profileChip {
@@ -180,7 +168,7 @@
   shrink: 0;
   flex-direction: column;
   border-right: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
-  background: color-mix(in oklab, var(--muted) 32%, var(--card));
+  background: color-mix(in oklab, var(--muted) 32%, var(--background));
 }
 
 .asideTitle {
@@ -237,7 +225,7 @@
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  background: var(--card);
+  background: var(--background);
 }
 
 .commandBar {
@@ -248,7 +236,7 @@
   gap: 0.35rem;
   padding: 0.3rem 0.5rem;
   border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
-  background: color-mix(in oklab, var(--muted) 14%, var(--card));
+  background: color-mix(in oklab, var(--muted) 14%, var(--background));
 }
 
 .crumb {
@@ -306,7 +294,7 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: color-mix(in oklab, var(--card) 94%, transparent);
+  background: color-mix(in oklab, var(--background) 94%, transparent);
   backdrop-filter: blur(6px);
 }
 
@@ -367,7 +355,7 @@
   padding: 0.2rem 0.55rem;
   font-size: 0.6875rem;
   color: var(--muted-foreground);
-  background: color-mix(in oklab, var(--muted) 18%, var(--card));
+  background: color-mix(in oklab, var(--muted) 18%, var(--background));
 }
 
 .empty {
