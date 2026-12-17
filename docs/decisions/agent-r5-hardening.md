@@ -17,7 +17,7 @@
 | agent 能拿到的**任意可执行**面被收窄到两条白名单 MCP（`corex-mcp` / `cogito-mcp`），外部命令需显式 `AGENTD_MCP_ALLOW_ARBITRARY=1` | `apps/agentd/src/validation.ts`、`apps/agentd/README.md` 环境变量表 |
 | goose 内置写工具（`text_editor` / `write` / `edit` / `shell`）在审批层是 `never_allow`，与审批档无关 | `packages/agent-protocol/src/policy/approval.ts::findHardDenyLevel` |
 | 进程树回收已有内核级兜底：agentd 被 Tauri 收进 Job Object（`KILL_ON_JOB_CLOSE`），goose 与 MCP 继承成员资格 | `apps/client/src-tauri/src/utils/child_job.rs`、`utils/agentd.rs` |
-| 渲染进程**持有** agentd 的 endpoint + bearer token | `agentd:endpoint` 命令；`features/agent/port/agentd-connection.ts` |
+| 渲染进程**持有** agentd 的 endpoint + bearer token | `agentd:endpoint` 命令；`features/agent/transport/agentd-connection.ts` |
 
 由此得出两条判断：
 

@@ -8,7 +8,7 @@
 import { create } from 'zustand'
 
 import { THREAD_PREFIX } from '@/features/automation/events'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 import { isListedSession } from '@/features/agent/session-list'
 
 /** 可选对话（列表项按最近活动倒序，最多 30 条） */

@@ -4,7 +4,7 @@
 import { OMNIBAR_UI } from '@/features/command-bar/constants'
 import { openComponentRoute } from '@/features/command-bar/open-route'
 import type { Hit, SearchProvider } from '@/features/command-bar/types'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 import { isListedSession } from '@/features/agent/session-list'
 
 function searchAgent(query: string): Hit[] {

@@ -104,6 +104,28 @@ function GET_AGENT_TASK(id: string, signal?: AbortSignal) {
   return http.get<RSF<AgentTask>>(`/agent/tasks/${id}`, { env: 'cogito', signal }).then(HttpEnvelope)
 }
 
+function GET_AGENT_THREAD(id: string, signal?: AbortSignal) {
+  return http
+    .get<RSF<Record<string, unknown>>>(`/agent/threads/${id}`, { env: 'cogito', signal })
+    .then(HttpEnvelope)
+}
+
+function POST_AGENT_THREADS(params: SubmitAgentTaskParams) {
+  return http
+    .post<RSF<Record<string, unknown>>>('/agent/threads', params, { env: 'cogito' })
+    .then(HttpEnvelope)
+}
+
+function POST_AGENT_THREAD_GATE(
+  id: string,
+  gateID: string,
+  decision: ApprovalDecision
+) {
+  return http
+    .post<RSF<unknown>>(`/agent/threads/${id}/gates/${gateID}`, decision, { env: 'cogito' })
+    .then(HttpEnvelope)
+}
+
 function POST_AGENT_TASK_APPROVAL(id: string, approvalID: string, decision: ApprovalDecision) {
   return http
     .post<RSF<ApprovalResult>>(`/agent/tasks/${id}/approvals/${approvalID}`, decision, {
@@ -112,7 +134,14 @@ function POST_AGENT_TASK_APPROVAL(id: string, approvalID: string, decision: Appr
     .then(HttpEnvelope)
 }
 
-export { GET_AGENT_TASK, POST_AGENT_TASKS, POST_AGENT_TASK_APPROVAL }
+export {
+  GET_AGENT_TASK,
+  GET_AGENT_THREAD,
+  POST_AGENT_TASKS,
+  POST_AGENT_TASK_APPROVAL,
+  POST_AGENT_THREADS,
+  POST_AGENT_THREAD_GATE
+}
 export type {
   AgentTask,
   AgentTaskResult,

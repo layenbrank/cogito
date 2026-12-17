@@ -44,6 +44,8 @@ const ERROR_CODES = [
   // ── 请求体 / 游标 ──────────────────────────────────────────────────────
   /** 请求体形状不合法（zod 边界） */
   'input_invalid',
+  /** 单轮运行不接受 workflow resume command */
+  'command_unsupported',
   /** 字段值不合法（信任边界） */
   'validation_failed',
   /** `?after=` 不是合法游标 */
@@ -110,6 +112,8 @@ const ERROR_CODES = [
   'goal_action_invalid',
   /** 任务 id 不在当前目标里 */
   'task_not_found',
+  /** 工作流 id 不存在或没有挂起的人工闸门 */
+  'workflow_not_found',
 
   // ── 任务状态（todo / plan） ───────────────────────────────────
   /** 任务状态存储未装配 */
@@ -163,6 +167,7 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   replay_failed: 502,
 
   input_invalid: 400,
+  command_unsupported: 400,
   validation_failed: 400,
   after_invalid: 400,
   epoch_invalid: 400,
@@ -207,6 +212,7 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   goal_failed: 500,
   goal_action_invalid: 400,
   task_not_found: 404,
+  workflow_not_found: 404,
 
   tasks_unavailable: 503,
   tasks_invalid: 400,

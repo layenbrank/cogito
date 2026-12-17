@@ -16,10 +16,10 @@ import { formatTabTitle } from '@/features/browser/address'
 import { useBrowserStore } from '@/features/browser/store'
 import { useTerminalStore } from '@/stores/terminal'
 import { useCorexStore } from '@/stores/corex'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 
-import { buildCapabilitySummary } from '@/features/agent/model/capabilities'
-import type { PromptContext } from '@/features/agent/model/prompts'
+import { buildCapabilitySummary } from '@/features/agent/context/model/capabilities'
+import type { PromptContext } from '@/features/agent/context/prompts'
 
 const CAPABILITY_MAX_CHARS = 6000
 const BROWSER_TAB_LINE_MAX = 12

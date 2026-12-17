@@ -18,7 +18,7 @@ import {
   compactThreadSession,
   readGooseAutoCompactThreshold,
   writeGooseAutoCompactThreshold
-} from '@/features/agent/port/session'
+} from '@/features/agent/session/port'
 import { findCacheHitRate, useRunMetrics } from '@/features/agent/run-metrics'
 import { CONTEXT_SEGMENT_META, type ContextSegmentKey } from '@/features/agent/context-breakdown'
 

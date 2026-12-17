@@ -31,12 +31,12 @@ import {
   followBackgroundTurn,
   isTerminalEvent,
   onBackgroundTurnFinished
-} from '@/features/agent/acp/background-turn'
+} from '@/features/agent/run/background-turn'
 import { readGoalRun } from '@/features/agent/goal-run'
 import { requestGoalRefresh } from '@/features/agent/goal/refresh'
 
 /**
- * 订阅函数由 `port/session/module.ts` 注入（它就是 `resumeThreadRun`）。
+ * 订阅函数由 `port/session/index.ts` 在启动装配时注入（它就是 `resumeThreadRun`）。
  *
  * 不直接 import：`session.ts` 需要 import 本模块来在 `goal` 帧上挂/摘泵，
  * 反向 import 会成环。注入点只有一个，且缺省时安全 no-op。

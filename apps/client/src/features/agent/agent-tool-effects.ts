@@ -87,8 +87,20 @@ function resetToolEffects(): void {
   lastError = null
 }
 
+/**
+ * 快照当前工具效果目录（`含 server 前缀剥离后的工具名 → 是否只读`），随 run 发给宿主。
+ * 未加载时返回 null（宿主回退名字启发式）。
+ */
+function readToolEffectMap(): Record<string, boolean> | null {
+  if (!effects) return null
+  const map: Record<string, boolean> = {}
+  for (const [name, readOnly] of effects) map[name] = readOnly
+  return map
+}
+
 export {
   ensureToolEffects,
+  readToolEffectMap,
   readToolEffectsError,
   readToolEffectsStatus,
   readToolReadOnly,

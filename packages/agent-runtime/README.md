@@ -6,6 +6,10 @@ agentd 协议客户端（**环境无关**）：传输、SSE 事件流、审批�
 两端各写一份「`sync` 帧怎么处理」「只读档该不该拦写工具」，必然有一端写错，而错了的表
 现是「界面卡在思考中」「工具在你没同意时执行」这类最难查的问题。
 
+> 2026-12 起：规范事件类型与 `decideApproval` 唯一实现已迁到 `@cogito/agent-protocol`
+> （`./events` / `./policy`）；本包的 `./policy`、`./acp` 等旧导出保留为兼容适配层
+> （供 `apps/extension`、`apps/studio` 不改源码继续使用），新代码请直接用 protocol 包。
+
 ## 子路径
 
 | 导入 | 内容 |

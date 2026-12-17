@@ -7,10 +7,9 @@
  * 内联**不挂工具**：一轮里若触发审批，这里没有审批 UI，只能等票据超时，用户看到的就是
  * 「卡住」。现在不只靠提示词 —— `withTools: false` 让这一轮真的拿不到 MCP 工具（F-015）。
  */
-import { closeThreadSession, runThreadPrompt } from '@/features/agent/port/session'
-import { parseAcpStreamEvent } from '@/features/agent/acp/stream'
-import { prepareTarget } from '@/features/agent/acp/target-guard'
-import { buildModelPort } from '@/features/agent/port/model'
+import { closeThreadSession, runThreadPrompt } from '@/features/agent/session/port'
+import { prepareTarget } from '@/features/agent/backends/local/target-guard'
+import { buildModelPort } from '@/features/agent/run/model'
 
 /** 内联会话的 thread 前缀：这些 id 不会出现在会话列表里，仅用于区分日志 */
 const INLINE_THREAD_PREFIX = 'inline-'
@@ -26,13 +25,6 @@ interface InlinePromptInput {
 const INLINE_SYSTEM_PROMPT = `你是 Markdown 写作助手，正在协助用户编辑一篇笔记。
 只输出可以直接放进正文的 Markdown：不要解释、不要加代码围栏、不要重复用户已写的内容。
 不要调用任何工具，也不要向用户提问。`
-
-/** 一条用于收集文本块的归组器：内联只关心正文，不需要区分段落 */
-function makeTextBlockID(): (messageId: string | null | undefined, kind: string) => string {
-  return function (messageId, kind) {
-    return `${kind}:${messageId ?? 'run'}`
-  }
-}
 
 async function prepareProvider(providerID: string, modelID: string): Promise<void> {
   return prepareTarget(providerID, modelID, 'agent.inline')
@@ -52,7 +44,6 @@ async function runInlinePrompt(input: InlinePromptInput): Promise<string> {
   await prepareProvider(target.providerID, target.model)
 
   const threadID = `${INLINE_THREAD_PREFIX}${crypto.randomUUID()}`
-  const blockID = makeTextBlockID()
   let content = ''
   try {
     for await (const item of runThreadPrompt(threadID, {
@@ -64,9 +55,8 @@ async function runInlinePrompt(input: InlinePromptInput): Promise<string> {
       modelID: target.model,
       signal: input.signal
     })) {
-      if (item.kind !== 'update') continue
-      const event = parseAcpStreamEvent(item.update, { blockID })
-      if (event?.kind === 'text') content += event.text
+      if (item.kind !== 'event') continue
+      if (item.event.kind === 'text') content += item.event.text
     }
   } finally {
     closeThreadSession(threadID)

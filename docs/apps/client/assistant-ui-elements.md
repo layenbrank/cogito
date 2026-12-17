@@ -749,7 +749,7 @@ labels 注入。
 
 **温度口径**：`temperature` 先钳进 `0…2`、`NaN` 当 0、`toFixed(1)` 显示；回调收到的是
 **滑杆原始值**（钳制只发生在展示层）。本仓 `GOOSE_TEMPERATURE` 只收 `0–1`，
-所以宿主写 goose 前再用 `toGooseTemperature` 钳一次（`features/agent/model/tuning.ts`）。
+所以宿主写 goose 前再用 `toGooseTemperature` 钳一次（`features/agent/context/model/tuning.ts`）。
 
 **挂载点（`model-tuning-section.tsx`，设置 · 模型页顶部）**：
 

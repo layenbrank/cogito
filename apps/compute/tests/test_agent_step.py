@@ -25,8 +25,8 @@ import pytest
 from httpx import AsyncClient, Response
 
 from compute import errors
-from compute.agent_runtime import memory, tools
-from compute.agent_runtime.router import STEP_PATH, SYSTEM_PROMPT
+from compute.agent_step import memory, tools
+from compute.agent_step.router import STEP_PATH, SYSTEM_PROMPT
 from compute.cogito_client import SCOPE_ASSET_READ, CogitoClient
 from support import (
     ASSET_ID,
@@ -843,3 +843,4 @@ async def test_usage_is_passed_through_but_never_invented(
         "completionTokens": 0,
         "totalTokens": 0,
     }
+

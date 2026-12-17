@@ -7,28 +7,29 @@
  * 会话会落库（`agent_session` id = `automation-<runId>`），进侧栏「自动化」分组，
  * 跑完保留，可回看；不再「跑完即弃」。
  */
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listenAgentEvent, type UnlistenFn } from '@/features/agent/transport/tauri'
 import { LOCAL_FORMAT } from '@cogito/chat/adapters/thread-history'
 import { v4 as UUIDV4 } from 'uuid'
 
-import { ensureBackgroundTurn, abortBackgroundTurn, followBackgroundTurn } from '@/features/agent/acp/background-turn'
+import { ensureBackgroundTurn, abortBackgroundTurn, followBackgroundTurn } from '@/features/agent/run/background-turn'
 import {
   closeThreadSession,
   respondToApproval,
   respondToElicitation,
+  resumeThreadRun,
   runThreadPrompt
-} from '@/features/agent/port/session'
-import { markRunFinished, markRunStarted } from '@/features/agent/acp/run-state'
-import { parseAcpStreamEvent } from '@/features/agent/acp/stream'
-import { prepareTarget } from '@/features/agent/acp/target-guard'
+} from '@/features/agent/session/port'
+import { markRunFinished, markRunStarted } from '@/features/agent/run/run-state'
+import { prepareTarget } from '@/features/agent/backends/local/target-guard'
 import { applyTransientApproval, releaseTransientApproval } from '@/features/agent/approval'
 import { clearThinkingLevelFor, writeThinkingLevelFor } from '@/features/agent/thinking-level'
-import { advanceGoal, beginGoalTurn, findGoalSignal, startGoalRun } from '@/features/agent/goal-run'
+import { applyGoalSnapshot, startGoalRun } from '@/features/agent/goal-run'
+import { readAgentdGoal, startAgentdGoal, transitionAgentdGoal } from '@/features/agent/goal/port'
 import { writeAgentModeFor, readAgentModeFor } from '@/features/agent/mode'
 import { notifyAutomationRun } from '@/features/agent/notify'
 import { readPlanFile } from '@/features/agent/plan'
-import { historyPort } from '@/features/agent/port/instance'
-import { buildModelPort } from '@/features/agent/port/model'
+import { historyPort } from '@/features/agent/session/instance'
+import { buildModelPort } from '@/features/agent/run/model'
 import { buildBoundPlanPrompt, findBoundPlanTarget } from '@/features/automation/bound-plan'
 import {
   listPickableSessions,
@@ -68,7 +69,7 @@ import {
   toRetryExhausted,
   type RunFailure
 } from '@/features/automation/run-outcome'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 import { useProviderStore } from '@/stores/provider'
 import type { ThinkingLevel } from '@/features/persist'
 import { reportCaught } from '@/utils/exception-report'
@@ -92,12 +93,6 @@ const active = new Set<string>()
 
 /** 运行中的控制器：任务页的「取消」按 runId 找到它 */
 const controllers = new Map<string, AbortController>()
-
-function makeBlockID(): (messageId: string | null | undefined, kind: string) => string {
-  return function (messageId, kind) {
-    return `${kind}:${messageId ?? 'run'}`
-  }
-}
 
 function findThreadID(runId: string): string {
   return `${THREAD_PREFIX}${runId}`
@@ -384,7 +379,6 @@ async function runOnePrompt(
   signal: AbortSignal,
   allowShell: boolean
 ): Promise<string> {
-  const blockID = makeBlockID()
   let content = ''
 
   async function* start(cancelSignal: AbortSignal) {
@@ -401,13 +395,17 @@ async function runOnePrompt(
         // 只读档：写工具根本不进 `tools/list`。审批层的拒绝是第二道，
         // 只靠它会让模型收到「用户拒绝」而放弃取证。
         readOnlyTools: input.approval !== 'auto',
+        constraint: {
+          workdir: input.workdir,
+          allowShell: input.approval === 'auto' && allowShell
+        },
         signal: cancelSignal
       })) {
-        if (item.kind === 'update') {
-          const parsed = parseAcpStreamEvent(item.update, { blockID })
-          if (parsed) yield parsed
+        if (item.kind === 'event') {
+          yield item.event
           continue
         }
+        if (item.kind === 'update' || item.kind === 'replay') continue
         if (item.kind === 'approval') {
           if (item.event.kind === 'tool-approval-request') {
             // 自动批准不等于「爱改哪儿改哪儿」：越出任务目录 / 未授权命令一律打回给模型，
@@ -418,7 +416,7 @@ async function runOnePrompt(
               root: input.workdir,
               toolName: item.event.toolName,
               input: item.event.input,
-              locations: item.params.toolCall.locations
+              locations: item.event.locations
             })
             if (decision.allow) {
               input.counters.granted += 1
@@ -601,46 +599,103 @@ async function runGoalPhase(input: {
   const summary = input.prompt.slice(0, 120)
   startGoalRun(input.threadID, { summary, detail: input.prompt }, input.budget, input.prompt)
   await writeAgentModeFor(input.threadID, 'goal')
+  const instructions = findAutomationSystemPrompt(input.approval, 'goal', input.workdir)
+  let hostStarted = false
+  const pauseHostGoal = function (): void {
+    void abortBackgroundTurn(input.threadID).catch(function (error: unknown) {
+      reportCaught('agent.automation.abortTurn', error, 'warning')
+    })
+    if (!hostStarted) return
+    void transitionAgentdGoal(input.threadID, 'paused', 'automation_stop').catch(function (error: unknown) {
+      reportCaught('agent.automation.goalPause', error, 'warning')
+    })
+  }
+  input.signal.addEventListener('abort', pauseHostGoal, { once: true })
   try {
     await appendChatMessage(input.threadID, 'user', input.prompt)
-
-    let nextPrompt = input.prompt
-    let lastContent = ''
-    let turns = 0
-    while (turns < input.budget + 1) {
-      // 预算内多轮最容易「越跑越远」：每轮开头都要看一次取消与墙钟
-      throwIfRunStopped(input.signal)
-      turns += 1
-      beginGoalTurn(input.threadID)
-      lastContent = await runOnePrompt(
-        {
-          threadID: input.threadID,
-          text: nextPrompt,
-          systemText: findAutomationSystemPrompt(input.approval, 'goal', input.workdir),
-          workspaceID: input.workspaceId,
-          cwd: input.cwd,
-          workdir: input.workdir,
-          target: input.target,
-          approval: input.approval,
-          counters: input.counters
-        },
-        // 每轮都发 stream：新泵起来后 UI 要 reload/resume，不能只首轮切一次
-        { ...input.streamHost, phase: 'goal' },
-        input.signal,
-        input.allowShell
-      )
-      await appendAssistantUnlessPresent(input.threadID, lastContent)
-
-      // 无人值守：没有收尾标记就继续推，直到 GOAL_DONE 或预算耗尽
-      const goalSignal = findGoalSignal(lastContent)
-      const reason = goalSignal === 'done' ? 'done' : 'continue'
-      const outcome = advanceGoal(input.threadID, reason)
-      if (outcome.kind !== 'dispatch') break
-      nextPrompt = outcome.prompt
-      await appendChatMessage(input.threadID, 'user', nextPrompt)
+    // 首轮仍由前台发出：建立 goose 会话 / MCP / 目录指纹，并把本轮 policy+约束交给宿主。
+    // 之后的目标规划、逐任务推进与审计全部由 agentd goal loop 驱动。
+    let lastContent = await runOnePrompt(
+      {
+        threadID: input.threadID,
+        text: input.prompt,
+        systemText: instructions,
+        workspaceID: input.workspaceId,
+        cwd: input.cwd,
+        workdir: input.workdir,
+        target: input.target,
+        approval: input.approval,
+        counters: input.counters
+      },
+      { ...input.streamHost, phase: 'goal' },
+      input.signal,
+      input.allowShell
+    )
+    await appendAssistantUnlessPresent(input.threadID, lastContent)
+    throwIfRunStopped(input.signal)
+    hostStarted = true
+    await startAgentdGoal(input.threadID, {
+      objective: input.prompt,
+      turnBudget: input.budget,
+      instructions
+    })
+    const first = await readAgentdGoal(input.threadID)
+    applyGoalSnapshot(input.threadID, first)
+    while (!input.signal.aborted) {
+      const snapshot = await readAgentdGoal(input.threadID)
+      applyGoalSnapshot(input.threadID, snapshot)
+      if (!snapshot.goal || snapshot.goal.status !== 'active') break
+      await ensureBackgroundTurn(input.threadID, function (cancelSignal) {
+        return resumeThreadRun(input.threadID, cancelSignal)
+      })
+      let segment = ''
+      let abortedByHost = false
+      for await (const event of followBackgroundTurn(input.threadID, input.signal)) {
+        if (input.signal.aborted) break
+        if (event.kind === 'text') {
+          segment += event.text
+          continue
+        }
+        if (event.kind === 'elicitation-request') {
+          respondToElicitation({ elicitationId: event.elicitationId, action: 'cancel' })
+          continue
+        }
+        if (event.kind === 'tool-approval-request') {
+          respondToApproval({ toolCallId: event.toolCallId, approved: false })
+          continue
+        }
+        if (event.kind === 'error') {
+          throw new Error(event.message)
+        }
+        if (event.kind === 'aborted') {
+          abortedByHost = true
+          break
+        }
+        if (event.kind === 'finish') break
+      }
+      if (input.signal.aborted) throwIfRunStopped(input.signal)
+      if (abortedByHost) throw new RunFailureError('failed', 'aborted', '模型侧已中止本轮')
+      if (segment.trim()) {
+        lastContent = segment
+        await appendAssistantUnlessPresent(input.threadID, lastContent)
+      }
+      await sleep(400, input.signal)
     }
+    throwIfRunStopped(input.signal)
     return lastContent
   } finally {
+    input.signal.removeEventListener('abort', pauseHostGoal)
+    if (hostStarted) {
+      const final = await readAgentdGoal(input.threadID).catch(function () {
+        return null
+      })
+      if (final) applyGoalSnapshot(input.threadID, final)
+      if (final?.goal?.status === 'active') {
+        void transitionAgentdGoal(input.threadID, 'paused', 'automation_stopped').catch(function (error: unknown) {
+          reportCaught('agent.automation.goalPause', error, 'warning')
+        })
+      }
+    }
     // 只在仍停在 goal 时还原：用户中途自己切走就以他的为准
     if (readAgentModeFor(input.threadID) === 'goal') {
       await writeAgentModeFor(input.threadID, modeBefore).catch(function (error: unknown) {
@@ -995,8 +1050,8 @@ async function cancelAutomationRun(runId: string, reason?: string): Promise<void
  * 安装事件监听。返回取消监听的函数（组件卸载时调用）。
  */
 async function installAutomationRunner(): Promise<UnlistenFn> {
-  return listen(EVENTS.AUTOMATION_DUE, function (event) {
-    const parsed = AutomationDueSchema.safeParse(event.payload)
+  return listenAgentEvent(EVENTS.AUTOMATION_DUE, function (payload) {
+    const parsed = AutomationDueSchema.safeParse(payload)
     if (!parsed.success) {
       reportCaught('agent.automation.payload', parsed.error, 'warning')
       return

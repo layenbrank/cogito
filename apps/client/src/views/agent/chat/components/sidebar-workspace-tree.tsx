@@ -16,9 +16,9 @@ import { useState } from 'react'
 
 import styles from './sidebar.module.scss'
 import { SidebarSessionRow } from './sidebar-session-row.tsx'
-import { UNGROUPED_WORKSPACE, findWorkspaceIcon } from '@/features/agent/model/workspace'
+import { UNGROUPED_WORKSPACE, findWorkspaceIcon } from '@/features/agent/workspace/appearance'
 import type { SidebarSession } from './use-sidebar-branches.ts'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 
 interface WorkspaceBranch {
   id: string

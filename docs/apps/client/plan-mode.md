@@ -2,7 +2,7 @@
 
 > 2026-11 复盘。**结论先行**：计划里不要再有「清单」，执行时也只发正文。
 >
-> **路径已变**：下文提到的 `acp/session.ts` 已不存在，现为 `features/agent/port/session.ts`；
+> **路径已变**：下文提到的 `acp/session.ts` 已不存在，现为 `features/agent/session/port.ts`；
 > 审批由 agentd 的审批服务承担。当前实现偏差见 [agent-audit.md](./agent-audit.md)。
 
 ## 问题

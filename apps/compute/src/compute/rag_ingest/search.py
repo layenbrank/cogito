@@ -2,7 +2,7 @@
 
 两个消费者共用 [`find`]：
 
-* **服务端 agent 步**（`agent_runtime`）把它当工具内部调用，不经过 HTTP；
+* **服务端 agent 步**（`agent_step`）把它当工具内部调用，不经过 HTTP；
 * **客户端知识库**（cogito `POST /api/v1/rag/search`）走本模块的端点 —— 那边是用户点「检索」
   发起的，不是模型的决定，所以必须有一个能被 cogito 调到的入口。
 
@@ -165,3 +165,4 @@ async def search(request: Request, body: SearchRequest) -> JSONResponse:
         raise errors.dependency_unavailable(str(exc)) from exc
 
     return JSONResponse(SearchResponse.from_hits(hits).wire())
+

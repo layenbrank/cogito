@@ -1,7 +1,7 @@
 /**
  * 添加 MCP 扩展的内联表单：名称 + 传输形态（streamable HTTP / stdio）+ 形态专有字段。
  *
- * 「表单文本 → 线格式」的转换在 `features/agent/model/extension.ts`（纯函数，有单测）；
+ * 「表单文本 → 线格式」的转换在 `features/agent/context/model/extension.ts`（纯函数，有单测）；
  * 这里只管取值、报错与提交。
  */
 import { Button } from '@cogito/design/components/button'
@@ -18,16 +18,16 @@ import { Textarea } from '@cogito/design/components/textarea'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
-import { findAcpHandle } from '@/features/agent/port/agentd-connection'
-import { addConfigExtension } from '@/features/agent/acp/goose-extensions'
-import { waitGooseReady } from '@/features/agent/port/session'
+import { findAcpHandle } from '@/features/agent/transport/agentd-connection'
+import { addConfigExtension } from '@/features/agent/backends/local/goose-extensions'
+import { waitGooseReady } from '@/features/agent/session/port'
 import {
   buildExtension,
   makeExtensionDraft,
   findExtensionName,
   type ExtensionDraft,
   type ExtensionServer
-} from '@/features/agent/model/extension'
+} from '@/features/agent/context/model/extension'
 import styles from '@/views/agent/settings/settings.module.scss'
 
 interface ExtensionFormProps {

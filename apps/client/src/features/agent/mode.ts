@@ -13,7 +13,7 @@
  *   动手只走右栏「开始执行」，不靠用户消息里的「继续」猜。
  * 目标模式启停会强制/恢复自动审批并完整 sync goose。
  *
- * Goal 终态：`done`（GOAL_DONE）/ `exhausted`（预算用尽）/ `paused`（用户或插话）
+ * Goal 终态：`done` / `exhausted`（预算用尽）/ `paused`（用户或插话）
  * 三者互不覆盖；见 `finishGoalRun`。
  */
 import {
@@ -120,9 +120,7 @@ const GOAL_GUIDANCE = `【目标模式】围绕一个**可验证的终态**持�
 未达成项与卡点原因；每条附后续选项（A / B / C），标明你推荐哪个及理由 ——
 用户回来能直接拍板，不用重新调研一遍。
 
-最后**单独一行**输出收尾标记（客户端据此判断是否继续推进）：
-\`GOAL_DONE\` —— 全部标准达成；
-\`GOAL_CONTINUE\` —— 还有未达成项，需要继续下一轮。`
+进度以 \`cogito_goal_get\` / \`cogito_goal_update\` 工具为准（宿主据此推进与收尾，**不要**用口头宣布或文本标记代替工具调用）。`
 
 /**
  * 模式总表：**键顺序即展示顺序**（执行 → 计划 → 问答 → 目标）。
@@ -238,7 +236,7 @@ function enqueueModeWrite(task: () => Promise<void>): Promise<void> {
 /** 把「有效审批档」推给 goose（计划模式只读 / 离开计划回到用户偏好），不落偏好 */
 async function pushEffectiveApproval(threadID: string): Promise<void> {
   try {
-    const mod = await import('@/features/agent/acp/sync-thread-approval')
+    const mod = await import('@/features/agent/backends/local/sync-thread-approval')
     await mod.syncApprovalForThread(threadID)
   } catch (error) {
     console.warn('[agent/mode] 同步有效审批档到 goose 失败:', error)

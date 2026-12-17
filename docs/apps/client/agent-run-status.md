@@ -1,8 +1,8 @@
 # 回合尾注：这一轮是怎么结束的
 
-> **路径已变**：下文提到的 `features/agent/acp/session.ts` 已不存在；事件泵现在是
+> **路径已变**：下文提到的 `features/agent/backends/local/session.ts` 已不存在；事件泵现在是
 > `@cogito/agent-runtime/agentd/turn`（`runTurn` / `pumpTurn`），client 的
-> `features/agent/port/session.ts` 只做适配与策略。未终态的结束已不再靠猜：状态机只会给出
+> `features/agent/session/port.ts` 只做适配与策略。未终态的结束已不再靠猜：状态机只会给出
 > `stop`（`end_turn` / `cancelled`）或带 `code` 的 `TurnFailure`
 > （`subscribe_failed` / `run_rejected` / `stream_closed` / `idle_timeout` / `run_failed`）。
 > 已知问题与已修项见 [agent-audit.md](./agent-audit.md)。
@@ -45,7 +45,7 @@
 
 ## 顺带修掉的一个「静默中断」
 
-`features/agent/acp/session.ts` 的 update 泵以前没有 catch：`nextUpdate()` 一旦抛错
+`features/agent/backends/local/session.ts` 的 update 泵以前没有 catch：`nextUpdate()` 一旦抛错
 （连接断开、goose 进程崩了），这一轮不会再有 `stop` 事件，`queue.take()` 会一直等 ——
 界面永远停在「思考中」，用户看到的是「对话突然没声了」，也看不到错误。
 
@@ -54,7 +54,7 @@
 
 ## 错误与中断：三种「没跑完」要分开
 
-上面那张表只解决**显示**，真正的判据在 `apps/client/src/features/agent/acp/run-error.ts`。
+上面那张表只解决**显示**，真正的判据在 `apps/client/src/features/agent/backends/local/run-error.ts`。
 一轮 prompt 结束得「不对劲」有三类，以前它们在代码里长得几乎一样，于是用户看到的是
 一句英文内部消息弹在对话里：
 
@@ -83,7 +83,7 @@ ACP SDK 的 `ActiveSession.prompt()` 在请求被拒时会把**排队中的 `nex
   `Connection closed` / `Failed to fetch` / `ECONNREFUSED` 这类消息，就换成上面那句中文，
   **原始错误留在 `cause`**，异常上报照样拿得到根因。
 
-判据都是纯函数，单测在 `apps/client/src/features/agent/acp/run-error.test.ts`。
+判据都是纯函数，单测在 `apps/client/src/features/agent/backends/local/run-error.test.ts`。
 
 ## 会话的「已读 / 未读」
 
@@ -148,8 +148,8 @@ ACP SDK 的 `ActiveSession.prompt()` 在请求被拒时会把**排队中的 `nex
 
 - agentd `src/error-kind.ts`：`classifyRunFailure()` 产出 `run.failed` 日志行与
   `runs.failed` 计数，并把 `errorKind` 塞进 `status`（`phase: 'settled'`）事件；
-- 客户端 `features/agent/acp/run-error.ts`：`annotateRunFailure()` 把归因拼到消息前面
-  （`模型 / 网关：Upstream 429 ...`），由 `features/agent/port/session.ts` 在 `settled`
+- 客户端 `features/agent/backends/local/run-error.ts`：`annotateRunFailure()` 把归因拼到消息前面
+  （`模型 / 网关：Upstream 429 ...`），由 `features/agent/session/port.ts` 在 `settled`
   分支调用；
 - 工具卡：`views/agent/chat/components/tool-card-body.tsx` 的 `ToolFailureNote` 用
   `features/agent/failure-source.ts` 判断「这张卡是工具自己坏了，还是授权/连接」，「复制

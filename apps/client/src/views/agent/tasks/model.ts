@@ -6,7 +6,7 @@
  */
 import { isValidSchedule } from '@/features/automation/describe-schedule'
 import { parseAutomationThinking } from '@/features/automation/run-plan'
-import { THINKING_OPTIONS } from '@/features/agent/model/model-prefs'
+import { THINKING_OPTIONS } from '@/features/agent/context/model/model-prefs'
 import type { ThinkingLevel } from '@/features/persist'
 import { GOAL_BUDGET_OPTIONS } from '@/features/agent/goal-run'
 import type {

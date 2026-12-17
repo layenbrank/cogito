@@ -46,45 +46,8 @@
       "apps/client/src/stores/spaces.ts -> @/views/knowledge/lib/wiki-scaffold.ts",
       "apps/client/src/stores/spaces.ts -> @/views/knowledge/lib/wiki-templates.ts"
     ],
-    "service-no-ui": [
-      "apps/client/src/features/agent/port/session/service/readiness.ts -> @tauri-apps/api/event",
-      "apps/client/src/features/agent/port/session/service/thread-record.ts -> @tauri-apps/api/path"
-    ],
-    "service-no-port-adapter": [
-      "apps/client/src/features/agent/port/model/service/prompt.ts -> @/features/agent/port/model/schema",
-      "apps/client/src/features/agent/port/model/service/prompt.ts -> @/features/agent/port/model/service/side-effects",
-      "apps/client/src/features/agent/port/model/service/run.ts -> @/features/agent/port/model/constant",
-      "apps/client/src/features/agent/port/model/service/run.ts -> @/features/agent/port/model/schema",
-      "apps/client/src/features/agent/port/model/service/run.ts -> @/features/agent/port/model/service/prompt",
-      "apps/client/src/features/agent/port/model/service/run.ts -> @/features/agent/port/model/service/route",
-      "apps/client/src/features/agent/port/model/service/run.ts -> @/features/agent/port/model/service/side-effects",
-      "apps/client/src/features/agent/port/model/service/run.ts -> @/features/agent/port/session",
-      "apps/client/src/features/agent/port/session/service/approval-bridge.ts -> ./thread-record",
-      "apps/client/src/features/agent/port/session/service/approval-bridge.ts -> @/features/agent/port/agentd-rpc",
-      "apps/client/src/features/agent/port/session/service/approval-bridge.ts -> @/features/agent/port/session/schema",
-      "apps/client/src/features/agent/port/session/service/goose-tuning.ts -> ./readiness",
-      "apps/client/src/features/agent/port/session/service/goose-tuning.ts -> ./thread-record",
-      "apps/client/src/features/agent/port/session/service/goose-tuning.ts -> @/features/agent/port/agentd-rpc",
-      "apps/client/src/features/agent/port/session/service/goose-tuning.ts -> @/features/agent/port/session/constant",
-      "apps/client/src/features/agent/port/session/service/mcp-servers.ts -> @/features/agent/port/session/constant",
-      "apps/client/src/features/agent/port/session/service/mcp-servers.ts -> @/features/agent/port/session/repository",
-      "apps/client/src/features/agent/port/session/service/mcp-servers.ts -> @/features/agent/port/session/schema",
-      "apps/client/src/features/agent/port/session/service/readiness.ts -> ./thread-record",
-      "apps/client/src/features/agent/port/session/service/readiness.ts -> @/features/agent/port/agentd-connection",
-      "apps/client/src/features/agent/port/session/service/readiness.ts -> @/features/agent/port/session/constant",
-      "apps/client/src/features/agent/port/session/service/thread-record.ts -> @/features/agent/port/agentd-rpc",
-      "apps/client/src/features/agent/port/session/service/thread-record.ts -> @/features/agent/port/session/repository",
-      "apps/client/src/features/agent/port/session/service/thread-record.ts -> @/features/agent/port/session/schema",
-      "apps/client/src/features/agent/port/session/service/turn.ts -> ./approval-bridge",
-      "apps/client/src/features/agent/port/session/service/turn.ts -> ./goose-tuning",
-      "apps/client/src/features/agent/port/session/service/turn.ts -> ./mcp-servers",
-      "apps/client/src/features/agent/port/session/service/turn.ts -> ./readiness",
-      "apps/client/src/features/agent/port/session/service/turn.ts -> ./thread-record",
-      "apps/client/src/features/agent/port/session/service/turn.ts -> @/features/agent/port/agentd-rpc",
-      "apps/client/src/features/agent/port/session/service/turn.ts -> @/features/agent/port/session/constant",
-      "apps/client/src/features/agent/port/session/service/turn.ts -> @/features/agent/port/session/repository",
-      "apps/client/src/features/agent/port/session/service/turn.ts -> @/features/agent/port/session/schema"
-    ]
+    "service-no-ui": [],
+    "service-no-port-adapter": []
   },
   "cycles": [
     "apps/client/src/stores/spaces.ts|apps/client/src/views/knowledge/lib/doc-search.ts|apps/client/src/views/knowledge/lib/search-hybrid.ts|apps/client/src/views/knowledge/lib/vector-store.ts",

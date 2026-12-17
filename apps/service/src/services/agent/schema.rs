@@ -77,6 +77,55 @@ pub struct TaskR {
 /// 编排那边因此也派生了 `ToSchema`——**契约与协议共用一份形状**，是这里刻意的取舍。
 pub type PendingApprovalR = crate::orchestrations::agent::PendingApproval;
 
+/// 规范 Thread 投影（`@cogito/agent-protocol/backend`）。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadR {
+    #[serde(rename = "threadID")]
+    pub thread_id: String,
+    pub backend: String,
+    pub objective: String,
+    pub status: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadTurnR {
+    #[serde(rename = "runID")]
+    pub run_id: String,
+    pub status: String,
+    pub steps: i32,
+    pub max_steps: i32,
+    pub progress: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadGateR {
+    #[serde(rename = "gateID")]
+    pub gate_id: String,
+    #[serde(rename = "threadID")]
+    pub thread_id: String,
+    pub status: String,
+    pub step: Option<i32>,
+    pub tool: Option<String>,
+    pub arguments: Option<String>,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadSnapshotR {
+    pub thread: ThreadR,
+    pub turn: ThreadTurnR,
+    pub gates: Vec<ThreadGateR>,
+    pub result: Option<Value>,
+}
+
 /// 审批决定请求。
 ///
 /// 用**与台账、编排快照同一套字面量**（`APPROVED` / `REJECTED`）而不是自己再定一套动词：

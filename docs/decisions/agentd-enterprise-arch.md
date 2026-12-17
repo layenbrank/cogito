@@ -405,7 +405,7 @@ Select-String -Path src\*.ts,src\**\*.ts -Pattern '\bcreate[A-Z]\w*' -AllMatches
   1. `ssr.noExternal: true` —— 否则依赖被外部化成 `require('playwright-core')`，SEA 里没有
      `node_modules`，启动即崩；
   2. `format: 'cjs'` + `codeSplitting: false` —— SEA 只注入单个 `main.cjs`；
-  3. `inlinePlaywrightJson()` 插件原样可用：Vite 的 SSR transform 阶段同样对 `playwright-core`
+  3. `inlinePlaywrightJson()` 插件原样可用（该插件现已随 Playwright 外移到 `apps/browser-worker/vite.config.ts`）：Vite 的 SSR transform 阶段同样对 `playwright-core`
      生效，产物里只剩 `lib` / `bin` / `.local-browsers` / `cli.js` 四处**故意不动**的 join。
 - **实测对比**（同一台机器，同一入口）：rolldown 1.23 s / 10,208.77 kB；Vite 1.21 s / 10,192.07 kB。
   两者 `node dist/main.cjs --version`、真进程 `AGENTD_READY` + `/health`、`--experimental-sea-config`

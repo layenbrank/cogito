@@ -23,10 +23,14 @@ use tauri_plugin_shell::ShellExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tracing::{info, warn};
 
+mod handshake;
+use handshake::{
+    ReadyHandshake, drain_complete_lines, log_agentd_line, log_agentd_stderr, take_ready_line,
+};
+
 /// `/health` 回包里的服务名：用来确认端口上跑的确实是 agentd，而不是别人的同名端口。
 pub const SERVICE_NAME: &str = "cogito-agentd";
 
-const READY_PREFIX: &str = "AGENTD_READY ";
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_INTERVAL: Duration = Duration::from_millis(150);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
@@ -76,13 +80,6 @@ pub struct AgentdEndpoint {
     pub token: String,
 }
 
-/// stdout 握手行载荷（agentd `main.ts` 打的 `AGENTD_READY {...}`）。
-#[derive(Debug, Deserialize)]
-struct ReadyHandshake {
-    port: u16,
-    #[serde(default)]
-    pid: u32,
-}
 
 /// `/health` 回包里本模块关心的字段（其余字段忽略，免得 agentd 加字段就炸）。
 #[derive(Debug, Deserialize)]
@@ -534,7 +531,7 @@ fn build_command(
                 "0"
             },
         )
-        // 内嵌浏览器的调试端点：agentd 里的 Playwright 靠它连上来。两边必须用同一个值，
+        // 内嵌浏览器的调试端点：browser-worker 里的 Playwright 靠它连上来。两边必须用同一个值，
         // 所以这里显式下发（不靠用户环境变量）；`port()` 为 None 时下发空串 = 关闭。
         .env(
             "COGITO_BROWSE_CDP_PORT",
@@ -648,80 +645,6 @@ fn goose_binary_path() -> Option<String> {
     None
 }
 
-/// agentd 单行日志的上限：一条 10MB 的 stdout 不该把日志文件撑爆。
-const AGENTD_LINE_MAX_CHARS: usize = 4096;
-
-/// agentd 的 stdout（`AGENTD_EVENT {...}` / `[acp] …`）落进应用日志。
-///
-/// tauri-plugin-log 只收 tracing 的输出：不在这里转发，agentd 的日志就只存在于
-/// 它自己的管道里，`logs/` 目录下永远看不到 —— 这正是「没有任何日志」的根因。
-fn log_agentd_line(line: &str) {
-    let text = line.trim_end();
-    if text.is_empty() {
-        return;
-    }
-    info!(target: "agentd", "{}", clip_agentd_line(text));
-}
-
-/// agentd 的 stderr（goose 的 stderr 也经这里上来）按 warn 记。
-fn log_agentd_stderr(line: &str) {
-    let text = line.trim_end();
-    if text.is_empty() {
-        return;
-    }
-    warn!(target: "agentd", "{}", clip_agentd_line(text));
-}
-
-fn clip_agentd_line(line: &str) -> String {
-    if line.chars().count() <= AGENTD_LINE_MAX_CHARS {
-        return line.to_string();
-    }
-    let mut clipped: String = line.chars().take(AGENTD_LINE_MAX_CHARS).collect();
-    clipped.push_str("…（截断）");
-    clipped
-}
-
-/// 从缓冲里摘出完整行；半行留在缓冲里等下一批（stdio 的 chunk 与行边界无关）。
-fn drain_complete_lines(buffer: &mut String) -> Vec<String> {
-    let mut lines = Vec::new();
-    while let Some(index) = buffer.find('\n') {
-        let mut line: String = buffer.drain(..=index).collect();
-        line.pop();
-        if line.ends_with('\r') {
-            line.pop();
-        }
-        if !line.trim().is_empty() {
-            lines.push(line);
-        }
-    }
-    lines
-}
-
-/// 从 stdout 缓冲里取 `AGENTD_READY {json}` 行（半行会留在缓冲里等下一批）。
-///
-/// 其余完整行交给 `on_other`：它们同样有诊断价值（就绪前的 `AGENTD_EVENT`、
-/// 配置错误提示），不能随着握手解析一起被丢掉。
-fn take_ready_line(buffer: &mut String, on_other: &mut impl FnMut(&str)) -> Option<ReadyHandshake> {
-    loop {
-        let newline = buffer.find('\n')?;
-        let mut line = buffer.drain(..=newline).collect::<String>();
-        if line.ends_with('\n') {
-            line.pop();
-        }
-        if line.ends_with('\r') {
-            line.pop();
-        }
-        let Some(rest) = line.strip_prefix(READY_PREFIX) else {
-            on_other(&line);
-            continue;
-        };
-        // 坏行不终止扫描：后面可能还有一条好的握手行（agentd 重启时会出现）
-        if let Ok(ready) = serde_json::from_str::<ReadyHandshake>(rest.trim()) {
-            return Some(ready);
-        }
-    }
-}
-
 /// `GET /health`：**no_proxy** 是本机侧车的硬要求（系统代理会把回环请求吞成 502）。
 async fn probe_health(port: u16) -> Result<HealthPayload, String> {
     let client = reqwest::Client::builder()
@@ -752,6 +675,7 @@ async fn probe_health(port: u16) -> Result<HealthPayload, String> {
     }
     Ok(payload)
 }
+
 
 /// 应用退出时关闭 agentd：先请它自己退（`POST /admin/shutdown`），再兜底杀进程树。
 pub fn shutdown(app: &AppHandle) {
@@ -916,6 +840,43 @@ pub async fn restart_goose(app: &AppHandle) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// 重置 goose 手动审批偏好：备份并删除 `permission.yaml`（由 agentd 写口完成并重启内层 goose）。
+/// 返回备份文件路径；文件本来不存在时返回 `None`。
+#[derive(Deserialize)]
+struct ResetPermissionsResponse {
+    backup: Option<String>,
+}
+
+pub async fn reset_goose_permissions(app: &AppHandle) -> Result<Option<String>, String> {
+    let endpoint = app
+        .try_state::<AgentdState>()
+        .and_then(|state| state.endpoint())
+        .ok_or_else(|| "agentd 未就绪".to_string())?;
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|error| format!("创建请求客户端失败: {error}"))?;
+    let response = client
+        .post(format!("{}/goose/permissions/reset", endpoint.base_url))
+        .bearer_auth(&endpoint.token)
+        .send()
+        .await
+        .map_err(|error| format!("请求 agentd 重置 goose 权限失败: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "agentd /goose/permissions/reset 返回 HTTP {}",
+            response.status()
+        ));
+    }
+    let body: ResetPermissionsResponse = response
+        .json()
+        .await
+        .map_err(|error| format!("解析 agentd 权限重置回包失败: {error}"))?;
+    Ok(body.backup)
 }
 
 #[cfg(windows)]

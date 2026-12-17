@@ -10,7 +10,7 @@ import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ExtensionEntry } from '@/features/agent/model/extension'
+import type { ExtensionEntry } from '@/features/agent/context/model/extension'
 
 vi.mock('@iconify/react/offline', function () {
   return {

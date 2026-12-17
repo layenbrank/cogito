@@ -1,5 +1,5 @@
-import { type GooseProviderEntry } from '@/features/agent/acp/goose-providers'
-import { stringifyModels } from '@/features/agent/model/providers'
+import { type GooseProviderEntry } from '@/features/agent/backends/local/goose-providers'
+import { stringifyModels } from '@/features/agent/context/model/providers'
 import { useProviderStore, type AgentProvider } from '@/stores/provider'
 
 function findHostValue(values: Record<string, string>): string | null {

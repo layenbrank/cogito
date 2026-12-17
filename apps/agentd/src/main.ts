@@ -16,9 +16,13 @@ import { EventHub } from '@/application/events/hub'
 import { RunEventStore } from '@/infrastructure/db/event-store'
 import { GateStore } from '@/infrastructure/db/gate-store'
 import { compileGooseGraph } from '@/graph/module'
+import { VOLATILE_CHECKPOINT_CHANNELS } from '@/graph/schema'
+import { TurnEngine } from '@/graph/turn-engine'
 import { GoalStore } from '@/infrastructure/db/goal-store'
 import { TaskStore } from '@/infrastructure/db/task-store'
+import { ThreadSessionStore } from '@/infrastructure/db/thread-session-store'
 import { GooseSupervisor } from '@/goose/supervisor'
+import { resetPermissionsFile } from '@/goose/permissions-file'
 import { Observability } from '@/infrastructure/observability/observability'
 import { SERVICE_NAME, httpApp } from '@/server'
 import type { AgentdStatus } from '@/server'
@@ -198,25 +202,36 @@ async function bootstrap(): Promise<void> {
     return supervisor.stop()
   })
 
+  const engineOptions = {
+    supervisor,
+    approvals,
+    elicitations,
+    events,
+    // 每轮真实 input/output/cache 只能从 goose 的用量账本里读（ACP 只给 used/size）
+    goosePathRoot: config.goosePathRoot,
+    // 任务状态随系统提示注入：模型每轮都看得到目标 / 待办 / 计划
+    tasks,
+    // session 一建立就登记：取消路径不等 checkpoint 落盘
+    onSession: function (threadID: string, sessionID: string) {
+      sessions.remember(threadID, sessionID)
+    },
+    // 工具调用在 goose 内部跑：不在这里把日志接上，文件里就只剩「这一轮失败了」
+    logEvent: observability.event,
+    metrics: observability.metrics
+  }
+  const turnEngine = new TurnEngine(engineOptions)
+  const threadSessionState = new ThreadSessionStore(db)
   const agentServer = assembleAgentServer({
     graph: compileGooseGraph({
-      supervisor,
-      checkpointer: new SqliteSaver(db),
-      approvals,
-      elicitations,
-      events,
-      // 每轮真实 input/output/cache 只能从 goose 的用量账本里读（ACP 只给 used/size）
-      goosePathRoot: config.goosePathRoot,
-      // 任务状态随系统提示注入：模型每轮都看得到目标 / 待办 / 计划
-      tasks,
-      // session 一建立就登记：取消路径不等 checkpoint 落盘
-      onSession: function (threadID, sessionID) {
-        sessions.remember(threadID, sessionID)
-      },
-      // 工具调用在 goose 内部跑：不在这里把日志接上，文件里就只剩「这一轮失败了」
-      logEvent: observability.event,
-      metrics: observability.metrics
+      ...engineOptions,
+      engine: turnEngine,
+      checkpointer: new SqliteSaver(db, undefined, {
+        dropChannels: VOLATILE_CHECKPOINT_CHANNELS
+      })
     }),
+    engine: turnEngine,
+    sessionState: threadSessionState,
+    workflowCheckpointer: new SqliteSaver(db),
     approvals,
     elicitations,
     events,
@@ -323,6 +338,16 @@ async function bootstrap(): Promise<void> {
             // supervisor 自己也数，但那是「本进程内的重启次数」；指标要能跨重启累计
             return undefined
           })
+        }
+      : undefined,
+    resetGoosePermissions: config.goosePathRoot
+      ? async function () {
+          const backup = resetPermissionsFile(config.goosePathRoot)
+          if (backup) {
+            await supervisor.restart()
+            observability.metrics.inc('goose.restarts')
+          }
+          return { backup }
         }
       : undefined,
     mount: function (target) {

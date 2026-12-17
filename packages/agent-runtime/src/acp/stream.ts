@@ -5,8 +5,8 @@
  * 一是这段换算最容易被 goose 的字段变化打歪，独立出来才好写单测；
  * 二是「一次 update 产出一条事件」这条账必须能对上，混进副作用就查不清了。
  *
- * 从 `apps/client/src/features/agent/acp/stream.ts` 原样上提：client 与浏览器扩展
- * 消费同一条 agentd 事件流，映射表属于协议层，不属于某一个 app。
+ * 映射表属于协议层：宿主与仍消费 ACP 原始更新的旧消费者共用它；桌面客户端已改为
+ * 只消费宿主转好的规范 `AgentEvent`。
  */
 import type {
   ChatApprovalOption,
@@ -173,13 +173,23 @@ function parseAcpPermissionOutcome(
 
 /** 审批请求 → `tool-approval-request` */
 function parseAcpApprovalRequest(params: RequestPermissionRequest): ChatStreamEvent {
+  const locations = Array.isArray(params.toolCall.locations)
+    ? params.toolCall.locations
+        .map(function (location) {
+          return typeof location?.path === 'string' && location.path ? { path: location.path } : null
+        })
+        .filter(function (location): location is { path: string } {
+          return location !== null
+        })
+    : []
   return {
     kind: 'tool-approval-request',
     toolCallId: params.toolCall.toolCallId,
     toolName: findToolName(params.toolCall),
     input: params.toolCall.rawInput ?? null,
     ...(params.toolCall.title ? { prompt: params.toolCall.title } : {}),
-    options: params.options.map(toApprovalOption)
+    options: params.options.map(toApprovalOption),
+    ...(locations.length > 0 ? { locations } : {})
   }
 }
 

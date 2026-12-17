@@ -12,8 +12,8 @@ import {
   findModelLabel,
   findProviderBilling,
   findProviderLabel
-} from '@/features/agent/model/display'
-import { parseModels } from '@/features/agent/model/providers'
+} from '@/features/agent/present/display'
+import { parseModels } from '@/features/agent/context/model/providers'
 import type { useProviderStore } from '@/stores/provider'
 import styles from '@/views/agent/settings/settings.module.scss'
 

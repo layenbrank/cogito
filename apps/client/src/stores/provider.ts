@@ -1,4 +1,4 @@
-import { parseModels } from '@/features/agent/model/providers'
+import { parseModels } from '@/features/agent/context/model/providers'
 import { ensurePersist, findPref, patchPref } from '@/features/persist'
 import {
   DELETE_AGENT_PROVIDERS,

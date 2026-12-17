@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
-import { hasRunningThreads } from '@/features/agent/acp/run-state'
+import { hasRunningThreads } from '@/features/agent/run/run-state'
 import {
   bindSessionHome,
   findAppComponent,

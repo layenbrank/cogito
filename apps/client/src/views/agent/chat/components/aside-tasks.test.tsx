@@ -82,7 +82,7 @@ vi.mock('@/stores/automation', function () {
   return { useAutomationStore }
 })
 
-vi.mock('@/features/agent/history', function () {
+vi.mock('@/features/agent/session/history', function () {
   const useAgentStore = function (selector: (state: typeof mock.agent) => unknown) {
     return selector(mock.agent)
   }

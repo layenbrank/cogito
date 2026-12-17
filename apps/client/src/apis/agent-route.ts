@@ -1,7 +1,7 @@
 /**
  * 分层路由（`agentRoute:*`）接口：本地优先 → 云兜底的判定与档位落库。
  *
- * 返回值按 Rust 契约声明；调用方仍可再收窄（`features/agent/model/route.ts` 的
+ * 返回值按 Rust 契约声明；调用方仍可再收窄（`features/agent/context/model/route.ts` 的
  * `narrowPlan`），因为 IPC 回包终究是外部输入。
  */
 import { invoke } from '@tauri-apps/api/core'

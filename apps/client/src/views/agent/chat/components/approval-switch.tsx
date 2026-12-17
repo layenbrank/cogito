@@ -10,7 +10,7 @@ import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 
 import styles from './approval-switch.module.scss'
-import { syncApprovalForThread } from '@/features/agent/acp/sync-thread-approval'
+import { syncApprovalForThread } from '@/features/agent/backends/local/sync-thread-approval'
 import {
   APPROVAL_POLICIES,
   findApprovalPolicy,

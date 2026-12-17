@@ -10,13 +10,13 @@ import {
 import { Spinner } from '@cogito/design/components/spinner'
 import { useState } from 'react'
 
-import type { GooseProviderEntry } from '@/features/agent/acp/goose-providers'
+import type { GooseProviderEntry } from '@/features/agent/backends/local/goose-providers'
 import { isCursorAgentProviderId } from '@/features/agent/cursor-agent'
 import {
   findModelLabel,
   findProviderBilling,
   findProviderLabel
-} from '@/features/agent/model/display'
+} from '@/features/agent/present/display'
 import {
   canThink,
   findModelKey,
@@ -26,8 +26,8 @@ import {
   THINKING_OPTIONS,
   writeModelPrefs,
   type ThinkingLevel
-} from '@/features/agent/model/model-prefs'
-import { parseModels } from '@/features/agent/model/providers'
+} from '@/features/agent/context/model/model-prefs'
+import { parseModels } from '@/features/agent/context/model/providers'
 import type { useProviderStore } from '@/stores/provider'
 import styles from '@/views/agent/settings/settings.module.scss'
 import type { ProbeStatus } from '../provider-card-header'

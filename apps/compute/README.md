@@ -87,7 +87,7 @@ src/compute/
 │   ├── 0002_rag_chunk.sql
 │   ├── 0003_rag_embedding.sql
 │   └── 0004_agent_memory.sql
-└── agent_runtime/
+└── agent_step/
     ├── __init__.py    # 分工说明与包边界（本包只做「一步」，循环在 cogito）
     ├── schemas.py     # 契约形状（单步请求/响应、记忆请求/响应）
     ├── dialogue.py    # 契约的扁平消息 ↔ OpenAI 线格式；上游响应解析
@@ -382,7 +382,7 @@ compute 的表是自己的私有数据（幂等表、块表、向量表），sch
 agent 运行时要的三件事都已经有主：循环宿主是 cogito 的 durable 编排（`/agents/steps` 只跑一步）、
 持久化是 duroxide + Postgres、审批闸门在编排里，而厂商适配与密钥在 cogito 的 `gateway`。
 更硬的一条：`langchain` 1.x **直接依赖 `langgraph`**，连 `langgraph-checkpoint` / `langgraph-sdk`
-都是必装，「只用抽象、不碰编排」这个折中不存在。所以这一层是自持的薄运行时（`agent_runtime/`，
+都是必装，「只用抽象、不碰编排」这个折中不存在。所以这一层是自持的薄运行时（`agent_step/`，
 约 1,950 行，运行期依赖只有 pydantic / httpx 与契约本身）。
 完整取舍（候选对照、会破掉的不变量、推翻条件）见
 [`no-langchain.md`](../../docs/decisions/no-langchain.md)。
@@ -482,3 +482,4 @@ OTel 打开后 `trace.py` 照旧负责 400 判定与回显，OTel 只负责多�
 - **追踪是可选依赖**：只有 `COMPUTE_TELEMETRY_ENABLED=true` 才需要 collector 可达；导出是
   后台批量的，collector 挂掉只丢 span、不影响业务。`COMPUTE_TELEMETRY_ENDPOINT` 不带路径时
   自动补 `/v1/traces`，带了路径就按原样用（collector 挂在网关后面时用得上）。
+

@@ -25,7 +25,7 @@ const mocks = vi.hoisted(function () {
   return { respondToApproval: vi.fn(), success: vi.fn(), error: vi.fn() }
 })
 
-vi.mock('@/features/agent/port/instance', function () {
+vi.mock('@/features/agent/session/instance', function () {
   return { chatModelPort: { respondToApproval: mocks.respondToApproval } }
 })
 

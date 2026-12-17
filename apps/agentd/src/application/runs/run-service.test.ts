@@ -156,4 +156,83 @@ describe('new RunService.execute', function () {
       ['updates', { b: 2 }]
     ])
   })
+
+  it('单轮运行拒绝 workflow 的 resume command', async function () {
+    const { service } = toDeps()
+
+    const normalized = await service.normalizeInput({ command: { resume: {} } }, 't1')
+
+    expect(normalized).toMatchObject({
+      ok: false,
+      status: 400,
+      code: 'command_unsupported'
+    })
+  })
+
+  it('提供 TurnEngine 时绕过 LangGraph 执行并持久化会话状态', async function () {
+    const registry = new RunRegistry()
+    const saved: unknown[] = []
+    let seen: unknown = null
+    const service = new RunService({
+      graph: toGraph([]),
+      engine: {
+        async run(input) {
+          seen = input
+          return { reply: '正文', sessionID: 'session-new', mcpFingerprint: 'fp-new' }
+        }
+      },
+      sessionState: {
+        read() {
+          return {
+            sessionID: 'session-old',
+            mcpFingerprint: 'fp-old',
+            mcpServers: [{ name: 'old' }],
+            cwd: 'C:\\work'
+          }
+        },
+        write(state) {
+          saved.push(state)
+        }
+      },
+      graphName: 'agent',
+      registry,
+      events: { emit: vi.fn() } as unknown as EventHub,
+      metrics: { inc: vi.fn() } as unknown as Metrics,
+      touchThread: vi.fn(),
+      cancelOpenGates: vi.fn()
+    })
+    const lease = toLease(registry)
+    const chunks: Array<[string, unknown]> = []
+
+    const outcome = await service.execute(
+      lease,
+      { threadID: 't1', prompt: '继续', systemText: '规则', mode: 'approve', policy: null },
+      function (mode, value) {
+        chunks.push([mode, value])
+      }
+    )
+
+    expect(outcome.status).toBe('success')
+    expect(seen).toMatchObject({
+      threadID: 't1',
+      prompt: '继续',
+      systemText: '规则',
+      mode: 'approve',
+      sessionID: 'session-old',
+      mcpFingerprint: 'fp-old',
+      mcpServers: [{ name: 'old' }],
+      cwd: 'C:\\work'
+    })
+    expect(chunks[0]?.[0]).toBe('values')
+    expect(chunks[0]?.[1]).toMatchObject({ reply: '正文', sessionID: 'session-new' })
+    expect(saved).toEqual([
+      {
+        threadID: 't1',
+        sessionID: 'session-new',
+        mcpFingerprint: 'fp-new',
+        mcpServers: [{ name: 'old' }],
+        cwd: 'C:\\work'
+      }
+    ])
+  })
 })

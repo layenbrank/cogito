@@ -15,6 +15,7 @@
  */
 
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
+import type { AgentEvent } from '@cogito/agent-protocol/events'
 import type { GoalStatus, GoalTask } from '@cogito/agent-protocol/goal'
 
 import type { RunFailureKind } from './run-error'
@@ -75,6 +76,8 @@ interface AgentdApprovalTicket {
   sessionId: string
   toolCall: unknown
   options: AgentdApprovalOption[]
+  /** 宿主侧已转好的规范审批事件（缺省时客户端跳过该票据，不再解析 ACP） */
+  event?: AgentEvent
 }
 
 interface AgentdApprovalPayload {
@@ -103,6 +106,8 @@ interface AgentdElicitationPayload {
     mode?: string
     message?: string
     requestedSchema: unknown
+    /** 宿主侧已转好的规范追问事件（缺省时客户端不渲染，宿主已代发 decline） */
+    event?: AgentEvent
   }
 }
 
@@ -227,6 +232,8 @@ type AgentdRunFrame =
    * agentd 推的是每消息的**完整**文本，客户端必须按 `messageId` 替换而不是追加。
    */
   | { kind: 'replay'; seq: number | null; runID: string | null; update: SessionUpdate }
+  /** 规范事件（ACP 已在宿主侧转换完成；新客户端消费它，旧 `update`/`replay` 仅兼容） */
+  | { kind: 'event'; seq: number | null; runID: string | null; event: AgentEvent }
   | { kind: 'approval'; seq: number | null; runID: string | null; payload: AgentdApprovalPayload }
   | {
       kind: 'approval_settled'
@@ -261,7 +268,7 @@ function isRecordLike(value: unknown): boolean {
  */
 type AgentdPayloadFrameKind = Exclude<
   AgentdRunFrame['kind'],
-  'sync' | 'ignored' | 'update' | 'replay'
+  'sync' | 'ignored' | 'update' | 'replay' | 'event'
 >
 
 /**
@@ -321,6 +328,8 @@ function parseRunFrame(frame: SSEFrame): AgentdRunFrame {
     case 'update':
     case 'replay':
       return { kind: frame.data.kind, seq, runID, update: payload as unknown as SessionUpdate }
+    case 'event':
+      return { kind: 'event', seq, runID, event: payload as unknown as AgentEvent }
     // 载荷型帧：形状完全一致，交给一个泛型构造器收敛（见 `toPayloadFrame`）
     case 'approval':
     case 'approval_settled':

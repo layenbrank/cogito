@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router-dom'
 
 import { AgentModelPicker } from './model-picker'
 import { ComposerThinking } from './composer-thinking'
-import { findModelLabel } from '@/features/agent/model/display'
+import { findModelLabel } from '@/features/agent/present/display'
 import { useProviderStore } from '@/stores/provider'
 
 function ComposerEnd() {

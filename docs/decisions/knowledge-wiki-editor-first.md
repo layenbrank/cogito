@@ -247,5 +247,5 @@ schema 是「规则」，注入错规则比多读几次文件严重得多。
 - IPC：`apps/client/src-tauri/crates/command/src/knowledge.rs`、`apps/client/src/lib/knowledge-ipc.ts`
 - 前端：`apps/client/src/views/knowledge/**`（`surface/{space-switcher,new-space-dialog,sidebar-surface,layout-visibility}.tsx`、`workspace/overlay/document-header.tsx`、`caption/final.tsx`、`locale.ts` 文案键）
 - 词汇改名：`crates/database/src/{migrations/knowledge_schema.rs,migration.rs}`（`ensure_knowledge`）、`stores/spaces.ts`
-- 提示词：`apps/client/src/features/agent/model/prompts.ts`、`apps/client/src/views/knowledge/lib/wiki-context-bridge.ts`
+- 提示词：`apps/client/src/features/agent/context/prompts.ts`、`apps/client/src/views/knowledge/lib/wiki-context-bridge.ts`
 - 文档：`docs/apps/client/knowledge.md`、`docs/apps/client/knowledge-user-guide.md`、`.agents/skills/knowledge-wiki/SKILL.md`

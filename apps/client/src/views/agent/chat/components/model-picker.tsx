@@ -12,16 +12,16 @@ import { toast } from 'sonner'
 
 import { AgentModelSettings } from './model-settings'
 import styles from './model-picker.module.scss'
-import { ensureCogitoProvider } from '@/features/agent/acp/cogito-provider'
-import { switchGooseProviderModel } from '@/features/agent/port/session'
+import { ensureCogitoProvider } from '@/features/agent/backends/local/cogito-provider'
+import { switchGooseProviderModel } from '@/features/agent/session/port'
 import {
   findModelLabel,
   findProviderBilling,
   findProviderHint,
   findProviderLabel
-} from '@/features/agent/model/display'
-import { findModelPref, readModelPrefs } from '@/features/agent/model/model-prefs'
-import { parseModels } from '@/features/agent/model/providers'
+} from '@/features/agent/present/display'
+import { findModelPref, readModelPrefs } from '@/features/agent/context/model/model-prefs'
+import { parseModels } from '@/features/agent/context/model/providers'
 import { isGatewayTarget } from '@/features/quota/gate'
 import { useProviderStore, type AgentProvider } from '@/stores/provider'
 

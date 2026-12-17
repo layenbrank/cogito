@@ -38,6 +38,8 @@ interface RunEvent {
   kind:
     | 'update'
     | 'replay'
+    /** 规范 `AgentEvent`（与 assistant-ui parts 同构）；`update`/`replay` 保留给旧客户端兼容一个版本 */
+    | 'event'
     | 'approval'
     | 'elicitation'
     | 'approval_settled'

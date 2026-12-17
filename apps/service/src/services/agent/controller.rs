@@ -20,6 +20,7 @@ use crate::guards::platform::PlatformScope;
 use crate::guards::session::Session;
 use crate::guards::tenant::TenantCtx;
 use crate::interceptors::envelope::Envelope;
+use crate::services::agent::projection;
 use crate::services::agent::schema::{ApprovalP, TaskP, TaskQueryP};
 use crate::services::agent::service::AgentService;
 use crate::services::agent::service::admin_tasks;
@@ -39,19 +40,24 @@ impl AgentController {
         http: HttpRequest,
         req: web::Json<TaskP>,
     ) -> Result<HttpResponse> {
-        let session = session(&http)?;
-        let ctx = enter(&db, &session, &http).await?;
-
-        let prepared = match AgentService::prepare(&ctx, &config, req.into_inner()).await {
-            Ok(prepared) => prepared,
-            Err(err) => return err.transform(),
-        };
-
-        // 台账先落定；起实例是网络调用，不许在事务里发。
-        ctx.commit().await?;
-
-        match AgentService::launch(&db, durable.get_ref().as_ref(), prepared).await {
+        match launch_task(&db, &config, &durable, &http, req.into_inner()).await {
             Ok(task) => Envelope::write(task).transform(),
+            Err(err) => err.transform(),
+        }
+    }
+
+    /// 规范 Thread 创建：与 `/tasks` 同一台账/编排，只把出参投影为统一快照。
+    pub async fn to_write_thread(
+        db: web::Data<Arc<Storage>>,
+        config: web::Data<Arc<Configure>>,
+        durable: web::Data<Option<Arc<durable::Client>>>,
+        http: HttpRequest,
+        req: web::Json<TaskP>,
+    ) -> Result<HttpResponse> {
+        match launch_task(&db, &config, &durable, &http, req.into_inner()).await {
+            Ok(task) => {
+                Envelope::success(projection::to_thread_snapshot(&task), "创建线程成功").transform()
+            }
             Err(err) => err.transform(),
         }
     }
@@ -75,6 +81,35 @@ impl AgentController {
         }
     }
 
+    /// 规范 Thread 快照：桌面端 cloud backend 直接消费与本地 backend 同形的结构。
+    pub async fn to_read_thread(
+        db: web::Data<Arc<Storage>>,
+        durable: web::Data<Option<Arc<durable::Client>>>,
+        http: HttpRequest,
+        path: web::Path<String>,
+    ) -> Result<HttpResponse> {
+        let session = session(&http)?;
+        let ctx = enter(&db, &session, &http).await?;
+
+        match AgentService::read(&db, ctx, durable.get_ref().as_ref(), &path.into_inner()).await {
+            Ok(task) => {
+                Envelope::success(projection::to_thread_snapshot(&task), "获取线程成功").transform()
+            }
+            Err(err) => err.transform(),
+        }
+    }
+
+    /// 规范 Gate 决定端点：语义同 `/tasks/{id}/approvals/{approvalID}`。
+    pub async fn to_decide_thread(
+        db: web::Data<Arc<Storage>>,
+        durable: web::Data<Option<Arc<durable::Client>>>,
+        http: HttpRequest,
+        path: web::Path<(String, String)>,
+        req: web::Json<ApprovalP>,
+    ) -> Result<HttpResponse> {
+        decide_gate(&db, &durable, &http, path.into_inner(), req.into_inner()).await
+    }
+
     /// 对一次待审批的工具调用做决定：批准就放行执行，驳回就让模型换个做法。
     ///
     /// 这个 Handler 是「一个人说了一句话」的唯一入口：写台账、投邮箱都在领域层，
@@ -86,23 +121,7 @@ impl AgentController {
         path: web::Path<(String, String)>,
         req: web::Json<ApprovalP>,
     ) -> Result<HttpResponse> {
-        let session = session(&http)?;
-        let ctx = enter(&db, &session, &http).await?;
-        let (id, approval_id) = path.into_inner();
-
-        match AgentService::decide(
-            &db,
-            ctx,
-            durable.get_ref().as_ref(),
-            &id,
-            &approval_id,
-            req.into_inner(),
-        )
-        .await
-        {
-            Ok(approval) => Envelope::success(approval, "审批决定已记录").transform(),
-            Err(err) => err.transform(),
-        }
+        decide_gate(&db, &durable, &http, path.into_inner(), req.into_inner()).await
     }
 
     /// 平台运维列表：不要求 `X-Tenant-ID`。
@@ -133,6 +152,46 @@ impl AgentController {
                 Exception::from(err).transform()
             }
         }
+    }
+}
+
+async fn launch_task(
+    db: &web::Data<Arc<Storage>>,
+    config: &web::Data<Arc<Configure>>,
+    durable: &web::Data<Option<Arc<durable::Client>>>,
+    http: &HttpRequest,
+    req: TaskP,
+) -> Result<crate::services::agent::schema::TaskR, Exception> {
+    let session = session(http)?;
+    let ctx = enter(db, &session, http).await?;
+    let prepared = AgentService::prepare(&ctx, config, req).await?;
+    // 台账先落定；起实例是网络调用，不许在事务里发。
+    ctx.commit().await?;
+    AgentService::launch(db, durable.get_ref().as_ref(), prepared).await
+}
+
+async fn decide_gate(
+    db: &web::Data<Arc<Storage>>,
+    durable: &web::Data<Option<Arc<durable::Client>>>,
+    http: &HttpRequest,
+    path: (String, String),
+    req: ApprovalP,
+) -> Result<HttpResponse> {
+    let session = session(http)?;
+    let ctx = enter(db, &session, http).await?;
+    let (id, approval_id) = path;
+    match AgentService::decide(
+        db,
+        ctx,
+        durable.get_ref().as_ref(),
+        &id,
+        &approval_id,
+        req,
+    )
+    .await
+    {
+        Ok(approval) => Envelope::success(approval, "审批决定已记录").transform(),
+        Err(err) => err.transform(),
     }
 }
 

@@ -20,7 +20,7 @@ from uuid import NAMESPACE_URL, uuid5
 from httpx import AsyncClient, Response
 
 from compute import errors
-from compute.agent_runtime import memory
+from compute.agent_step import memory
 from compute.cogito_client import CogitoClient
 from compute.db import Database
 from support import (
@@ -323,3 +323,4 @@ def test_ids_are_derived_from_a_frozen_namespace_and_separator() -> None:
     assert memory.note_id(tenant_id="tenant-a", content="运费由买家承担。") == uuid5(
         _NOTE_NAMESPACE, "tenant-a\x1f运费由买家承担。"
     )
+

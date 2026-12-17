@@ -128,7 +128,7 @@ token 由 Rust 写成 `<appLocalData>/bridge/token`（Windows DACL 仅当前用�
   - 审计是**旁路不是闸门**：写库失败只 `warn`，绝不把一次正常工具调用变成错误。
   - 门禁新增第 8 组断言：DDL 里不许出现明文参数列，`argsDigest` 必须在，三个审计点不许被删。
 - **S7 已落地**：系统提示改成五段式装配，**段序就是优先级**（安全规则 → 身份 → 运行环境 → 工具契约 →
-  项目约定 → 用户补充）。单源在前端 `features/agent/model/prompts.ts`（纯函数、无 I/O），Rust 侧不带第二份。
+  项目约定 → 用户补充）。单源在前端 `features/agent/context/prompts.ts`（纯函数、无 I/O），Rust 侧不带第二份。
   - `AGENTS.md` 只读 **cwd 那一份**（当前会话 workspaceID → 按 `sort` 排第一的工作区目录），不往上找父目录；
     读取走 `workspaceFiles:readFile`（Rust 侧做根目录包含校验），不新开 `plugin-fs` 引用面。
   - 上限 8KB：CRLF 先归一到 LF，再按 UTF-8 **字节**逐码点截断（`truncateToBytes`），超限时在段里标注原始大小。
@@ -173,7 +173,7 @@ token 由 Rust 写成 `<appLocalData>/bridge/token`（Windows DACL 仅当前用�
     UTF-8 字符边界截断）；`spawn` 登记后 emit `agent://subagent-spawn`，**没人接活就立刻标失败**，
     不会留一个永远 `queued` 的任务让父 agent 干等。跑一轮的是渲染进程 —— ACP 连接在那边。
   - **不提权**（三条独立约束）：① 子任务用**父会话**的 provider / workspace，模型选不了别的；
-    ② 子任务的工具审批一律拒绝、追问一律取消（`features/agent/acp/subagent.ts`，没人盯着它点同意）；
+    ② 子任务的工具审批一律拒绝、追问一律取消（`features/agent/subagent/index.ts`，没人盯着它点同意）；
     ③ 深度由 Rust 按「发起方会话 id」自己推（`depth_by_session`），模型在参数里写 `depth` 不作数。
   - **可见而不是黑盒**：每个子任务开一个普通会话（左栏能看到、跑完能点进去看完整记录）。
   - 还欠的账：`cogito_agent_wait` 是 80ms 轮询（不是事件唤醒）；任务板是内存态，进程重启即清空；
@@ -224,9 +224,9 @@ token 由 Rust 写成 `<appLocalData>/bridge/token`（Windows DACL 仅当前用�
   `crates/core/src/tools/audit.rs`（`digest_arguments` / `record` / `record_rejected` / `prune`）、
   `crates/database/src/migrations/tool_audit_schema.rs`（审计表 DDL 单源）、
   `security/audit.rs`（`security_audit_export`）、`shared/ipc/audit.ts`（前端 zod 契约）、
-  `features/agent/model/prompts.ts`（五段装配 / `SAFETY_RULES` / `sanitizeFence` / `truncateToBytes`）、
-  `features/agent/model/prompt-project.ts`（`findAgentCwd` / `loadProjectConvention` / `buildSystemPrompt`）、
-  `features/agent/model/prompts.test.ts` + `prompt-project.test.ts`（含「Rust 侧无第二份安全规则」与
+  `features/agent/context/prompts.ts`（五段装配 / `SAFETY_RULES` / `sanitizeFence` / `truncateToBytes`）、
+  `features/agent/context/prompt-project.ts`（`findAgentCwd` / `loadProjectConvention` / `buildSystemPrompt`）、
+  `features/agent/context/prompts.test.ts` + `prompt-project.test.ts`（含「Rust 侧无第二份安全规则」与
   「两个入口都走 `buildSystemPrompt`」的源码断言）、
   `crates/core/src/cost/pricing.rs`（价目表 + `price`）、`crates/core/src/cost/ledger.rs`
   （`record` / `prune` / `recent` / `totals`）、`crates/database/src/migrations/run_cost_schema.rs`
@@ -234,15 +234,15 @@ token 由 Rust 写成 `<appLocalData>/bridge/token`（Windows DACL 仅当前用�
  `crates/database/src/migrations/agent_session_schema.rs`（会话列补丁单源）、
  `crates/core/src/agent_session/service.rs`（`bind` / `read_binding` / `list_bindings` / `unbind`）、
  `crates/command/src/agent_session_acp.rs`（四个窄命令）、
- `features/agent/acp/session-binding.ts`（`preloadBindings` / `recallBinding` / `bindSession` /
+ `features/agent/backends/local/session-binding.ts`（`preloadBindings` / `recallBinding` / `bindSession` /
  `unbindSession`，内存缓存 + zod 校验）、
  `crates/core/src/tools/agents.rs`（任务板：`spawn` / `settle` / `view` + 深度与摘要上限 + 10 条单测）、
  `bridge/app_tools.rs`（`agent_spawn` 派发 / `agent_wait` 轮询 / `agent_result`）、
- `features/agent/acp/subagent.ts`（子会话 + 无头回合 + 审批一律拒绝 + 结果回填）、
+ `features/agent/subagent/index.ts`（子会话 + 无头回合 + 审批一律拒绝 + 结果回填）、
  `bridge/command.rs`（`agent:subagentResult`）、
  `crates/core/src/agent_route.rs`（`Tier` / `Failure` / `plan` / `degrade`）、
  `crates/command/src/agent_route.rs`（`agentRoute:plan` / `degrade` / `setTier` + Ollama 探测）、
- `features/agent/model/route.ts`（档位缓存 / `pickProvider` / `noteRunFailure`）、
- `features/agent/port/model.ts`（`findRoutedProvider` + 失败降级）、
+ `features/agent/context/model/route.ts`（档位缓存 / `pickProvider` / `noteRunFailure`）、
+ `features/agent/run/model.ts`（`findRoutedProvider` + 失败降级）、
  `crates/codeindex/src/lib.rs`（`index_source` / `index_root` / `impact`）、
  `crates/core/src/tools/code.rs`（五个 `cogito_code_*` 只读工具 + 60 秒索引缓存）。

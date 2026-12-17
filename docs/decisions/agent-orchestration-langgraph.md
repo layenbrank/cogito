@@ -1,8 +1,14 @@
 # 桌面端 agent 编排：循环宿主搬到 agentd（LangGraph.js + Agent Protocol）
 
+> **2026-12-16 增补**：本记录的长期形状已由
+> [`agent-target-architecture.md`](./agent-target-architecture.md) 校正——
+> LangGraph 归位于**外层工作流**（跨轮目标/计划/子代理与节点间人工闸门），
+> 单轮 goose 循环不再包在单节点图中；checkpoint 只存工作流状态，不存聊天文本。
+> 本文件保留为历史决策与边界依据。
+
 > 目标：桌面端（`apps/client`）的 agent 循环目前由「Tauri 主进程管 goose 进程 + 渲染进程做 ACP client」
 > 共同持有。这个形状把**审批、刷新恢复、后台回合、子代理**四件事揉进一个 2200+ 行的
-> `features/agent/acp/session.ts`，且进程生死绑定在 Tauri 主进程上——关窗口就等于丢循环。
+> `features/agent/backends/local/session.ts`，且进程生死绑定在 Tauri 主进程上——关窗口就等于丢循环。
 > 结论：新增 Node 侧车 **`apps/agentd`** 作为**唯一的循环宿主**（`goose acp` stdio + LangGraph.js），
 > 前端退回「只消费流 + 只做 UI」，通过 Agent Protocol（HTTP/SSE）与它对话。
 
@@ -40,7 +46,7 @@
 
 | 现象 | 机制 | 证据 |
 | --- | --- | --- |
-| 刷新 WebView 后「这一轮还跑不跑完」不确定 | `session/load` 只保证历史重放；进行中的 prompt 可能随连接断开被 `cancel_token` 取消，恢复只能靠「空闲超时」猜（10s 首窗 + 120s 长窗） | `features/agent/acp/session.ts`、仓库内 goose ACP 能力记录 |
+| 刷新 WebView 后「这一轮还跑不跑完」不确定 | `session/load` 只保证历史重放；进行中的 prompt 可能随连接断开被 `cancel_token` 取消，恢复只能靠「空闲超时」猜（10s 首窗 + 120s 长窗） | `features/agent/backends/local/session.ts`、仓库内 goose ACP 能力记录 |
 | 后台回合需要一套自建设施 | `background-turn.ts` 把 ACP 消费与 UI `AbortSignal` 解耦，再用 `localStorage` 镜像 running 集合、用 Rust `agentTurn:*` 事件环补帧 | `acp/background-turn.ts:83/93`、`shared/ipc/channels.ts`（`AGENT_TURN`） |
 | 关窗口 = 循环消失 | 循环跑在 Tauri 主进程持有的连接上 | `app/bootstrap.rs:202-203`、`goose_serve.rs` |
 | 会话控制器持续膨胀 | 审批票据、elicitation、恢复、后台、子代理全部内联 | `acp/session.ts`（2200+ 行），`features/agent` 共 97 源文件 / 43 测试 |
@@ -167,7 +173,7 @@ goose 离开渲染侧后这条链断开。默认走「改为图内 subgraph」�
 | [`durable-execution-engine.md`](./durable-execution-engine.md) | 服务端可靠执行不变；本记录 §2.3 划清 checkpoint 的边界 |
 | [`approval-channel.md`](./approval-channel.md) | 服务端审批通道不变；桌面端闸门唯一性见 §3 |
 | [`security-boundary.md`](./security-boundary.md) | 记录过 `goose://status` 三态事件；该契约将同构替换为 `agentd://status`，实施时需同步修订 |
-| [`../../apps/client/src/features/agent/port/session.ts`](../../apps/client/src/features/agent/port/session.ts) | 现行桌面端会话控制器（迁移基线） |
+| [`../../apps/client/src/features/agent/session/port.ts`](../../apps/client/src/features/agent/session/port.ts) | 现行桌面端会话控制器（迁移基线） |
 | [`../../apps/service/src/orchestrations/agent.rs`](../../apps/service/src/orchestrations/agent.rs) | 服务端编排（边界参照物，不合并） |
 
 上游事实：

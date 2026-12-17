@@ -7,6 +7,9 @@
 
 import { createHash } from 'node:crypto'
 
+import { parseAcpStreamEvent } from '@cogito/agent-runtime/acp'
+import type { AcpStreamContext } from '@cogito/agent-runtime/acp'
+
 import {
   EVENT_LOOP_GUARD,
   EVENT_RUN_METRICS,
@@ -86,6 +89,20 @@ async function runTurn(input: RunTurnInput): Promise<TurnRunResult> {
   const startedAt = Date.now()
   let toolCalls = 0
   let toolResultBytes = 0
+  /** ACP → 规范 `AgentEvent`：唯一转换点在宿主；前端不再解析 ACP（旧 `update` 帧保留兼容） */
+  const canonicalContext: AcpStreamContext = {
+    blockID: function (messageId, kind) {
+      return messageId ? `${kind}:${messageId}` : `${kind}:run`
+    },
+    onContextUsage: function (usage) {
+      events?.emit(
+        threadID,
+        'event',
+        { kind: 'context-usage', used: usage.used, size: usage.size },
+        runID
+      )
+    }
+  }
   /**
    * 工具调用的开始时刻，按 `toolCallId` 对账。
    *
@@ -96,10 +113,15 @@ async function runTurn(input: RunTurnInput): Promise<TurnRunResult> {
   const unsubscribe = client.onSessionUpdate(function (updatedSessionId, update) {
     if (updatedSessionId !== sessionId) return
     if (typeof update !== 'object' || update === null) return
-    // 事件流是**原始形状**：前端的 ACP 解析器按 session/update 的字段读，不再抄一遍
+    // 事件流是**原始形状**（旧客户端/extension 兼容）：前端的旧 ACP 解析器按 session/update 字段读
     // runID 必须带：`session/update` 是按 sessionId 广播的，不标记归属时，
     // 上一轮的尾巴会在新一轮的订阅里冒充新内容（刷新后还会被重放一遍）。
     events?.emit(threadID, 'update', update, runID)
+    const canonical = parseAcpStreamEvent(
+      update as Parameters<typeof parseAcpStreamEvent>[0],
+      canonicalContext
+    )
+    if (canonical) events?.emit(threadID, 'event', canonical, runID)
     const record = update as Record<string, unknown>
 
     // 工具卡在 goose 内部跑：成败只有这条流看得见，不记下来事后无从对账

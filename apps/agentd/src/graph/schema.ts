@@ -4,6 +4,7 @@
 
 import { Annotation } from '@langchain/langgraph'
 import type { BaseCheckpointSaver } from '@langchain/langgraph'
+import type { ApprovalPolicyContext } from '@cogito/agent-protocol/policy'
 
 import type { ApprovalHub } from '@/application/gates/approvals'
 import type { ElicitationHub } from '@/application/gates/elicitations'
@@ -115,13 +116,25 @@ const OrchestrationState = Annotation.Root({
     default: function () {
       return ''
     }
+  }),
+  /**
+   * 本轮审批上下文（不传 = 旧客户端，宿主不做自动判定，把票据推给 UI）。
+   * 属于「这次调用」而不是会话历史。
+   */
+  policy: Annotation<ApprovalPolicyContext | null>({
+    reducer: function (_prev, next) {
+      return next
+    },
+    default: function () {
+      return null
+    }
   })
 })
 
 /** 一轮的结果：正文 + 实际用的 sessionId（首轮新建时要写回 state）。 */
 interface TurnResult {
   reply: string
-  sessionId: string
+  sessionID: string
   /** 本次建会话用的 MCP 指纹；复用会话时原样带回 */
   mcpFingerprint: string
 }
@@ -234,7 +247,10 @@ interface RunMetricsInput {
   logEvent?: TurnLog | null
 }
 
-export { OrchestrationState }
+/** 属于单次调用或完整转录的通道：只参与本轮执行，不进入 checkpoint。 */
+const VOLATILE_CHECKPOINT_CHANNELS = ['prompt', 'reply', 'systemText', 'mode', 'policy'] as const
+
+export { OrchestrationState, VOLATILE_CHECKPOINT_CHANNELS }
 export type {
   GooseGraphOptions,
   GooseSessionReuse,

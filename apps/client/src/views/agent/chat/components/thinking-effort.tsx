@@ -17,7 +17,7 @@ import { useAuiState } from '@assistant-ui/react'
 import { ReasoningEffort, type EffortLevel } from '@cogito/design/assistant/reasoning-effort'
 import { useMemo } from 'react'
 
-import { applyGooseThinking } from '@/features/agent/port/session'
+import { applyGooseThinking } from '@/features/agent/session/port'
 import { countTurnReasoningTokens } from '@/features/agent/context-estimate'
 import {
   canThink,
@@ -25,10 +25,10 @@ import {
   THINKING_OPTIONS,
   useModelThinking,
   writeModelThinking
-} from '@/features/agent/model/model-prefs'
-import { useThinkingCapability } from '@/features/agent/model/thinking-capability'
-import { resolveThinkingValue } from '@/features/agent/model/thinking-effort-map'
-import { findThinkingBudget } from '@/features/agent/model/thinking-budget'
+} from '@/features/agent/context/model/model-prefs'
+import { useThinkingCapability } from '@/features/agent/context/model/thinking-capability'
+import { resolveThinkingValue } from '@/features/agent/context/model/thinking-effort-map'
+import { findThinkingBudget } from '@/features/agent/context/model/thinking-budget'
 import { type ThinkingLevel } from '@/features/persist'
 import { useProviderStore } from '@/stores/provider'
 

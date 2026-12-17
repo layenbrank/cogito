@@ -22,7 +22,7 @@ vi.mock('@tauri-apps/api/core', function () {
 
 import type { AssistantClient, QueueItemState } from '@assistant-ui/react'
 
-import { clearAllRunTerminals, markRunTerminal } from '@/features/agent/acp/run-terminal'
+import { clearAllRunTerminals, markRunTerminal } from '@/features/agent/run/run-terminal'
 
 import {
   QUEUE_DEBOUNCE_MS,

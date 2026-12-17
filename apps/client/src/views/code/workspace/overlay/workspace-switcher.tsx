@@ -10,7 +10,7 @@ import { cn } from 'cn'
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 import { useCodeStore } from '@/stores/code'
 import { pickRootDirectory } from '@/views/code/lib/fs.ts'
 import { addWorkspaceRoot, removeWorkspaceRoot, switchWorkspace } from '@/views/code/lib/workspace-switch.ts'

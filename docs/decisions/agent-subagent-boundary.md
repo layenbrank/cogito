@@ -7,8 +7,8 @@
   - `apps/client/src-tauri/crates/core/src/tools/code.rs`（同一套路径规范化）
   - `apps/client/src-tauri/src/bridge/app_tools.rs`（`summaryTruncated` 透出）
   - `apps/client/src-tauri/src/bridge/{command.rs,service/tools.rs}`（取消、等审批标记、终端写入回读）
-  - `apps/client/src/features/agent/acp/subagent.ts`（provider 继承、空壳会话回收、审批策略、`origin/parentID`）
-  - `apps/client/src/features/agent/model/{prompts,prompt-context}.ts`（能力边界与白名单进提示）
+  - `apps/client/src/features/agent/subagent/index.ts`（provider 继承、空壳会话回收、审批策略、`origin/parentID`）
+  - `apps/client/src/features/agent/context/model/{prompts,prompt-context}.ts`（能力边界与白名单进提示）
   - `apps/client/src/features/agent/session-list.ts`（会话列表口径：子会话不进列表）
   - `apps/client/src-tauri/crates/database/src/entity/agent_session.rs` + `migrations/agent_session_schema.rs`（`origin` / `parentID` 补列）
 - 关联：[agent-edit-reliability.md](./agent-edit-reliability.md)、[agent-task-state.md](./agent-task-state.md)

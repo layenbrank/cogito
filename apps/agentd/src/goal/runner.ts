@@ -191,7 +191,10 @@ class GoalLoop {
         return
       }
       const spec = toSpec(goal)
-      const systemText = buildGoalSystemText(spec)
+      const baseSystemText = buildGoalSystemText(spec)
+      const systemText = goal.instructions
+        ? `${baseSystemText}\n\n${goal.instructions}`
+        : baseSystemText
 
       // 1. 还没清单：先规划
       if (snapshot.tasks.length === 0) {

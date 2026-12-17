@@ -2,7 +2,7 @@
  * 右栏「详情」的纯数据：命令、摘要、计划进度、git 探测、用量文案。
  * 组件只负责把这些字段画出来。
  */
-import { formatGooseUsage, type GooseUsage } from '@/features/agent/acp/goose-usage'
+import { formatGooseUsage, type GooseUsage } from '@/features/agent/backends/local/goose-usage'
 
 interface DashboardPart {
   type: string

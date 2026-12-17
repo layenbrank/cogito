@@ -2,7 +2,7 @@
 //!
 //! 为什么需要：CDP 的 `/json/list` 只给 `{id, url, title}`。同一个站点开两个标签页时
 //! URL 完全一样，按 URL 匹配会选错页 —— 后果是「操作到了用户没在看的那一页」。
-//! 所以建 tab 时把 label 写进页面，外部客户端（agentd 的 Playwright 会话）读它。
+//! 所以建 tab 时把 label 写进页面，外部客户端（browser-worker 的 Playwright 会话）读它。
 //!
 //! 为什么走宿主侧 CDP 而不是等远程调试端点：远程端点只有启用 `COGITO_BROWSE_CDP_PORT`
 //! 时才存在，而标记本身与自动化无关；宿主侧的 `CallDevToolsProtocolMethod` 一直都在。

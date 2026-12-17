@@ -20,6 +20,8 @@
  * 「回 409 还是 200」是 HTTP 的事。分开之后这里可以脱离 Express 单测。
  */
 
+import { parseAcpStreamEvent } from '@cogito/agent-runtime/acp'
+
 import { toErrorExcerpt } from '@/domain/failure'
 import type { EventHub } from '@/application/events/hub'
 import type { RunRegistry } from '@/application/runs/run-registry'
@@ -106,12 +108,23 @@ class ReplayService {
 
     this.inFlight.add(threadID)
     let replayed = 0
+    const context = {
+      replace: true,
+      blockID: function (messageId: string | null | undefined, kind: 'text' | 'reasoning') {
+        return messageId ? `${kind}:${messageId}` : `${kind}:run`
+      }
+    }
     const unsubscribe = subscribe(function (sessionID, update) {
       if (sessionID !== config.sessionID) return
       const payload = toReadReplayUpdate(update)
       if (!payload) return
       replayed += 1
       deps.events?.emit(threadID, 'replay', payload)
+      const canonical = parseAcpStreamEvent(
+        payload as Parameters<typeof parseAcpStreamEvent>[0],
+        context
+      )
+      if (canonical) deps.events?.emit(threadID, 'event', canonical)
     })
     try {
       await goose.request('session/load', {

@@ -24,9 +24,9 @@ import pytest
 from httpx import AsyncClient, Response
 
 from compute import errors
-from compute.agent_runtime import tools
-from compute.agent_runtime.router import STEP_PATH, TOOL_EXECUTION_PATH
-from compute.agent_runtime.schemas import AgentToolCall
+from compute.agent_step import tools
+from compute.agent_step.router import STEP_PATH, TOOL_EXECUTION_PATH
+from compute.agent_step.schemas import AgentToolCall
 from compute.cogito_client import (
     APPROVAL_INVALID_CODE,
     ASSET_VISIBILITY_PATH,
@@ -302,3 +302,4 @@ async def test_a_write_tool_without_an_approval_never_reaches_core(
     assert result.ok is False
     assert "审批" in result.content
     assert stub.paths == []  # 一次出网都没有
+

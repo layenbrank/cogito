@@ -28,6 +28,8 @@
  */
 
 import type { SessionUpdate } from '@agentclientprotocol/sdk'
+import type { AgentEvent } from '@cogito/agent-protocol/events'
+import type { ApprovalPolicyContext } from '@cogito/agent-protocol/policy'
 
 import type { ApprovalOutcome } from '../policy/approval'
 import {
@@ -91,6 +93,9 @@ type TurnItem =
   /** 每轮成本画像：系统前缀哈希、工具输出字节、真实用量（宿主展示用，不进正文） */
   | { kind: 'metrics'; payload: AgentdMetricsPayload; runID: string | null }
   | { kind: 'stop'; stopReason: TurnStopReason }
+
+/** 新客户端（含规范事件）看到的项；旧消费者继续使用 `TurnItem`（不含 `event`，保持二进制/类型兼容） */
+type TurnEventItem = TurnItem | { kind: 'event'; event: AgentEvent }
 
 type TurnFailureCode =
   | 'subscribe_failed'
@@ -173,6 +178,8 @@ interface TurnPumpInput {
   onCursor?: (cursor: TurnCursor) => void
   /** 宿主能不能渲染这张追问表单；不能就 fail-closed 直接 decline，别让 goose 干等 */
   canRenderElicitation?: (request: AgentdElicitationPayload['elicitation']) => boolean
+  /** 内部：是否向下游产出规范 `event` 项（旧消费者不开启，保持 `TurnItem` 类型不变） */
+  includeEvents?: boolean
 }
 
 interface TurnRunInput {
@@ -183,6 +190,11 @@ interface TurnRunInput {
   cwd?: string | null
   mcpServers?: readonly unknown[]
   systemText?: string
+  /**
+   * 本轮审批上下文：宿主（agentd）据此在可信侧求值 allow/deny/ask，只有 `ask` 才推给 UI。
+   * 缺省 = 旧客户端 / extension，保持把票据推给客户端判定的旧语义。
+   */
+  policy?: ApprovalPolicyContext
   /**
    * 显式接管同一个 thread 上**另一个客户端**正在跑的那一轮。
    *
@@ -245,7 +257,7 @@ function readToolName(ticket: AgentdApprovalTicket): string {
  * 唯一的事件泵。`runTurn`（发起一轮）与「恢复订阅」（刷新后接着看）共用它 ——
  * 两者帧处理必须一致，否则又是两份真源。
  */
-async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
+async function* pumpTurnEvents(input: TurnPumpInput): AsyncGenerator<TurnEventItem> {
   const { threadID, gates, signal } = input
   const idleTimeoutMs = input.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
   const cursor = createRunCursor(input.after)
@@ -394,8 +406,8 @@ async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
     return { kind: 'elicitation', request }
   }
 
-  function applyFrame(decoded: AgentdRunFrame): TurnItem[] {
-    const items: TurnItem[] = []
+  function applyFrame(decoded: AgentdRunFrame): TurnEventItem[] {
+    const items: TurnEventItem[] = []
 
     if (decoded.kind === 'sync') {
       if (decoded.epoch) epoch = decoded.epoch
@@ -446,6 +458,9 @@ async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
         return items
       case 'replay':
         items.push({ kind: 'replay', update: decoded.update })
+        return items
+      case 'event':
+        if (input.includeEvents === true) items.push({ kind: 'event', event: decoded.event })
         return items
       case 'approval': {
         const item = resolveApproval(decoded.payload.approval)
@@ -554,7 +569,19 @@ async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
   }
 }
 
-function isStopItem(item: TurnItem): boolean {
+/** 旧消费者：只产出不含 `event` 的 `TurnItem`（保证 extension 无需改源码） */
+async function* pumpTurn(input: TurnPumpInput): AsyncGenerator<TurnItem> {
+  for await (const item of pumpTurnEvents({ ...input, includeEvents: false })) {
+    if (item.kind === 'event') continue
+    yield item
+  }
+}
+
+async function* pumpTurnWithEvents(input: TurnPumpInput): AsyncGenerator<TurnEventItem> {
+  yield* pumpTurnEvents({ ...input, includeEvents: true })
+}
+
+function isStopItem(item: TurnEventItem): boolean {
   return item.kind === 'stop'
 }
 
@@ -570,7 +597,10 @@ function optionIds(options: readonly AgentdApprovalOption[]): string[] {
  * 「先订阅再提交」是硬约束：反过来的话，首帧（`status/running` 与第一批正文）可能在
  * 订阅建立之前就发完，界面全程空白。
  */
-async function* runTurn(request: TurnRunInput, deps: TurnRunDeps): AsyncGenerator<TurnItem> {
+async function* runTurnEvents(
+  request: TurnRunInput,
+  deps: TurnRunDeps
+): AsyncGenerator<TurnEventItem> {
   if (deps.ensureThread) await deps.ensureThread()
 
   /** 本轮 runID：只在拿到 202 回包后才有值（见 `onSubscribed`） */
@@ -583,11 +613,12 @@ async function* runTurn(request: TurnRunInput, deps: TurnRunDeps): AsyncGenerato
       mode: request.mode,
       ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
       ...(request.mcpServers === undefined ? {} : { mcpServers: request.mcpServers }),
-      ...(request.systemText === undefined ? {} : { systemText: request.systemText })
+      ...(request.systemText === undefined ? {} : { systemText: request.systemText }),
+      ...(request.policy === undefined ? {} : { policy: request.policy })
     }
   }
 
-  yield* pumpTurn({
+  yield* pumpTurnWithEvents({
     ...deps,
     runIDRef,
     // 新发起的一轮只能认自己：补发里上一轮的 settled 正是「秒结束」的根因
@@ -627,9 +658,26 @@ async function* runTurn(request: TurnRunInput, deps: TurnRunDeps): AsyncGenerato
   })
 }
 
-export { DEFAULT_IDLE_TIMEOUT_MS, TurnFailure, createElicitationRegistry, pumpTurn, runTurn }
+/** 旧消费者入口：不产出规范 `event` 项（extension 无需改源码） */
+async function* runTurn(request: TurnRunInput, deps: TurnRunDeps): AsyncGenerator<TurnItem> {
+  for await (const item of runTurnEvents(request, deps)) {
+    if (item.kind === 'event') continue
+    yield item
+  }
+}
+
+export {
+  DEFAULT_IDLE_TIMEOUT_MS,
+  TurnFailure,
+  createElicitationRegistry,
+  pumpTurn,
+  pumpTurnWithEvents,
+  runTurn,
+  runTurnEvents
+}
 export type {
   TurnCursor,
+  TurnEventItem,
   TurnFailureCode,
   TurnGates,
   TurnItem,

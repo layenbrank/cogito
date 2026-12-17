@@ -23,7 +23,7 @@ import { useAssistantLabels } from '@cogito/design/assistant/labels'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
-import { chatModelPort } from '@/features/agent/port/instance'
+import { chatModelPort } from '@/features/agent/session/instance'
 import { findHardDenyReplacement } from '@/features/agent/approval'
 import { findToolActivity } from '@/features/agent/tool-activity'
 import { isShellTool, toAgentToolLabel, usesWriteCard } from '@/features/agent/tool-labels'

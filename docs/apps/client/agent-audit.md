@@ -286,10 +286,10 @@ graph TD
 | `packages/agent-runtime/src/agentd/*` | `readSse` / `parseRunFrame` / `createRunCursor` / `createApprovalLedger` | 协议客户端（环境无关） |
 | `packages/agent-runtime/src/policy/approval.ts` | `decideApproval` | 唯一「要不要问人」纯函数 |
 | `packages/agent-protocol/src/policy/*` | `findHardDenyLevel` / `classifyToolEffect` / `findToolRisk` | 分类器与硬策略 |
-| `apps/client/src/features/agent/port/session.ts` | `runThreadPrompt` / `resumeThreadRun` / `respondToApproval` | 一轮运行、恢复订阅、审批回执 |
-| `apps/client/src/features/agent/port/model.ts` | `buildModelPort().run` / `findTarget` | ChatModelPort 实现、目标解析 |
-| `apps/client/src/features/agent/port/thread-history.ts` | `load` / `update` / `persistOrphanTurn` | 历史读取、后台轮补写 |
-| `apps/client/src/features/agent/acp/background-turn.ts` | `spawnBackgroundPump` | 每 thread 一个后台泵（UI detach 不取消） |
+| `apps/client/src/features/agent/session/port.ts` | `runThreadPrompt` / `resumeThreadRun` / `respondToApproval` | 一轮运行、恢复订阅、审批回执 |
+| `apps/client/src/features/agent/run/model.ts` | `buildModelPort().run` / `findTarget` | ChatModelPort 实现、目标解析 |
+| `apps/client/src/features/agent/session/thread-history.ts` | `load` / `update` / `persistOrphanTurn` | 历史读取、后台轮补写 |
+| `apps/client/src/features/agent/run/background-turn.ts` | `spawnBackgroundPump` | 每 thread 一个后台泵（UI detach 不取消） |
 
 ### 2.4 术语
 
@@ -409,7 +409,7 @@ sequenceDiagram
 
 #### F-004 审批回执失败被吞成成功，票据无关闭路径
 
-- **位置**：`apps/client/src/features/agent/port/session.ts` 的 `respondToApproval`：
+- **位置**：`apps/client/src/features/agent/session/port.ts` 的 `respondToApproval`：
   `approvalLedger.take()` 成功即返回 `true`，`void settleRemoteApproval(...)` 丢弃返回值。
 - **现象**：agentd 已按 300s 超时结案或返回 404 时，UI 仍 toast「允许一次」；
   一轮结束时不清理 pending 票据，历史卡永远可点。

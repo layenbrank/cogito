@@ -43,10 +43,10 @@ import {
   THINKING_OPTIONS,
   writeModelPrefs,
   type ModelPref
-} from '@/features/agent/model/model-prefs'
-import { syncCogitoGatewayCatalog } from '@/features/agent/acp/cogito-provider'
-import { findModelLabel } from '@/features/agent/model/display'
-import { parseModels } from '@/features/agent/model/providers'
+} from '@/features/agent/context/model/model-prefs'
+import { syncCogitoGatewayCatalog } from '@/features/agent/backends/local/cogito-provider'
+import { findModelLabel } from '@/features/agent/present/display'
+import { parseModels } from '@/features/agent/context/model/providers'
 import styles from './model-settings.module.scss'
 import { useProviderStore } from '@/stores/provider'
 

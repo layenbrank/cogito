@@ -5,7 +5,7 @@ import {
   selectActiveRootPath,
   useActiveRootVersion
 } from '@/features/agent/workspace/active-root'
-import { useAgentStore, type Workspace, type WorkspaceFolder } from '@/features/agent/history'
+import { useAgentStore, type Workspace, type WorkspaceFolder } from '@/features/agent/session/history'
 
 interface ActiveWorkspace {
   workspace: Workspace | null

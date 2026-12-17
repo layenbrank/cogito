@@ -2,8 +2,9 @@
  * 浏览器工具路由：`GET /browser/status` + `POST /browser/call`。
  *
  * 谁调它：宿主侧（Rust `bridge/app_tools.rs`）在收到 `cogito_browser_read|act|wait`
- * 时转发过来。为什么绕这一圈 —— 工具目录与审批在 Rust/前端，只有 agentd 里有
- * Playwright；桥本身的形状（`{ok,value|error}`）保持不变，模型侧不用改。
+ * 时转发过来。原因：工具目录与审批在 Rust/前端；agentd 再经 JSON 行 RPC 转给
+ * 独立 `browser-worker`（Playwright SEA 侧车）。桥本身的形状（`{ok,value|error}`）保持不变，
+ * 模型侧不用改。
  *
  * 鉴权由外层 `bearerAuth` 统一做（`server.ts` 里 `/health` 之后就是它），
  * 所以这里只管形状。

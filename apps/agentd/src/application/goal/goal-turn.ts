@@ -29,9 +29,13 @@
 
 import { randomUUID } from 'node:crypto'
 
+import { BoundedMap } from '@/domain/bounded'
 import type { GoalTurnInput, GoalTurnResult } from '@/goal/runner'
 import type { RunLease, RunRegistry } from '@/application/runs/run-registry'
 import type { RunOutcome } from '@/application/runs/run-service'
+
+/** 只缓存最近正文供目标循环解析计划；完整正文在事件日志里，不写 checkpoint。 */
+const MAX_TRACKED_REPLIES = 512
 
 /** 目标循环里的 goose 档位：让 goose 每个工具都问，由前端确定性判定 */
 const GOAL_TURN_MODE = 'approve'
@@ -41,15 +45,18 @@ const GOAL_TURN_CLIENT = 'goal-runner'
 
 interface GoalTurnDeps {
   registry: RunRegistry
-  execute(lease: RunLease, payload: unknown): Promise<RunOutcome>
-  /** 读图状态的 `values`（plan 阶段要从中解析任务清单） */
-  readValues(threadID: string): Promise<Record<string, unknown>>
+  execute(
+    lease: RunLease,
+    payload: unknown,
+    onChunk?: (mode: string, value: unknown) => void
+  ): Promise<RunOutcome>
   /** 生成 runID（测试可替换） */
   newRunID?(): string
 }
 
 class GoalTurn {
   private readonly deps: GoalTurnDeps
+  private readonly lastReplies = new BoundedMap<string, string>(MAX_TRACKED_REPLIES)
 
   constructor(deps: GoalTurnDeps) {
     this.deps = deps
@@ -70,14 +77,22 @@ class GoalTurn {
       // 文案必须命中 `classifyRunFailure` 的取消分支（见文件头）
       return { status: 'error', message: 'run aborted：目标轮次等待会话空闲' }
     }
-    const result = await deps.execute(claimed.lease, {
-      input: {
+    const lastReplies = this.lastReplies
+    const result = await deps.execute(
+      claimed.lease,
+      {
         threadID: input.threadID,
         prompt: input.prompt,
         systemText: input.systemText,
         mode: GOAL_TURN_MODE
+      },
+      function (mode, value) {
+        if (mode !== 'values') return
+        if (typeof value !== 'object' || value === null) return
+        const reply = (value as { reply?: unknown }).reply
+        if (typeof reply === 'string') lastReplies.set(input.threadID, reply)
       }
-    })
+    )
     return result.status === 'success'
       ? { status: 'success' }
       : { status: 'error', message: result.message ?? '目标轮次失败' }
@@ -85,9 +100,7 @@ class GoalTurn {
 
   /** 读最近一轮的正文（plan 阶段用） */
   async readLastReply(threadID: string): Promise<string> {
-    const values = await this.deps.readValues(threadID)
-    const reply = values.reply
-    return typeof reply === 'string' ? reply : ''
+    return this.lastReplies.get(threadID) ?? ''
   }
 }
 

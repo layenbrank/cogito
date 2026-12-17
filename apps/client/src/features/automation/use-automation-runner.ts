@@ -4,9 +4,9 @@
  * 只挂一次：`App` 顶层调用，卸载时取消监听。放在这里而不是某个页面里，
  * 是因为任务到期时用户可能根本不在知识库页面。
  */
-import type { UnlistenFn } from '@tauri-apps/api/event'
 import { useEffect } from 'react'
 
+import type { UnlistenFn } from '@/features/agent/transport/tauri'
 import { installAutomationRunner } from '@/features/automation/runner'
 import { canUseTauriIpc } from '@/features/window/shell-mode'
 import { reportCaught } from '@/utils/exception-report'

@@ -53,6 +53,26 @@ describe('agentd/goal-store：目标状态', function () {
     close()
   })
 
+  it('instructions 落 goal_run_meta，重复 start 更新，clear 同步删除', function () {
+    store.start({
+      threadID: 'th1',
+      runID: 'run1',
+      spec: { objective: '目标', instructions: '只在 C:\\work 内操作' }
+    })
+    expect(store.read('th1').goal?.instructions).toBe('只在 C:\\work 内操作')
+
+    store.start({
+      threadID: 'th1',
+      runID: 'run2',
+      spec: { objective: '目标', instructions: '新的说明' }
+    })
+    expect(store.read('th1').goal?.instructions).toBe('新的说明')
+
+    store.clear('th1')
+    expect(store.read('th1').goal).toBeNull()
+    close()
+  })
+
   it('重复 start 是替换：计数与任务整份重置', function () {
     store.start({ threadID: 'th1', runID: 'run1', spec })
     store.recordTurn('th1', 'run1', 200)

@@ -23,16 +23,16 @@ import {
 import { cn } from 'cn'
 import { useState } from 'react'
 
-import { applyThinkingToOpenSessions } from '@/features/agent/port/session'
+import { applyThinkingToOpenSessions } from '@/features/agent/session/port'
 import {
   canThink,
   findModelKey,
   THINKING_OPTIONS,
   useModelThinking,
   writeModelThinking
-} from '@/features/agent/model/model-prefs'
-import { useThinkingCapability } from '@/features/agent/model/thinking-capability'
-import { resolveThinkingValue } from '@/features/agent/model/thinking-effort-map'
+} from '@/features/agent/context/model/model-prefs'
+import { useThinkingCapability } from '@/features/agent/context/model/thinking-capability'
+import { resolveThinkingValue } from '@/features/agent/context/model/thinking-effort-map'
 import type { ThinkingLevel } from '@/features/persist'
 import { useProviderStore } from '@/stores/provider'
 

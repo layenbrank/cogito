@@ -25,18 +25,17 @@ import {
   ensureBackgroundTurn,
   hasRunningBackgroundTurn,
   onBackgroundTurnFinished
-} from '@/features/agent/acp/background-turn'
-import { findAgentHistoryPort } from '@/features/agent/acp/agent-history-port'
-import { parseAcpStreamEvent, type AcpStreamContext } from '@/features/agent/acp/stream'
-import { readRunTerminal, type RunTerminal } from '@/features/agent/acp/run-terminal'
+} from '@/features/agent/run/background-turn'
+import { findAgentHistoryPort } from '@/features/agent/backends/local/agent-history-port'
+import { readRunTerminal, type RunTerminal } from '@/features/agent/run/run-terminal'
 import {
   runThreadPrompt,
   type ThreadRunItem
-} from '@/features/agent/port/session'
+} from '@/features/agent/session/port'
 import { appendModeGuidance } from '@/features/agent/mode'
 import { buildPromptContext } from '@/features/agent/context/prompt-context'
-import { buildSystemPrompt, findAgentCwd } from '@/features/agent/model/prompt-project'
-import type { ScenarioKey } from '@/features/agent/model/scenarios'
+import { buildSystemPrompt, findAgentCwd } from '@/features/agent/context/prompt-project'
+import type { ScenarioKey } from '@/features/agent/context/scenarios'
 import type { AgentMode } from '@/features/persist'
 
 /** 隐藏 user 行的标记：渲染层据此不画气泡；模型输入不受影响 */
@@ -138,12 +137,6 @@ async function startHiddenTurn(input: HiddenTurnInput): Promise<boolean> {
   const systemText = await buildHiddenSystemText(input)
   await appendHiddenUserMessage(threadID, text)
 
-  const context: AcpStreamContext = {
-    blockID: function (messageId, kind) {
-      return messageId ? `${kind}:${messageId}` : `${kind}:step`
-    }
-  }
-
   // 登记终态回调：句柄在回合**落库之后**才被调用（见上方全局钩子）
   const token = UUIDV4()
   if (input.onTerminal) {
@@ -163,14 +156,9 @@ async function startHiddenTurn(input: HiddenTurnInput): Promise<boolean> {
           agentMode: input.agentMode,
           signal
         })) {
-          if (item.kind === 'update') {
-            const event = parseAcpStreamEvent(item.update, context)
-            if (event) yield event
-            continue
-          }
-          if (item.kind === 'replay') {
-            const event = parseAcpStreamEvent(item.update, { ...context, replace: true })
-            if (event) yield event
+          if (item.kind === 'update' || item.kind === 'replay') continue
+          if (item.kind === 'event') {
+            yield item.event
             continue
           }
           const event = toStreamEvent(item)

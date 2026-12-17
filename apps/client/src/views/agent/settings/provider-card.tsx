@@ -6,9 +6,9 @@ import {
   SelectValue
 } from '@cogito/design/components/select'
 
-import type { GooseProviderEntry } from '@/features/agent/acp/goose-providers'
-import { findModelLabel } from '@/features/agent/model/display'
-import { parseModels } from '@/features/agent/model/providers'
+import type { GooseProviderEntry } from '@/features/agent/backends/local/goose-providers'
+import { findModelLabel } from '@/features/agent/present/display'
+import { parseModels } from '@/features/agent/context/model/providers'
 import type { AgentProvider } from '@/stores/provider'
 import styles from '@/views/agent/settings/settings.module.scss'
 

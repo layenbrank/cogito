@@ -3,11 +3,11 @@
 > 目标：compute 的 agent 运行时里，「这一步怎么跟模型说话、工具怎么跑、失败怎么喂回去、记忆怎么收拾」
 > 需要 Python 生态（PDF 抽取、向量、将来的多格式解析与评测），
 > 但**不需要**再有第二个地方来决定「要不要下一步、谁批准、历史存在哪」。
-> 结论：**自持一层薄运行时**（`agent_runtime/`，共 1,952 行，运行期依赖只有 pydantic / httpx 与契约本身），
+> 结论：**自持一层薄运行时**（`agent_step/`，共 1,952 行，运行期依赖只有 pydantic / httpx 与契约本身），
 > **不采用** `langchain` / `langgraph` 作为这一层的框架。
 
 > **这是一条补记**。P6b–P10b 落地时只留下了「工具面就是安全边界」这类做法
-> （[`../../apps/compute/src/compute/agent_runtime/__init__.py`](../../apps/compute/src/compute/agent_runtime/__init__.py)），
+> （[`../../apps/compute/src/compute/agent_step/__init__.py`](../../apps/compute/src/compute/agent_step/__init__.py)），
 > 没有留下「为什么不用现成 agent 框架」的取舍理由。本记录于 P10b 之后补写，**不改动任何实现**：
 > 涉及本仓库的部分以仓库内既有文档与门禁为准；上游事实于 2026-09-28 逐个核对（来源见 §7）。
 
@@ -15,7 +15,7 @@
 
 | 候选                                            | 形态                                                                                                                            | 结论                                                                       |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| **自持薄层（现状）**                            | 契约形状的 pydantic 模型 + 一个协议翻译层 + 一张工具登记表 + 一个手写 JSON Schema 子集校验器                                     | **采用**，落地在 `apps/compute/src/compute/agent_runtime/`              |
+| **自持薄层（现状）**                            | 契约形状的 pydantic 模型 + 一个协议翻译层 + 一张工具登记表 + 一个手写 JSON Schema 子集校验器                                     | **采用**，落地在 `apps/compute/src/compute/agent_step/`              |
 | `langchain` 1.x                                 | 预置 agent 架构 + 模型/工具集成；官方自述 agent 运行**建在 LangGraph 上**                                                       | 不采用，见 §2.1、§2.2                                                      |
 | `langgraph`                                     | 低层 agent 编排运行时 + checkpointer                                                                                            | 不采用，见 §2.3：与 durable 编排**职责重叠**                               |
 | 只借 `langchain-core`（消息与工具抽象，不带编排） | 「窄依赖」折中                                                                                                                 | 1.x 里这个折中不成立（§2.2）；且它硬拉 `langsmith` / `tenacity`（§2.5）    |
@@ -26,9 +26,9 @@
 | #   | 约束                                                                                                                        | 出处                                                                    |
 | --- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | 1   | **唯一 LLM 出网点 = cogito 的 `gateway`**（唯一计量点、唯一审计点）；compute 不许持有 API Key、base URL、模型清单            | [`providers/__init__.py`](../../apps/compute/src/compute/providers/__init__.py)、[`gateway/README.md`](../../apps/service/src/services/gateway/README.md) |
-| 2   | **循环的宿主是 durable 编排**：要不要再来一步、剩余几步、这一步允许哪些工具、历史里有什么，都由 cogito 决定                     | [`agent_runtime/__init__.py`](../../apps/compute/src/compute/agent_runtime/__init__.py)、`orchestrations/agent.rs`（`remaining_steps` / `tools_for_step`） |
+| 2   | **循环的宿主是 durable 编排**：要不要再来一步、剩余几步、这一步允许哪些工具、历史里有什么，都由 cogito 决定                     | [`agent_step/__init__.py`](../../apps/compute/src/compute/agent_step/__init__.py)、`orchestrations/agent.rs`（`remaining_steps` / `tools_for_step`） |
 | 3   | **人工审批的闸门在编排里**：compute 只负责「申报这次调用要人批」与「批准后真的执行它」                                       | [`approval-channel.md`](./approval-channel.md)                          |
-| 4   | **失败分级是契约的一部分**：`ok=false` 是正常结果、只有暂时性故障才 503、审批不合规是终局拒绝（403 + `500509` → 400）        | [`tools.py`](../../apps/compute/src/compute/agent_runtime/tools.py)、[`cogito_client.py`](../../apps/compute/src/compute/cogito_client.py) |
+| 4   | **失败分级是契约的一部分**：`ok=false` 是正常结果、只有暂时性故障才 503、审批不合规是终局拒绝（403 + `500509` → 400）        | [`tools.py`](../../apps/compute/src/compute/agent_step/tools.py)、[`cogito_client.py`](../../apps/compute/src/compute/cogito_client.py) |
 | 5   | 工程门禁：mypy `strict` + `warn_unreachable`、pytest `filterwarnings = ["error"]`、ruff 含 `S`（安全）规则、单一 lock（uv）   | [`pyproject.toml`](../../apps/compute/pyproject.toml)                 |
 
 ## 2. 决定性理由
@@ -65,7 +65,7 @@ pydantic>=2.7.4
 `checkpoint` 与可靠执行的差别，[`durable-execution-engine.md`](./durable-execution-engine.md) 已经在候选表里判过一次
 （第 19 行：「框架自带 checkpoint（LangGraph 等）→ 不采用：checkpoint ≠ 可靠执行」）。这里只补三点与本层直接相关的：
 
-- **换进程接着跑**：编排可能在新进程里继续，compute 不持有对话状态（`agent_runtime/__init__.py` 的原话）。
+- **换进程接着跑**：编排可能在新进程里继续，compute 不持有对话状态（`agent_step/__init__.py` 的原话）。
   框架的 checkpointer 假设状态在**它自己的进程/存储**里，这与「一步一个活动、重投能收敛」的形状相反。
 - **至少一次重投递**：每个工具的写入用确定性主键收敛，所以 cogito 重投一步安全。框架的「恢复」会带来它自己的一套重放语义。
 - **审批窗口**：人在编排还没走到订阅点时就点了批准，是靠**邮箱**接住的（见 approval-channel ADR）。
@@ -75,13 +75,13 @@ pydantic>=2.7.4
 
 ### 2.4 这一层真正要写的东西很少，而且**必须**由我们写
 
-`agent_runtime/` 1,952 行的构成：工具面 751、单步流程 350、记忆 317、契约模型 299、协议翻译 173、能力登记 62。
+`agent_step/` 1,952 行的构成：工具面 751、单步流程 350、记忆 317、契约模型 299、协议翻译 173、能力登记 62。
 
-- **协议翻译**（173 行，[`dialogue.py`](../../apps/compute/src/compute/agent_runtime/dialogue.py)）：
+- **协议翻译**（173 行，[`dialogue.py`](../../apps/compute/src/compute/agent_step/dialogue.py)）：
   契约是**扁平**的（`arguments` 是 JSON 字符串，cogito 不必反序列化就能整条存下再回灌），OpenAI 线格式是**嵌套**的。
   模块 docstring 写下的保证是「翻译只发生在一个位置，所以『cogito 看到的历史』和『模型看到的历史』不可能各自漂移」。
   引入框架的消息对象，等于把这句话变成三种表示之间的三方同步。
-- **工具面**（751 行，[`tools.py`](../../apps/compute/src/compute/agent_runtime/tools.py)）：
+- **工具面**（751 行，[`tools.py`](../../apps/compute/src/compute/agent_step/tools.py)）：
   说明书与校验**共用同一份声明**（给模型看的 `parameters` 就是校验器读的那份，所以不会出现「写着 1–20、代码允许 1000」）。
   这一条框架也能做（Pydantic `args_schema`），但它**承载不了这里的语义**：
   审批占位（`awaitingApproval=true` 是 200 的稳定机器码）、失败分级（`ok=false` 喂回模型 vs 暂时性故障才 503）、
@@ -140,9 +140,9 @@ classifiers 覆盖到 3.14，与本仓的 `>=3.12,<3.13` 不冲突。**Python �
 
 | 位置                                                                                                        | 说明                                                     |
 | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| [`agent_runtime/__init__.py`](../../apps/compute/src/compute/agent_runtime/__init__.py)                  | 三个端点、与 cogito 的分工（谁是循环宿主）                 |
-| [`tools.py`](../../apps/compute/src/compute/agent_runtime/tools.py)                                      | 工具面三条硬边界 + 审批声明（`requires_approval`）        |
-| [`dialogue.py`](../../apps/compute/src/compute/agent_runtime/dialogue.py)                                | 契约 ↔ OpenAI 线格式的唯一翻译点                         |
+| [`agent_step/__init__.py`](../../apps/compute/src/compute/agent_step/__init__.py)                  | 三个端点、与 cogito 的分工（谁是循环宿主）                 |
+| [`tools.py`](../../apps/compute/src/compute/agent_step/tools.py)                                      | 工具面三条硬边界 + 审批声明（`requires_approval`）        |
+| [`dialogue.py`](../../apps/compute/src/compute/agent_step/dialogue.py)                                | 契约 ↔ OpenAI 线格式的唯一翻译点                         |
 | [`cogito_client.py`](../../apps/compute/src/compute/cogito_client.py)                                        | 唯一出网点；错误映射口径（谁能重试）                     |
 | [`providers/__init__.py`](../../apps/compute/src/compute/providers/__init__.py)                          | 「本包不会有 API Key，也不会有 base_url」                |
 | [`gateway/README.md`](../../apps/service/src/services/gateway/README.md)                                        | 厂商适配 / 配额 / 审计 / 写令牌                          |

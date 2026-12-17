@@ -51,8 +51,8 @@ cogito **已在流式**：UI ← goose ACP `session/update` ←（可选）上�
 
 ## 相关代码
 
-- `apps/client/src/features/agent/acp/session.ts` — `parseAuthRequired`
-- `apps/client/src/features/agent/acp/cogito-provider.ts` — 组织网关注册
+- `apps/client/src/features/agent/backends/local/session.ts` — `parseAuthRequired`
+- `apps/client/src/features/agent/backends/local/cogito-provider.ts` — 组织网关注册
 - `apps/client/src-tauri/src/utils/cogito_provider.rs` — `custom_providers` + `auth.command`
 - `apps/client/src-tauri/src/utils/cursor_agent.rs` — CLI 探测与 goose 环境
 - `apps/client/src/views/agent/settings/sections/cursor-cli-status.tsx` — 设置页状态

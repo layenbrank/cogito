@@ -23,7 +23,7 @@ const agentd = vi.hoisted(function () {
 vi.mock('@/features/agent/goal-run', function () {
   return goalRun
 })
-vi.mock('@/features/agent/port/goal', function () {
+vi.mock('@/features/agent/goal/port', function () {
   return agentd
 })
 

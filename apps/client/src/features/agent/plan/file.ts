@@ -10,8 +10,9 @@
  * PR 描述或团队共享的实现依据。写了就必须能读回来：`listPlanFiles` / `readPlanFile`
  * 让右栏「从文件载入」可以列出多份计划并一键执行。
  */
-import { join } from '@tauri-apps/api/path'
 import { mkdir, readDir, readTextFile, stat, writeTextFile } from '@tauri-apps/plugin-fs'
+
+import { joinAgentPath as join } from '@/features/agent/transport/tauri'
 
 const PLAN_DIR = '.cogito/plans'
 

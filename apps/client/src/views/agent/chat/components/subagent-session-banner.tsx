@@ -12,7 +12,7 @@ import { toast } from 'sonner'
 
 import { useSessionThreadID } from './use-session-thread-id'
 import { leaveNewThread } from '@/features/agent/new-thread'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 import { isSubagentSession } from '@/features/agent/session-list'
 
 function SubagentSessionBanner() {

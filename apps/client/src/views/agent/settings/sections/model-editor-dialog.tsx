@@ -16,9 +16,9 @@ import {
 } from '@cogito/design/components/select'
 import { Spinner } from '@cogito/design/components/spinner'
 
-import type { GooseProviderEntry } from '@/features/agent/acp/goose-providers'
-import { findProviderLabel } from '@/features/agent/model/display'
-import { THINKING_OPTIONS, type ThinkingLevel } from '@/features/agent/model/model-prefs'
+import type { GooseProviderEntry } from '@/features/agent/backends/local/goose-providers'
+import { findProviderLabel } from '@/features/agent/present/display'
+import { THINKING_OPTIONS, type ThinkingLevel } from '@/features/agent/context/model/model-prefs'
 import styles from '@/views/agent/settings/settings.module.scss'
 import { ProviderCardForm } from '../provider-card-form'
 

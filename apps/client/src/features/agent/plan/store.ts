@@ -26,8 +26,8 @@ import {
   POST_AGENT_PLAN
 } from '@/apis/agent-plan'
 import type { PlanDraft } from '@/features/agent/plan'
-import { createPlanRegistry } from '@/features/agent/runtime'
-import { isDraftSessionKey } from '@/features/agent/port/session-key'
+import { createPlanRegistry } from '@/features/agent/run'
+import { isDraftSessionKey } from '@/features/agent/session/session-key'
 import { canUseTauriIpc } from '@/features/window/shell-mode'
 import { reportCaught } from '@/utils/exception-report'
 

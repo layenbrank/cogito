@@ -2,9 +2,12 @@
 //!
 //! 令牌不在这里返回：渲染进程只传路径，`cogito-mcp` 自己读文件（见 `bridge::token`）。
 //! 调用时带上 `sessionID` 即完成会话登记，桥侧据此校验 `x-cogito-session`。
-use tauri::State;
+use reqwest::Method;
+use serde::Deserialize;
+use tauri::{AppHandle, State};
 
 use super::controller::clip;
+use super::service::tools_agents::{call_subagent, ensure_subagent_ok};
 use super::schema::{AgentToolEffectView, BridgeInfoView, WikiHttpConfigPatch};
 use super::service::{self, BridgeState};
 use crate::system::sidecar_command::find_cogito_mcp_path;
@@ -25,26 +28,64 @@ pub fn bridge_info(state: State<'_, BridgeState>, session_id: Option<String>) ->
     }
 }
 
-/// 子任务回填（S10）：渲染进程跑完 / 失败 / 被取消后调用。
-///
-/// 只认 board 里登记过的 `jobID`（未知 id 直接报错），摘要由 core 截到 2KB；
-/// 幂等：同一任务重复回填只返回现状，终态不被覆盖。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentReportP {
+    #[serde(default)]
+    pub job_id: String,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub cancelled: bool,
+}
+
+/// 子任务回填（S10）：渲染进程跑完 / 失败 / 被取消后调用宿主台账；
+/// 摘要由宿主截到 2KB，幂等：同一任务重复回填只返回现状，终态不被覆盖。
 #[tauri::command(rename = "agent:subagentResult")]
-pub fn agent_subagent_result(
-    report: cogito_core::tools::agents::Report,
-) -> Result<cogito_core::tools::agents::Job, String> {
-    cogito_core::tools::agents::shared().settle(report)
+pub async fn agent_subagent_result(
+    app: AppHandle,
+    report: SubagentReportP,
+) -> Result<serde_json::Value, String> {
+    let body = serde_json::json!({
+        "ok": report.ok,
+        "summary": report.summary,
+        "error": report.error,
+        "sessionID": report.session_id,
+        "cancelled": report.cancelled
+    });
+    let (status, value) = call_subagent(
+        &app,
+        Method::POST,
+        &format!("/subagents/{}/result", report.job_id.trim()),
+        Some(body),
+    )
+    .await?;
+    ensure_subagent_ok(status, value)
 }
 
 /// 子会话已开（S10）：渲染进程建完会话、还没开始跑就调一次。
 ///
 /// 深度必须在这时登记：子会话跑的过程中就可能再 spawn 孙任务，那时还没有 settle。
 #[tauri::command(rename = "agent:subagentStarted")]
-pub fn agent_subagent_started(
+pub async fn agent_subagent_started(
+    app: AppHandle,
     job_id: String,
     session_id: String,
-) -> Result<cogito_core::tools::agents::Job, String> {
-    cogito_core::tools::agents::shared().attach_session(&job_id, &session_id)
+) -> Result<serde_json::Value, String> {
+    let (status, value) = call_subagent(
+        &app,
+        Method::POST,
+        &format!("/subagents/{}/started", job_id.trim()),
+        Some(serde_json::json!({ "sessionID": session_id })),
+    )
+    .await?;
+    ensure_subagent_ok(status, value)
 }
 
 /// 渲染进程标记「这个子任务正在等用户审批」。
@@ -52,11 +93,19 @@ pub fn agent_subagent_started(
 /// 需要它是因为：`wait` 的 30–120 秒远短于审批等待（5 分钟），只看状态无法区分
 /// 「在等审批」与「还在跑」，模型会把前者当成超时反复重试。
 #[tauri::command(rename = "agent:subagentApproval")]
-pub fn agent_subagent_approval(
+pub async fn agent_subagent_approval(
+    app: AppHandle,
     job_id: String,
     awaiting: bool,
-) -> Result<cogito_core::tools::agents::Job, String> {
-    cogito_core::tools::agents::shared().set_awaiting_approval(&job_id, awaiting)
+) -> Result<serde_json::Value, String> {
+    let (status, value) = call_subagent(
+        &app,
+        Method::POST,
+        &format!("/subagents/{}/approval", job_id.trim()),
+        Some(serde_json::json!({ "awaiting": awaiting })),
+    )
+    .await?;
+    ensure_subagent_ok(status, value)
 }
 
 /// 工具效果目录：审批判定的权威来源。

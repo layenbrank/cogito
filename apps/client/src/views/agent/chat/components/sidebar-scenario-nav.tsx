@@ -5,7 +5,7 @@ import { clsx } from 'clsx'
 
 import { Glide } from '@/components/glide/glide'
 import styles from './sidebar.module.scss'
-import { SCENARIOS, type ScenarioKey } from '@/features/agent/model/scenarios'
+import { SCENARIOS, type ScenarioKey } from '@/features/agent/context/scenarios'
 
 interface SidebarScenarioNavProps {
   scenario: ScenarioKey

@@ -53,6 +53,21 @@ function toReadThreadID(req: Request): string {
 
 function mountRunRoutes(app: Express, deps: RunRouteDeps): void {
   /**
+   * 当前活跃运行列表：客户端刷新后据此恢复「生成中」标记，
+   * 不再依赖渲染进程持久化的 running 集合。
+   */
+  app.get('/runs/active', function (_req: Request, res: Response) {
+    const active = deps.registry.leases().map(function (lease) {
+      return {
+        thread_id: lease.threadID,
+        run_id: lease.runID,
+        started_at: lease.startedAt
+      }
+    })
+    res.json({ runs: active })
+  })
+
+  /**
    * 流式：与 `/runs` 同一套租约，额外把图快照写到这条连接上。
    */
   app.post(

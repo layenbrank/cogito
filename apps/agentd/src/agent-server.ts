@@ -22,6 +22,8 @@ import type { Logger } from 'pino'
 import type { ApprovalHub } from '@/application/gates/approvals'
 import type { ElicitationHub } from '@/application/gates/elicitations'
 import type { EventHub } from '@/application/events/hub'
+import { disposeAgentModules, mountAgentModules } from '@/application/module'
+import type { AgentModule } from '@/application/module'
 import type { GoalStore } from '@/infrastructure/db/goal-store'
 import type { TaskStore } from '@/infrastructure/db/task-store'
 import { GoalLoop } from '@/goal/runner'
@@ -29,7 +31,11 @@ import { GoalTurn } from '@/application/goal/goal-turn'
 import { RunRegistry } from '@/application/runs/run-registry'
 import type { RunLease } from '@/application/runs/run-registry'
 import { RunService } from '@/application/runs/run-service'
-import type { RunOutcome } from '@/application/runs/run-service'
+import type {
+  RunOutcome,
+  ThreadSessionStatePort,
+  TurnEnginePort
+} from '@/application/runs/run-service'
 import { SSEConnections } from '@/application/events/sse-connections'
 import { EventStream } from '@/application/events/event-stream'
 import { ReplayService } from '@/application/events/replay-service'
@@ -44,7 +50,11 @@ import { mountBrowserRoutes } from '@/http/routes/browser'
 import { mountThreadRoutes } from '@/http/routes/threads'
 import { mountGoalRoutes } from '@/http/routes/goal'
 import { mountTaskRoutes } from '@/http/routes/tasks'
+import { mountSubagentRoutes } from '@/http/routes/subagents'
+import { mountWorkflowRoutes } from '@/http/routes/workflows'
 import { mountRunRoutes } from '@/http/routes/runs'
+import { PlanGateWorkflow } from '@/application/workflows/plan-gate'
+import type { BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import { mountEventRoutes } from '@/http/routes/events'
 import { childLogger } from '@/infrastructure/observability/logger'
 import type { Metrics } from '@/infrastructure/observability/observability'
@@ -79,6 +89,12 @@ interface AgentServerOptions {
   elicitations?: ElicitationHub | null
   /** 会话事件流（`session/update` 与审批）；为 null 时 `/threads/:id/events` 一律 503 */
   events?: EventHub | null
+  /** 单轮执行引擎（无 LangGraph）；生产装配提供，缺省保留图路径 */
+  engine?: TurnEnginePort | null
+  /** 无 checkpoint 时的会话绑定存储 */
+  sessionState?: ThreadSessionStatePort | null
+  /** 外层工作流 checkpointer（两轮之间人工闸门）；缺省用内存 */
+  workflowCheckpointer?: BaseCheckpointSaver | null
   /** 计数器（runs / approvals / sse）；为 null 时只是不计数，行为不变 */
   metrics?: Metrics | null
   /** 结构化日志（`AGENTD_EVENT` 一行一条）；为 null 时退化成不打 */
@@ -192,6 +208,8 @@ function assembleAgentServer(options: AgentServerOptions): AgentServer {
    */
   const runService = new RunService({
     graph: options.graph,
+    engine: options.engine ?? null,
+    sessionState: options.sessionState ?? null,
     graphName,
     registry: runRegistry,
     events,
@@ -213,12 +231,12 @@ function assembleAgentServer(options: AgentServerOptions): AgentServer {
   /** 目标轮次：走的是 `runService.execute`，与用户手发的一轮同一条路径 */
   const goalTurn = new GoalTurn({
     registry: runRegistry,
-    execute: function (lease: RunLease, payload: unknown): Promise<RunOutcome> {
-      return runService.execute(lease, payload)
-    },
-    readValues: async function (threadID: string): Promise<Record<string, unknown>> {
-      const state = await readGraphState(threadID)
-      return state.values
+    execute: function (
+      lease: RunLease,
+      payload: unknown,
+      onChunk?: (mode: string, value: unknown) => void
+    ): Promise<RunOutcome> {
+      return runService.execute(lease, payload, onChunk)
     }
   })
 
@@ -380,17 +398,29 @@ function assembleAgentServer(options: AgentServerOptions): AgentServer {
   async function readGraphState(
     threadID: string
   ): Promise<{ values: Record<string, unknown>; next: readonly string[] }> {
-    if (!options.graph.getState) return { values: {}, next: [] }
+    const stored = options.sessionState?.read(threadID) ?? null
+    const storedValues: Record<string, unknown> = stored
+      ? {
+          sessionId: stored.sessionID,
+          mcpFingerprint: stored.mcpFingerprint,
+          mcpServers: stored.mcpServers ?? [],
+          cwd: stored.cwd
+        }
+      : {}
+    if (!options.graph.getState) return { values: storedValues, next: [] }
     try {
       const state = (await options.graph.getState({ configurable: { thread_id: threadID } })) as
         | { values?: Record<string, unknown>; next?: readonly string[] }
         | undefined
-      if (!state) return { values: {}, next: [] }
-      return { values: state.values ?? {}, next: [...(state.next ?? [])] }
+      if (!state) return { values: storedValues, next: [] }
+      return {
+        values: { ...(state.values ?? {}), ...storedValues },
+        next: [...(state.next ?? [])]
+      }
     } catch (error) {
       // 图还没跑过时 getState 可能抛，按空状态返回；但要留痕，否则「状态总是空」无从查起
       logger.warn({ err: error, threadID }, '读取图状态失败')
-      return { values: {}, next: [] }
+      return { values: storedValues, next: [] }
     }
   }
 
@@ -398,99 +428,166 @@ function assembleAgentServer(options: AgentServerOptions): AgentServer {
     connections.track(res)
   }
 
-  function mount(app: Express): void {    // 浏览器工具（read/act/wait）：只有 agentd 里有 Playwright，宿主侧转发过来。
-    // 端点未启用时路由仍然存在，只是回 `enabled:false` / 明确的错误 —— 见 `browser/call`
-    mountBrowserRoutes(app)
-    // goose 管理面（白名单透传 + 入参校验）自成一组，见 `http/routes/goose`
-    mountGooseRoutes(app, { goose: options.goose ?? null, limits })
+  const planGateWorkflow = new PlanGateWorkflow({
+    checkpointer: options.workflowCheckpointer ?? null
+  })
 
-    // 线程登记与状态：上限/淘汰规则在 `application/threads/thread-registry`，见 `http/routes/threads`
-    mountThreadRoutes(app, {
-      threads,
-      isRunning: function (threadID: string): boolean {
-        return Boolean(runRegistry.find(threadID)) || goalLoop?.isDriving(threadID) === true
-      },
-      readGraphState: readGraphState,
-      now: nowIso,
-      newThreadID: function (): string {
-        return randomUUID()
+  const modules: readonly AgentModule<Express>[] = [
+    {
+      name: 'browser',
+      // 浏览器工具（read/act/wait）：宿主侧转发过来，agentd 再转给 browser-worker。
+      // 端点未启用时路由仍然存在，只是回 `enabled:false` / 明确的错误 —— 见 `browser/call`
+      mount(app) {
+        mountBrowserRoutes(app)
       }
-    })
-
-    /**
-     * 目标状态（agentd 是真源）：`runID` 归属校验、恢复/停机都在 `http/routes/goal`。
-     */
-    mountGoalRoutes(app, {
-      goals,
-      hasThread: function (threadID: string): boolean {
-        return ensureThread(threadID) !== null
-      },
-      broadcastGoal: function (threadID: string, action: string): void {
-        if (goals) broadcastGoal(goals, threadID, action)
-      },
-      startDriving: function (threadID: string, runID: string): void {
-        goalLoop?.start(threadID, runID)
-      },
-      stopDriving: interruptGoalLoop,
-      clearGoal: function (threadID: string): void {
-        // 先停循环再删行：驱动循环每轮都读一次状态，早一步删行它也会自己退出，
-        // 但在飞的那一轮仍会往事件流里写东西，掐掉更干净
-        interruptGoalLoop(threadID)
-        goals?.clear(threadID)
-        events?.emit(threadID, 'goal', { action: 'clear', goal: null, tasks: [] })
+    },
+    {
+      name: 'goose',
+      // goose 管理面（白名单透传 + 入参校验）自成一组，见 `http/routes/goose`
+      mount(app) {
+        mountGooseRoutes(app, { goose: options.goose ?? null, limits })
       }
-    })
-
-    /**
-     * 任务状态（todo / plan）：工具与客户端都写这里；agentd 每轮把它渲染进系统提示。
-     */
-    mountTaskRoutes(app, {
-      tasks,
-      hasThread: function (threadID: string): boolean {
-        return ensureThread(threadID) !== null
-      },
-      broadcastTasks: function (threadID: string, action: string): void {
-        const state = tasks?.read(threadID) ?? null
-        events?.emit(threadID, 'tasks', { action, state })
-        logEvent?.('tasks', { threadID, action, status: state?.status ?? 'none' })
+    },
+    {
+      name: 'threads',
+      // 线程登记与状态：上限/淘汰规则在 `application/threads/thread-registry`
+      mount(app) {
+        mountThreadRoutes(app, {
+          threads,
+          isRunning: function (threadID: string): boolean {
+            return Boolean(runRegistry.find(threadID)) || goalLoop?.isDriving(threadID) === true
+          },
+          readGraphState: readGraphState,
+          now: nowIso,
+          newThreadID: function (): string {
+            return randomUUID()
+          }
+        })
       }
-    })
-
-    // 轮次路由：两条入口一套语义，取消按 runID 点对点，补历史旁路 —— 见 `http/routes/runs`
-    mountRunRoutes(app, {
-      service: runService,
-      registry: runRegistry,
-      hasThread: function (threadID: string): boolean {
-        return ensureThread(threadID) !== null
-      },
-      trackSse,
-      replay: function (threadID: string) {
-        return replayService.replay(threadID)
-      },
-      runInBackground: function (task: string, work: () => Promise<unknown>): void {
-        runInBackground(logger, task, work)
-      },
-      rejectLease: rejectWriterLease,
-      readClientID: toReadClientID,
-      readTakeover: toReadTakeover,
-      readRunID: toReadRunID
-    })
-
-    // ── 工具审批 / 结构化追问 ──────────────────────────────────────────────
-    // 回执路由、越权与幂等规则见 `http/routes/gates`；闸门本体在 `approvals` / `elicitations`。
-    mountGateRoutes(app, { approvals, elicitations })
-
-    // 会话事件流（SSE）：顺序规则在 `application/events/event-stream`，HTTP 准备见 `http/routes/events`
-    mountEventRoutes(app, {
-      stream: eventStream,
-      hasThread: function (threadID: string): boolean {
-        return ensureThread(threadID) !== null
-      },
-      trackSse,
-      countConnection: function (): void {
-        metrics?.inc('events.sse.connections')
+    },
+    {
+      name: 'goal',
+      requires: ['threads'],
+      // 目标状态（agentd 是真源）：`runID` 归属校验、恢复/停机都在 `http/routes/goal`
+      mount(app) {
+        mountGoalRoutes(app, {
+          goals,
+          hasThread: function (threadID: string): boolean {
+            return ensureThread(threadID) !== null
+          },
+          broadcastGoal: function (threadID: string, action: string): void {
+            if (goals) broadcastGoal(goals, threadID, action)
+          },
+          startDriving: function (threadID: string, runID: string): void {
+            goalLoop?.start(threadID, runID)
+          },
+          stopDriving: interruptGoalLoop,
+          clearGoal: function (threadID: string): void {
+            // 先停循环再删行：驱动循环每轮都读一次状态，早一步删行它也会自己退出，
+            // 但在飞的那一轮仍会往事件流里写东西，掐掉更干净
+            interruptGoalLoop(threadID)
+            goals?.clear(threadID)
+            events?.emit(threadID, 'goal', { action: 'clear', goal: null, tasks: [] })
+          }
+        })
       }
-    })
+    },
+    {
+      name: 'tasks',
+      requires: ['threads'],
+      // 任务状态（todo / plan）：工具与客户端都写这里；agentd 每轮把它渲染进系统提示
+      mount(app) {
+        mountTaskRoutes(app, {
+          tasks,
+          hasThread: function (threadID: string): boolean {
+            return ensureThread(threadID) !== null
+          },
+          broadcastTasks: function (threadID: string, action: string): void {
+            const state = tasks?.read(threadID) ?? null
+            events?.emit(threadID, 'tasks', { action, state })
+            logEvent?.('tasks', { threadID, action, status: state?.status ?? 'none' })
+          }
+        })
+      }
+    },
+    {
+      name: 'subagents',
+      // 子代理任务板与子会话执行：限额、台账与 run 都由宿主持有
+      mount(app) {
+        mountSubagentRoutes(app, {
+          service: runService,
+          registry: runRegistry,
+          hasThread: function (threadID: string): boolean {
+            return ensureThread(threadID) !== null
+          },
+          runInBackground: function (task: string, work: () => Promise<unknown>): void {
+            runInBackground(logger, task, work)
+          }
+        })
+      }
+    },
+    {
+      name: 'workflows',
+      requires: ['threads'],
+      // 两轮之间的人工闸门：LangGraph interrupt/Command 只在这里使用
+      mount(app) {
+        mountWorkflowRoutes(app, { workflow: planGateWorkflow })
+      }
+    },
+    {
+      name: 'runs',
+      requires: ['threads'],
+      // 轮次路由：两条入口一套语义，取消按 runID 点对点，补历史旁路
+      mount(app) {
+        mountRunRoutes(app, {
+          service: runService,
+          registry: runRegistry,
+          hasThread: function (threadID: string): boolean {
+            return ensureThread(threadID) !== null
+          },
+          trackSse,
+          replay: function (threadID: string) {
+            return replayService.replay(threadID)
+          },
+          runInBackground: function (task: string, work: () => Promise<unknown>): void {
+            runInBackground(logger, task, work)
+          },
+          rejectLease: rejectWriterLease,
+          readClientID: toReadClientID,
+          readTakeover: toReadTakeover,
+          readRunID: toReadRunID
+        })
+      }
+    },
+    {
+      name: 'gates',
+      // ── 工具审批 / 结构化追问 ──────────────────────────────────────────────
+      // 回执路由、越权与幂等规则见 `http/routes/gates`；闸门本体在 `approvals` / `elicitations`
+      mount(app) {
+        mountGateRoutes(app, { approvals, elicitations })
+      }
+    },
+    {
+      name: 'events',
+      requires: ['threads'],
+      // 会话事件流（SSE）：顺序规则在 `application/events/event-stream`，HTTP 准备见 `http/routes/events`
+      mount(app) {
+        mountEventRoutes(app, {
+          stream: eventStream,
+          hasThread: function (threadID: string): boolean {
+            return ensureThread(threadID) !== null
+          },
+          trackSse,
+          countConnection: function (): void {
+            metrics?.inc('events.sse.connections')
+          }
+        })
+      }
+    }
+  ]
+
+  function mount(app: Express): void {
+    mountAgentModules(app, modules)
   }
 
   return {
@@ -503,6 +600,7 @@ function assembleAgentServer(options: AgentServerOptions): AgentServer {
       connections.closeAll()
     },
     stop: async function (): Promise<void> {
+      await disposeAgentModules(modules)
       connections.closeAll()
       // 目标循环是**自己驱动**的：不显式停掉，关停后它还会在已清空的线程表上继续开 turn
       for (const lease of runRegistry.leases()) {

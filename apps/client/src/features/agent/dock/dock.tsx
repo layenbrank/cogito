@@ -67,7 +67,7 @@ function DockWrite({ scope }: { scope: DockScope }) {
 }
 
 /** 把这一轮最新的用户消息带到完整会话（dock → 聊天页的唯一交接口） */
-function DockEscalate() {
+function DockEscalate(props: { scenario: 'knowledge' | 'general' }) {
   const lastUser = useAuiState(function (state) {
     const messages = state.thread.messages
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -93,7 +93,7 @@ function DockEscalate() {
       disabled={!lastUser || isBusy}
       onClick={function () {
         toSetBusy(true)
-        toFullChat(lastUser)
+        toFullChat(lastUser, props.scenario)
       }}>
       <Icon
         icon="lucide:external-link"
@@ -246,7 +246,7 @@ function AgentDock(props: { className?: string; /** 嵌在右栏 tabs 内：占�
           </div>
           <div className="flex items-center justify-between gap-1 border-t border-border px-2 py-1">
             <DockWrite scope={scope} />
-            <DockEscalate />
+            <DockEscalate scenario={scope.key === 'knowledge' ? 'knowledge' : 'general'} />
           </div>
         </DockRuntime>
       </div>

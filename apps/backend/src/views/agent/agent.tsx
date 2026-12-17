@@ -1,9 +1,9 @@
 import { Button } from '@cogito/design/components/button'
 import { Input } from '@cogito/design/components/input'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { GET_AGENT_TASKS, type AgentTask } from '@/apis/agent.ts'
+import { GET_AGENT_TASKS, POST_AGENT_APPROVAL, type AgentTask } from '@/apis/agent.ts'
 import { ConsolePage } from '@/components/console/console-page.tsx'
 import { DataTable } from '@/components/console/data-table.tsx'
 import { EntityLink } from '@/components/console/entity-link.tsx'
@@ -19,13 +19,35 @@ function textOf(task: AgentTask, key: string) {
 
 export default function AgentView() {
   const { query, writeQuery } = useQueryText()
+  const client = useQueryClient()
   const [picked, updatePicked] = useState<AgentTask | null>(null)
+  const [deciding, updateDeciding] = useState(false)
+  const [decisionError, updateDecisionError] = useState<string | null>(null)
   const tasks = useQuery({
     queryKey: ['admin-agent-tasks'],
     queryFn: function () {
       return GET_AGENT_TASKS()
     }
   })
+  async function decideApproval(approvalID: string, decision: 'APPROVED' | 'REJECTED') {
+    if (!picked) return
+    updateDeciding(true)
+    updateDecisionError(null)
+    try {
+      await POST_AGENT_APPROVAL(picked.id, approvalID, decision)
+      await client.invalidateQueries({ queryKey: ['admin-agent-tasks'] })
+      updatePicked(function (prev) {
+        return prev && prev.pendingApproval?.approvalID === approvalID
+          ? { ...prev, pendingApproval: null }
+          : prev
+      })
+    } catch (error) {
+      updateDecisionError(error instanceof Error ? error.message : '审批失败')
+    } finally {
+      updateDeciding(false)
+    }
+  }
+
   const needle = query.trim().toLowerCase()
   const rows = (tasks.data ?? []).filter(function (task) {
     if (!needle) return true
@@ -121,6 +143,43 @@ export default function AgentView() {
               关闭
             </Button>
           </div>
+          {picked.pendingApproval ? (
+            <div className="mb-3 grid gap-2 rounded-md border border-border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm">
+                  待审批 · 第 {picked.pendingApproval.step} 轮 · {picked.pendingApproval.tool}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {new Date(picked.pendingApproval.expiresAt).toLocaleString()}
+                </span>
+              </div>
+              <pre className="max-h-40 overflow-auto rounded bg-muted p-2 text-xs">
+                {picked.pendingApproval.arguments}
+              </pre>
+              {decisionError ? <p className="text-xs text-destructive">{decisionError}</p> : null}
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={deciding}
+                  onClick={function () {
+                    void decideApproval(picked.pendingApproval!.approvalID, 'APPROVED')
+                  }}>
+                  批准
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={deciding}
+                  onClick={function () {
+                    void decideApproval(picked.pendingApproval!.approvalID, 'REJECTED')
+                  }}>
+                  驳回
+                </Button>
+              </div>
+            </div>
+          ) : null}
           <dl className="grid gap-2 sm:grid-cols-2">
             {Object.entries(picked).map(function ([key, value]) {
               return (

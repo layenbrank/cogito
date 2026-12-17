@@ -21,11 +21,8 @@ const NON_EMPTY = z.string().trim().min(1)
 const RUN_BODY = z.looseObject({
   /** 图的一轮输入；不传 = 空轮（`threadID` 由服务端补） */
   input: z.record(z.string(), z.unknown()).optional(),
-  /**
-   * LangGraph 的 resume 指令。**保留原始对象**：形状由 `Command` 类解释，
-   * 这里做结构校验只会与 SDK 版本耦合（`readRunPayload` 会 `new Command(...)`）。
-   */
-  command: z.record(z.string(), z.unknown()).optional(),
+  /** 单轮执行的 resume 指令：明确拒绝（仅外层 workflow 接口可恢复 interrupt）。 */
+  command: z.unknown().optional(),
   /** 工作目录：真实校验在 `validateCwd`（必须落在允许根内的现存目录） */
   cwd: z.string().optional(),
   /** MCP 服务列表：真实校验在 `validateMcpServers`（命令白名单） */

@@ -1,5 +1,5 @@
-import type { ScenarioKey } from '@/features/agent/model/scenarios'
-import { findSystemPrompt } from '@/features/agent/model/prompts'
+import type { ScenarioKey } from '@/features/agent/context/scenarios'
+import { findSystemPrompt } from '@/features/agent/context/prompts'
 
 /** 携带的历史消息上限，防止长会话撑爆上下文 */
 const CONTEXT_MESSAGE_LIMIT = 20

@@ -21,7 +21,7 @@ const goalRun = vi.hoisted(function () {
   return { readGoalRun: vi.fn() }
 })
 
-vi.mock('@/features/agent/acp/background-turn', function () {
+vi.mock('@/features/agent/run/background-turn', function () {
   return background
 })
 vi.mock('@/features/agent/goal-run', function () {

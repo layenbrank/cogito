@@ -20,9 +20,9 @@ import { SidebarWorkspaceTree } from './sidebar-workspace-tree.tsx'
 import { WorkspaceForm } from './workspace-form'
 import { useSidebarBranches, type SidebarSession } from './use-sidebar-branches.ts'
 import { leaveNewThread, startNewThread } from '@/features/agent/new-thread'
-import { historyPort } from '@/features/agent/port/instance'
-import { type ScenarioKey } from '@/features/agent/model/scenarios'
-import { useAgentStore } from '@/features/agent/history'
+import { historyPort } from '@/features/agent/session/instance'
+import { type ScenarioKey } from '@/features/agent/context/scenarios'
+import { useAgentStore } from '@/features/agent/session/history'
 import { useSessionStore } from '@/stores/session'
 
 interface SidebarProps {

@@ -2,8 +2,8 @@ import { Button } from '@cogito/design/components/button'
 import { Input } from '@cogito/design/components/input'
 import { Spinner } from '@cogito/design/components/spinner'
 
-import type { GooseProviderEntry } from '@/features/agent/acp/goose-providers'
-import { findFieldLabel } from '@/features/agent/model/display'
+import type { GooseProviderEntry } from '@/features/agent/backends/local/goose-providers'
+import { findFieldLabel } from '@/features/agent/present/display'
 import styles from '@/views/agent/settings/settings.module.scss'
 
 interface ProviderCardFormProps {

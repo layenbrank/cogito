@@ -14,7 +14,7 @@ import {
   formatTokenCount,
   subscribeGooseUsage,
   type GooseUsage
-} from '@/features/agent/acp/goose-usage'
+} from '@/features/agent/backends/local/goose-usage'
 import {
   contextLevelOf,
   fitBreakdownToUsed,
@@ -33,11 +33,11 @@ import {
   readSentSystemText,
   subscribeSentSystemText
 } from '@/features/agent/sent-system-text'
-import { findModelPref } from '@/features/agent/model/model-prefs'
+import { findModelPref } from '@/features/agent/context/model/model-prefs'
 import { appendModeGuidance, readAgentMode, subscribeAgentMode } from '@/features/agent/mode'
-import { findActiveScenario } from '@/features/agent/model/active-scenario'
+import { findActiveScenario } from '@/features/agent/context/active-scenario'
 import { buildPromptContext } from '@/features/agent/context/prompt-context'
-import { findSystemPrompt } from '@/features/agent/model/prompts'
+import { findSystemPrompt } from '@/features/agent/context/prompts'
 import { useProviderStore } from '@/stores/provider'
 
 import { useSessionThreadID } from './use-session-thread-id'

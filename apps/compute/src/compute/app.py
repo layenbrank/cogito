@@ -23,7 +23,7 @@ from compute.middleware import InternalTokenMiddleware, TraceparentMiddleware
 #: 各能力包：导入即完成能力登记（见 [`compute.capabilities`]）。
 CAPABILITY_MODULES = (
     "compute.rag_ingest",
-    "compute.agent_runtime",
+    "compute.agent_step",
     "compute.providers",
 )
 
@@ -76,3 +76,4 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         await database.close()
         await cogito.close()
+

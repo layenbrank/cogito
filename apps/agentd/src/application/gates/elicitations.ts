@@ -20,6 +20,8 @@
  * - 进程退出 / 线程结束必须把等待者全部结掉，否则 `session/prompt` 永不返回。
  */
 
+import type { AgentEvent } from '@cogito/agent-protocol/events'
+
 import type { GateStore } from '@/infrastructure/db/gate-store'
 import { GateTable } from '@/application/gates/gate-table'
 
@@ -43,6 +45,8 @@ interface ElicitationRequest extends ElicitationPayload {
   threadID: string
   sessionId: string
   createdAt: number
+  /** 规范追问事件（宿主侧转好，`elicitationId` 即 `requestId`） */
+  event?: AgentEvent
 }
 
 /** 回执形状对齐 ACP：`accept` 带 `content`，`decline` / `cancel` 不带。 */
@@ -54,6 +58,8 @@ type ElicitationDecision =
 interface ElicitationAskInput extends ElicitationPayload {
   threadID: string
   sessionId: string
+  /** 规范追问事件模板（`elicitationId` 由闸门用 requestId 覆盖） */
+  event?: AgentEvent
 }
 
 interface ElicitationEvent {
@@ -87,7 +93,8 @@ class ElicitationHub {
           mode: request.mode,
           message: request.message,
           requestedSchema: request.requestedSchema,
-          ...(request.url ? { url: request.url } : {})
+          ...(request.url ? { url: request.url } : {}),
+          ...(request.event ? { event: request.event } : {})
         }
       },
       ...(options?.store ? { store: options.store } : {}),
@@ -108,6 +115,10 @@ class ElicitationHub {
 
   ask(input: ElicitationAskInput): Promise<ElicitationDecision> {
     return this.table.open(function (base) {
+      const event =
+        input.event && input.event.kind === 'elicitation-request'
+          ? { ...input.event, elicitationId: base.requestId }
+          : input.event
       return {
         requestId: base.requestId,
         threadID: input.threadID,
@@ -116,7 +127,8 @@ class ElicitationHub {
         message: input.message,
         requestedSchema: input.requestedSchema,
         ...(input.url ? { url: input.url } : {}),
-        createdAt: base.createdAt
+        createdAt: base.createdAt,
+        ...(event ? { event } : {})
       }
     })
   }

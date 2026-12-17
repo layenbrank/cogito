@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@assistant-ui/react": "catalog:",
+    "@cogito/agent-protocol": "workspace:*",
     "assistant-stream": "catalog:",
     "react": "catalog:"
   },

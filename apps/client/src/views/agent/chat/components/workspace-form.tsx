@@ -19,8 +19,8 @@ import styles from './workspace-form.module.scss'
 import { WorkspaceFormAppearance } from './workspace-form-appearance'
 import { WorkspaceFormFolders, type FolderDraft } from './workspace-form-folders'
 import { archiveWorkspace, saveWorkspace } from './workspace-form-save'
-import { WORKSPACE_COLOR, WORKSPACE_ICON } from '@/features/agent/model/workspace'
-import { useAgentStore, type WorkspaceFolder } from '@/features/agent/history'
+import { WORKSPACE_COLOR, WORKSPACE_ICON } from '@/features/agent/workspace/appearance'
+import { useAgentStore, type WorkspaceFolder } from '@/features/agent/session/history'
 
 interface WorkspaceFormProps {
   open: boolean

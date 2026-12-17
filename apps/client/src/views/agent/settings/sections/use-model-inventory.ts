@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { findAcpHandle } from '@/features/agent/port/agentd-connection'
-import { COGITO_PROVIDER_ID, syncCogitoGatewayCatalog } from '@/features/agent/acp/cogito-provider'
+import { findAcpHandle } from '@/features/agent/transport/agentd-connection'
+import { COGITO_PROVIDER_ID, syncCogitoGatewayCatalog } from '@/features/agent/backends/local/cogito-provider'
 import {
   checkAcpReadiness,
   enableAcpProvider,
@@ -13,9 +13,9 @@ import {
   saveDefaults,
   saveProviderConfig,
   type GooseProviderEntry
-} from '@/features/agent/acp/goose-providers'
-import { waitGooseReady } from '@/features/agent/port/session'
-import { findProviderLabel } from '@/features/agent/model/display'
+} from '@/features/agent/backends/local/goose-providers'
+import { waitGooseReady } from '@/features/agent/session/port'
+import { findProviderLabel } from '@/features/agent/present/display'
 import {
   findModelKey,
   findModelPref,
@@ -23,7 +23,7 @@ import {
   readModelPrefs,
   writeModelPrefs,
   type ThinkingLevel
-} from '@/features/agent/model/model-prefs'
+} from '@/features/agent/context/model/model-prefs'
 import { PUT_PROVIDER_SECRET } from '@/features/persist'
 import { useProviderStore } from '@/stores/provider'
 import { reportCaught } from '@/utils/exception-report'

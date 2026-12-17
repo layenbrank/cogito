@@ -25,8 +25,8 @@ import { useEffect, useRef } from 'react'
 
 import { GET_AGENT_COMPOSER_QUEUE, PUT_AGENT_COMPOSER_QUEUE } from '@/apis/agent-runtime'
 
-import { readRunTerminal } from '@/features/agent/acp/run-terminal'
-import { createQueueRegistry } from '@/features/agent/runtime'
+import { readRunTerminal } from '@/features/agent/run/run-terminal'
+import { createQueueRegistry } from '@/features/agent/run'
 
 const QUEUE_DEBOUNCE_MS = 300
 

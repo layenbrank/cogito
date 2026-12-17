@@ -58,6 +58,7 @@ AGENTD_READY {"port":52544,"pid":2892,"version":"1.5.0","service":"cogito-agentd
 | `POST` | `/goose/sessions` | 建会话（`cwd` + `mcpServers` 走同一套校验） |
 | `POST` | `/goose/sessions/:id/config` · `/goose/sessions/:id/mode` · `/goose/sessions/:id/cancel` | 改配置（`configId` 白名单：`mode` / `thinking_effort`）/ 切档 / 取消 |
 | `POST` | `/goose/invoke` | 白名单透传（`_goose/unstable/*` 的少数方法）；`session/prompt`、`session/new`、`permissions/set` **不在**表里 |
+| `POST` | `/goose/permissions/reset` | 备份并删除 `permission.yaml`（写口唯一在 agentd；文件存在时重启内层 goose 并触发 hard-deny 重同步）；返回 `{backup}` |
 
 **运维**
 
@@ -80,9 +81,10 @@ AGENTD_READY {"port":52544,"pid":2892,"version":"1.5.0","service":"cogito-agentd
 pnpm --filter @cogito/agentd build        # vite build → dist/main.cjs（CJS，Vite 8 = Rolldown）
 pnpm --filter @cogito/agentd unit         # vitest
 pnpm --filter @cogito/agentd build:sea    # 打单文件 SEA → apps/client/src-tauri/binaries/
+pnpm --filter @cogito/browser-worker build:sea  # 浏览器工具 worker SEA 侧车
 ```
 
-`@cogito/client` 的 `build` / `dev` 已前置 `build:agentd`，正常不用手动跑。
+`@cogito/client` 的 `build` / `dev` 已前置 `build:agentd`（会构建 agentd + browser-worker 两个侧车），正常不用手动跑。
 调试时也可以让 Tauri 直接跑源码：`AGENTD_ENTRY=<绝对路径>/dist/main.cjs`（`node` 直跑）。
 
 **路径别名**：`@/* → src/*`，唯一声明在 `tsconfig.json` 的 `paths` —— `vite.config.ts` 用

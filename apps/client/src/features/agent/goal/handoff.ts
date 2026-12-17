@@ -16,7 +16,7 @@
 import { resumeGoalRun, startGoalRun, stopGoalRun } from '@/features/agent/goal-run'
 import type { GoalObjective } from '@/features/agent/goal-run'
 import { attachGoalTurns, detachGoalTurns } from '@/features/agent/goal/attach'
-import { startAgentdGoal, transitionAgentdGoal } from '@/features/agent/port/goal'
+import { startAgentdGoal, transitionAgentdGoal } from '@/features/agent/goal/port'
 
 /** 失败只留诊断：agentd 没起来时不该把「发消息」整条链路带崩 */
 function report(message: string, error: unknown): void {

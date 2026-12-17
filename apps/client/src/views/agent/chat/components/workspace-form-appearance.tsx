@@ -8,7 +8,7 @@ import {
   WORKSPACE_COLORS,
   WORKSPACE_ICONS,
   findWorkspaceIcon
-} from '@/features/agent/model/workspace'
+} from '@/features/agent/workspace/appearance'
 
 interface WorkspaceFormAppearanceProps {
   title: string

@@ -357,16 +357,6 @@ export const CHANNELS = {
     TO_REMOVE: 'agentMessage:toRemove',
     LOAD_THREAD: 'agentMessage:loadThread'
   },
-  AGENT_TURN: {
-    ENSURE: 'agentTurn:ensure',
-    APPEND: 'agentTurn:append',
-    FOLLOW: 'agentTurn:follow',
-    FINISH: 'agentTurn:finish',
-    FORGET: 'agentTurn:forget',
-    MARK_RUNNING: 'agentTurn:markRunning',
-    CLEAR_RUNNING: 'agentTurn:clearRunning',
-    LIST_RUNNING: 'agentTurn:listRunning'
-  },
   AGENT_TOOL: {
     LINE_DIFF: 'agentTool:lineDiff',
     NORMALIZE_OUTPUT: 'agentTool:normalizeOutput',

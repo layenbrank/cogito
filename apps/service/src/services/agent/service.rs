@@ -27,10 +27,11 @@ use crate::filters::exception::Exception;
 use crate::guards::tenant::{TenantCtx, TenantScope};
 use crate::orchestrations::agent::{
     AGENT_RUN, APPROVAL_QUEUE, AgentRunInput, ApprovalDecisionEvent, ApprovalState,
-    pending_approval, steps_from_progress,
+    pending_approval,
 };
 use crate::services::agent::dispatch;
 use crate::services::agent::error::AgentError;
+use crate::services::agent::projection::render;
 use crate::services::agent::schema::{ApprovalP, ApprovalR, TaskP, TaskR};
 use crate::utils::telemetry::current_traceparent;
 
@@ -479,44 +480,6 @@ async fn ledger_unavailable(
 }
 
 /// 台账行 → 出参。`progress` 是编排自报的当前进度串（只有还在跑、且问得到时才有）。
-fn render(row: &agent_task::Model, progress: Option<&str>) -> TaskR {
-    TaskR {
-        id: row.id.to_string(),
-        tenant_id: row.tenant_id.to_string(),
-        user_id: row.user_id.map(|id| id.to_string()),
-        status: row.status.clone(),
-        objective: row.objective.clone(),
-        model: row.model.clone(),
-        max_steps: row.max_steps,
-        allowed_tools: tools_of(row),
-        steps: progress.and_then(steps_from_progress).unwrap_or(row.steps),
-        progress: progress.map(str::to_owned),
-        pending_approval: progress.and_then(pending_approval),
-        finished: row
-            .result
-            .as_ref()
-            .and_then(|result| result.get("finished"))
-            .and_then(serde_json::Value::as_bool),
-        result: row.result.clone(),
-        error: row.error.clone(),
-        created_at: row.created_at.timestamp_millis(),
-        updated_at: row.updated_at.timestamp_millis(),
-    }
-}
-
-/// 台账里的工具白名单；坏形状（非字符串数组）当下线处理，不让它把整个响应带崩。
-fn tools_of(row: &agent_task::Model) -> Vec<String> {
-    let Some(items) = row.allowed_tools.as_array() else {
-        tracing::error!(task = %row.id, "agent 台账的工具列不是数组");
-        return Vec::new();
-    };
-
-    items
-        .iter()
-        .filter_map(|item| item.as_str().map(str::to_owned))
-        .collect()
-}
-
 /// 轮次上限只能往小收：缺省用部署上限，给了就必须落在 `1..=上限`。
 fn requested_steps(ceiling: usize, requested: Option<usize>) -> Result<i32, AgentError> {
     let steps = requested.unwrap_or(ceiling);

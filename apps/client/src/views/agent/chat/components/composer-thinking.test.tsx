@@ -8,7 +8,7 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type * as ModelPrefs from '@/features/agent/model/model-prefs'
+import type * as ModelPrefs from '@/features/agent/context/model/model-prefs'
 
 import { ComposerThinking } from './composer-thinking'
 
@@ -34,7 +34,7 @@ vi.mock('@/stores/provider', function () {
 })
 
 /** 偏好读盘不走 tauri：这里统一按默认值（medium）算，只看入口出不出来 */
-vi.mock('@/features/agent/model/model-prefs', async function (importOriginal) {
+vi.mock('@/features/agent/context/model/model-prefs', async function (importOriginal) {
   const actual = await importOriginal<typeof ModelPrefs>()
   return {
     ...actual,

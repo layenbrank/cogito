@@ -15,9 +15,13 @@
  * 所以派生选项时只认 `once`。
  */
 
-import type { CreateElicitationResponse } from '@agentclientprotocol/sdk'
-
 import { AGENTD_ROUTES } from './runs'
+
+/** 追问回执（宿主边界收 accept/decline/cancel；agentd 把非 accept 统一映射成 decline） */
+interface ElicitationDecisionInput {
+  action: string
+  content?: Record<string, unknown> | null
+}
 
 /**
  * 回执只需要「调一个 agentd 路由」。
@@ -150,7 +154,7 @@ async function postElicitation(
   transport: AgentdCaller,
   threadID: string,
   requestId: string,
-  decision: CreateElicitationResponse
+  decision: ElicitationDecisionInput
 ): Promise<boolean> {
   try {
     const response = await transport.call(AGENTD_ROUTES.elicitation(threadID, requestId), {
@@ -200,6 +204,7 @@ function createElicitationRegistry(): ElicitationRegistry {
 export { createApprovalLedger, createElicitationRegistry, deriveOption, postApproval, postElicitation }
 export type {
   AgentdCaller,
+  ElicitationDecisionInput,
   ApprovalLedger,
   ApprovalTakeInput,
   ApprovalTaken,

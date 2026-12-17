@@ -6,13 +6,14 @@
  */
 import { toast } from 'sonner'
 
-import { rememberChatHandoff } from '@/features/agent/model/chat-handoff'
+import type { ScenarioKey } from '@/features/agent/context/scenarios'
+import { rememberChatHandoff } from '@/features/agent/dock/chat-handoff'
 import { reportCaught } from '@/utils/exception-report'
 
-function toFullChat(text: string): void {
+function toFullChat(text: string, scenario: ScenarioKey = 'general'): void {
   const trimmed = text.trim()
   if (!trimmed) return
-  rememberChatHandoff({ text: trimmed, scenario: 'general' })
+  rememberChatHandoff({ text: trimmed, scenario })
   // 动态 import：routers 会拉起整棵页面树，dock 不该在模块初始化时就把它带进来
   void import('@/routers')
     .then(function (module) {

@@ -9,7 +9,7 @@
  * **不是** goose 扩展，所以下面两段永远看不到它们 —— 不给这卡，用户看到的就是
  * 「工具能用，扩展页里却没有」，只能去查错地方。内置服务器只读，不给删除 / 停用。
  */
-import type { ClientConnection } from '@agentclientprotocol/sdk'
+import type { GooseConnection as ClientConnection } from '@/features/agent/transport/agentd-connection'
 import { Icon } from '@iconify/react/offline'
 import { Badge } from '@cogito/design/components/badge'
 import { Button } from '@cogito/design/components/button'
@@ -18,7 +18,7 @@ import { Switch } from '@cogito/design/components/switch'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
-import { findAcpHandle } from '@/features/agent/port/agentd-connection'
+import { findAcpHandle } from '@/features/agent/transport/agentd-connection'
 import {
   addSessionExtension,
   fetchConfigExtensions,
@@ -26,9 +26,9 @@ import {
   removeConfigExtension,
   removeSessionExtension,
   writeConfigExtensionEnabled
-} from '@/features/agent/acp/goose-extensions'
-import { findThreadAcpSessionID, waitGooseReady } from '@/features/agent/port/session'
-import { findSessionMcpStatus, type SessionMcpStatus } from '@/features/agent/acp/session-mcp'
+} from '@/features/agent/backends/local/goose-extensions'
+import { findThreadAcpSessionID, waitGooseReady } from '@/features/agent/session/port'
+import { findSessionMcpStatus, type SessionMcpStatus } from '@/features/agent/backends/local/session-mcp'
 import {
   describeExtension,
   EXTENSION_TYPE_LABELS,
@@ -36,8 +36,8 @@ import {
   findExtensionName,
   type ExtensionEntry,
   type SessionExtensionEntry
-} from '@/features/agent/model/extension'
-import { useAgentStore } from '@/features/agent/history'
+} from '@/features/agent/context/model/extension'
+import { useAgentStore } from '@/features/agent/session/history'
 import { ExtensionForm } from './extension-form'
 
 type ActionOutcome = { ok: true } | { ok: false }

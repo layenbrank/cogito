@@ -103,16 +103,16 @@ import { AgentRuntimeProvider } from '@/views/agent/chat/runtime'
 import { AgentBrandBegin } from '@/views/agent/components/brand-begin'
 import { TitlebarActions } from '@/views/agent/components/titlebar-actions'
 import { useShellSurface } from '@/features/window-shell/slots'
-import { syncCogitoGatewayCatalog } from '@/features/agent/acp/cogito-provider'
+import { syncCogitoGatewayCatalog } from '@/features/agent/backends/local/cogito-provider'
 import {
   findActiveScenario,
   rememberActiveScenario,
   watchActiveScenario
-} from '@/features/agent/model/active-scenario'
-import type { ScenarioKey } from '@/features/agent/model/scenarios'
+} from '@/features/agent/context/active-scenario'
+import type { ScenarioKey } from '@/features/agent/context/scenarios'
 import { findLatestPlan } from '@/features/agent/plan'
 import { readPlan, subscribePlanStore } from '@/features/agent/plan'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 import { isSubagentSession } from '@/features/agent/session-list'
 import { useProviderStore } from '@/stores/provider'
 import styles from '@/views/agent/chat/chat.module.scss'

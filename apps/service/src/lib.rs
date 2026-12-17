@@ -147,6 +147,7 @@ pub mod services {
         pub mod dispatch;
         pub mod error;
         pub mod module;
+        pub mod projection;
         pub mod schema;
         pub mod service;
     }

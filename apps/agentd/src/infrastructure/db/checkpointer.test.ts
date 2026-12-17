@@ -3,23 +3,15 @@
  */
 
 import { mkdtempSync, rmSync } from 'node:fs'
-import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Annotation, END, START, StateGraph, interrupt } from '@langchain/langgraph'
-import { Client } from '@langchain/langgraph-sdk'
+import { Annotation, Command, END, START, StateGraph, interrupt } from '@langchain/langgraph'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { assembleAgentServer } from '@/agent-server'
-import type { CompiledGraphLike } from '@/agent-server'
 import { SqliteSaver } from '@/infrastructure/db/checkpointer'
 import { openDb } from '@/infrastructure/db'
-import { SERVICE_NAME, httpApp } from '@/server'
-import type { AgentdStatus } from '@/server'
 
-const TOKEN = 'test-token-0123456789'
-const running: Server[] = []
 const tempDirs: string[] = []
 
 const GateState = Annotation.Root({
@@ -53,39 +45,6 @@ function buildGateGraph(checkpointer: SqliteSaver) {
     .compile({ checkpointer })
 }
 
-function buildStatus(): AgentdStatus {
-  return {
-    service: SERVICE_NAME,
-    version: 'test',
-    uptimeMs: 1,
-    pid: process.pid,
-    graphs: ['agent'],
-    goose: 'disabled',
-    restarts: 0
-  }
-}
-
-function startServer(graph: CompiledGraphLike): Promise<{ base: string }> {
-  const agentServer = assembleAgentServer({ graph: graph })
-  const app = httpApp({
-    token: TOKEN,
-    status: buildStatus,
-    onShutdown: function () {},
-    mount: function (target) {
-      agentServer.mount(target)
-    }
-  })
-  return new Promise(function (resolve, reject) {
-    const server = app.listen(0, '127.0.0.1', function () {
-      running.push(server)
-      const address = server.address()
-      const port = typeof address === 'object' && address !== null ? address.port : 0
-      resolve({ base: `http://127.0.0.1:${port}` })
-    })
-    server.on('error', reject)
-  })
-}
-
 function tempDbPath(): string {
   const dir = mkdtempSync(join(tmpdir(), 'agentd-ckpt-'))
   tempDirs.push(dir)
@@ -93,16 +52,6 @@ function tempDbPath(): string {
 }
 
 afterEach(async function () {
-  const pending = running.splice(0)
-  await Promise.all(
-    pending.map(function (server) {
-      return new Promise<void>(function (resolve) {
-        server.close(function () {
-          resolve()
-        })
-      })
-    })
-  )
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()
     if (!dir) continue
@@ -119,37 +68,20 @@ describe('SqliteSaver + interrupt/resume', function () {
     const dbPath = tempDbPath()
     const db = openDb(dbPath)
     const saver = new SqliteSaver(db)
-    const { base } = await startServer(buildGateGraph(saver))
-    const client = new Client({
-      apiUrl: base,
-      defaultHeaders: { authorization: `Bearer ${TOKEN}` }
-    })
+    const graph = buildGateGraph(saver)
+    const config = { configurable: { thread_id: 'gate-thread' } }
 
-    const thread = await client.threads.create()
-    const first: { event: string; data: unknown }[] = []
-    for await (const chunk of client.runs.stream(thread.thread_id, 'agent', {
-      input: { question: 'approve?' },
-      streamMode: ['values', 'updates']
-    })) {
-      first.push({ event: chunk.event, data: chunk.data })
-    }
+    const first = await graph.invoke({ question: 'approve?' }, config)
     expect(JSON.stringify(first)).toContain('__interrupt__')
-    expect(first.at(-1)?.event).toBe('end')
 
-    const second: { event: string; data: unknown }[] = []
-    for await (const chunk of client.runs.stream(thread.thread_id, 'agent', {
-      command: { resume: 'yes' },
-      streamMode: ['values']
-    })) {
-      second.push({ event: chunk.event, data: chunk.data })
-    }
-    expect(JSON.stringify(second)).toContain('"answer":"yes"')
+    const second = await graph.invoke(new Command({ resume: 'yes' }), config)
+    expect(second.answer).toBe('yes')
 
     // 跨「连接」持久化：换一个 db 句柄 + saver 读同一文件
     db.close()
     const db2 = openDb(dbPath)
     const saver2 = new SqliteSaver(db2)
-    const tuple = await saver2.getTuple({ configurable: { thread_id: thread.thread_id } })
+    const tuple = await saver2.getTuple(config)
     const values = (tuple?.checkpoint.channel_values ?? {}) as Record<string, unknown>
     expect(values.answer).toBe('yes')
     db2.close()
@@ -210,6 +142,37 @@ describe('SqliteSaver + interrupt/resume', function () {
       threadID
     )
     expect(writes?.n ?? 0).toBeLessThanOrEqual(count?.n ?? 0)
+    db.close()
+  })
+
+  it('dropChannels 只保留工作流状态，不落转录与单次调用字段', async function () {
+    const db = openDb(tempDbPath())
+    const saver = new SqliteSaver(db, undefined, {
+      dropChannels: ['prompt', 'reply', 'systemText']
+    })
+    const config = { configurable: { thread_id: 'thread-1', checkpoint_ns: '' } }
+
+    await saver.put(
+      config,
+      {
+        v: 1,
+        id: 'cp-1',
+        ts: new Date().toISOString(),
+        channel_values: {
+          sessionId: 'goose-1',
+          prompt: '用户输入',
+          reply: '模型回复',
+          systemText: '系统提示'
+        },
+        channel_versions: {},
+        versions_seen: {}
+      },
+      { source: 'loop', step: 0, parents: {} },
+      {}
+    )
+
+    const tuple = await saver.getTuple(config)
+    expect(tuple?.checkpoint.channel_values).toEqual({ sessionId: 'goose-1' })
     db.close()
   })
 })

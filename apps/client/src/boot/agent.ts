@@ -4,9 +4,10 @@
  * 都是「装一次、活到进程结束」的订阅；失败只影响对应功能，不挡启动
  * （由 `runPlugins` 统一兜错）。
  */
-import { GET_ACP_BINDINGS } from '@/features/agent/acp/session-binding'
-import { watchSubagents } from '@/features/agent/acp/subagent'
+import { GET_ACP_BINDINGS } from '@/features/agent/backends/local/session-binding'
+import { watchSubagents } from '@/features/agent/subagent'
 import { ensureToolEffects } from '@/features/agent/agent-tool-effects'
+import { initializeSessionPort } from '@/features/agent/session/port'
 import { syncTerminals, watchAgentTerm, watchIdleExit } from '@/features/terminal/agent-tabs.ts'
 
 import type { Plugin } from './plugin.ts'
@@ -23,7 +24,10 @@ const termPlugin: Plugin = {
 
 const agentPlugin: Plugin = {
   name: 'agent',
+  // 续流注入必须在任何 goal 挂载之前完成，因此作为阻塞插件同步执行。
+  blocking: true,
   setup() {
+    initializeSessionPort()
     // 会话 ↔ ACP 绑定：一次性把库里的绑定灌进内存缓存。恢复进行中回合走的是同步
     // `recallBinding`，所以要赶在用户点进会话之前完成；失败只让「刷新后恢复」失效。
     void GET_ACP_BINDINGS().then(function (count) {

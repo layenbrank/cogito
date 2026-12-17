@@ -3,12 +3,12 @@ import { Button } from '@cogito/design/components/button'
 import { findProviderLogoIcon, ProviderLogo } from '@cogito/design/assistant/provider-logo'
 import { clsx } from 'clsx'
 
-import type { GooseProviderEntry } from '@/features/agent/acp/goose-providers'
+import type { GooseProviderEntry } from '@/features/agent/backends/local/goose-providers'
 import {
   findProviderBilling,
   findProviderHint,
   findProviderLabel
-} from '@/features/agent/model/display'
+} from '@/features/agent/present/display'
 import styles from '@/views/agent/settings/settings.module.scss'
 
 type ProbeStatus = 'unknown' | 'ok' | 'fail'

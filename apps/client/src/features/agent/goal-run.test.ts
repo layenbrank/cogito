@@ -2,38 +2,22 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { readApprovalModeFor, writeApprovalModeFor } from '@/features/agent/approval'
 import {
-  advanceGoal,
-  advanceGoalRun,
   applyGoalSnapshot,
-  buildContinuePrompt,
-  findGoalSignal,
   finishGoalRun,
   parseGoalProgress,
   readGoalPrompt,
   readGoalRun,
   recoverInterruptedGoals,
-  rememberGoalPrompt,
   resumeGoalRun,
   startGoalRun,
   stopGoalRun
 } from '@/features/agent/goal-run'
-import { markRunFinished, markRunStarted } from '@/features/agent/acp/run-state'
+import { markRunFinished, markRunStarted } from '@/features/agent/run/run-state'
 import { readGoal, resetPlanStore, saveGoal } from '@/features/agent/plan'
 describe('目标推进', function () {
   beforeEach(function () {
     resetPlanStore()
     stopGoalRun()
-  })
-
-  it('预算按「含首轮」计：轮数用完返回 false', function () {
-    startGoalRun('t1', '覆盖率到 80%', 3)
-    expect(advanceGoalRun('t1')).toBe(true) // 首轮做完，还剩 2 轮
-    expect(advanceGoalRun('t1')).toBe(true) // 第 2 轮做完，还剩 1 轮
-    expect(advanceGoalRun('t1')).toBe(false) // 第 3 轮做完，预算耗尽
-    expect(readGoalRun('t1')?.used).toBe(3)
-    // 预算用尽是一等状态：刷新后仍能显示「已用尽」
-    expect(readGoalRun('t1')?.status).toBe('exhausted')
-    expect(readGoal('t1')?.status).toBe('exhausted')
   })
 
   /**
@@ -46,8 +30,10 @@ describe('目标推进', function () {
     expect(first).not.toBeNull()
     expect(readGoalRun('t1')).toBe(first)
 
-    // 档案被替换（推进一步）后才允许换新快照
-    advanceGoalRun('t1')
+    // 档案被替换（agentd 快照推进）后才允许换新快照
+    applyGoalSnapshot('t1', {
+      goal: { objective: 'x', status: 'active', runID: 'r1', turnBudget: 4, turnsUsed: 1 }
+    })
     const next = readGoalRun('t1')
     expect(next).not.toBe(first)
     expect(next?.used).toBe(1)
@@ -57,10 +43,12 @@ describe('目标推进', function () {
   it('多会话并发：各自的预算与进度互不影响', function () {
     startGoalRun('t1', '目标 A', 2)
     startGoalRun('t2', '目标 B', 4)
-
-    advanceGoalRun('t1')
-    advanceGoalRun('t2')
-    advanceGoalRun('t2')
+    applyGoalSnapshot('t1', {
+      goal: { objective: '目标 A', status: 'active', runID: 'r1', turnBudget: 2, turnsUsed: 1 }
+    })
+    applyGoalSnapshot('t2', {
+      goal: { objective: '目标 B', status: 'active', runID: 'r2', turnBudget: 4, turnsUsed: 2 }
+    })
 
     expect(readGoalRun('t1')?.used).toBe(1)
     expect(readGoalRun('t2')?.used).toBe(2)
@@ -71,58 +59,6 @@ describe('目标推进', function () {
     stopGoalRun('t1')
     expect(readGoalRun('t1')).toBeNull()
     expect(readGoalRun('t2')?.used).toBe(2)
-  })
-
-  it('只认本线程的推进；没登记的线程不会误用预算', function () {
-    startGoalRun('t1', 'x', 6)
-    expect(advanceGoalRun('t2')).toBe(false)
-    expect(readGoalRun('t1')?.used).toBe(0)
-    expect(readGoalRun('t2')).toBeNull()
-  })
-
-  it('收尾标记：done / continue / 无，且容忍 markdown 装饰', function () {
-    expect(findGoalSignal('总结…\nGOAL_DONE')).toBe('done')
-    expect(findGoalSignal('GOAL_CONTINUE\n还有 2 项')).toBe('continue')
-    expect(findGoalSignal('随便一段话')).toBeNull()
-    // 不能被子串误判
-    expect(findGoalSignal('GOAL_DONEx')).toBeNull()
-    // 模型常把标记加粗 / 加代码块 / 加句号 / 写成小写标题
-    expect(findGoalSignal('总结…\n**GOAL_DONE**')).toBe('done')
-    expect(findGoalSignal('`GOAL_DONE`')).toBe('done')
-    expect(findGoalSignal('GOAL_DONE。')).toBe('done')
-    expect(findGoalSignal('## GOAL_DONE')).toBe('done')
-    expect(findGoalSignal('goal_done')).toBe('done')
-    // done 优先于 continue（两者都出现在行首时）
-    expect(findGoalSignal('GOAL_CONTINUE\nGOAL_DONE')).toBe('done')
-  })
-
-  it('代码围栏里的标记不算收尾（那是在引用规则，不是本轮结论）', function () {
-    expect(findGoalSignal(['本轮按约定：', '```', 'GOAL_DONE', '```'].join('\n'))).toBeNull()
-    expect(
-      findGoalSignal(['跑完了：', '```', 'npm test', '```', 'GOAL_CONTINUE'].join('\n'))
-    ).toBe('continue')
-  })
-
-  it('围栏没闭合时按原文匹配：不能因为少一个 ``` 就漏判收尾', function () {
-    expect(findGoalSignal(['说明…', '```', 'GOAL_DONE'].join('\n'))).toBe('done')
-  })
-
-  it('段落级严格匹配：正文里引用标记不算收尾', function () {
-    // 模型经常在说明里写「请输出 GOAL_CONTINUE 或 GOAL_DONE」，旧写法会误判成收尾
-    expect(findGoalSignal('请输出 GOAL_CONTINUE 或 GOAL_DONE')).toBeNull()
-    expect(findGoalSignal('本轮未输出 GOAL_CONTINUE / GOAL_DONE')).toBeNull()
-    // 独占一行（允许句号）仍然认
-    expect(findGoalSignal('总结…\nGOAL_DONE。')).toBe('done')
-  })
-
-  it('单飞：同一轮的两个结束回调只推进一次', function () {
-    startGoalRun('t1', 'x', 4)
-    const first = advanceGoal('t1', 'continue')
-    const second = advanceGoal('t1', 'continue')
-    expect(first.kind).toBe('dispatch')
-    // 租约已被消费：迟到的第二个回调看到「没有活租约」，不动预算
-    expect(second.kind).toBe('ignored')
-    expect(readGoal('t1')?.used).toBe(1)
   })
 
   it('崩溃自愈：running 但没有活租约 → interrupted，并还原审批档', function () {
@@ -144,24 +80,14 @@ describe('目标推进', function () {
     expect(readGoal('t11')?.status).toBe('running')
   })
 
-  it('续跑指令带轮次与目标，避免长上下文里漂移', function () {
-    startGoalRun('t1', '把 pnpm unit 跑绿', 4)
-    advanceGoalRun('t1')
-    const prompt = buildContinuePrompt(readGoalRun('t1')!)
-    expect(prompt).toContain('第 2/4 轮')
-    expect(prompt).toContain('把 pnpm unit 跑绿')
-    expect(prompt).toContain('GOAL_CONTINUE')
-  })
-
   it('停止后不再返回进行中的目标，但档案留成 paused', function () {
     startGoalRun('t1', 'x', 2)
     stopGoalRun('t1')
     expect(readGoalRun('t1')).toBeNull()
-    expect(advanceGoalRun('t1')).toBe(false)
     expect(readGoal('t1')?.status).toBe('paused')
   })
 
-  it('GOAL_DONE 写成 done，不会被 stopGoalRun 抹成 paused', function () {
+  it('done 终态不会被 stopGoalRun 抹成 paused', function () {
     startGoalRun('t1', 'x', 4)
     finishGoalRun('t1', 'done')
     expect(readGoal('t1')?.status).toBe('done')
@@ -171,7 +97,9 @@ describe('目标推进', function () {
 
   it('预算用尽后 stopGoalRun 不能覆盖 exhausted', function () {
     startGoalRun('t1', 'x', 1)
-    expect(advanceGoalRun('t1')).toBe(false)
+    applyGoalSnapshot('t1', {
+      goal: { objective: 'x', status: 'budget_limited', runID: 'r1', turnBudget: 1, turnsUsed: 1 }
+    })
     expect(readGoal('t1')?.status).toBe('exhausted')
     stopGoalRun('t1')
     expect(readGoal('t1')?.status).toBe('exhausted')
@@ -183,8 +111,6 @@ describe('目标推进', function () {
     startGoalRun('t1', '覆盖率到 80%', 3, '首轮原文')
     expect(readGoalPrompt('t1')).toBe('首轮原文')
     expect(readGoal('t1')?.expectedPrompt).toBe('首轮原文')
-    rememberGoalPrompt('t1', '续跑指令')
-    expect(readGoal('t1')?.expectedPrompt).toBe('续跑指令')
     stopGoalRun('t1')
     expect(readGoal('t1')?.status).toBe('paused')
     const resumed = resumeGoalRun('t1')

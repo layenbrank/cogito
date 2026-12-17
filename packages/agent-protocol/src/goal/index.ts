@@ -58,6 +58,8 @@ interface GoalSpec {
   tokenBudget?: number
   /** planner 产出的任务 DAG；没有时按单轮推进 */
   tasks?: readonly GoalTask[]
+  /** 附加到目标系统提示的说明（例如自动化任务的工作目录/命令限制） */
+  instructions?: string
 }
 
 type GoalDecisionType =
@@ -142,6 +144,9 @@ function toReadGoalSpec(input: unknown): GoalSpec | null {
   if (tokenBudget !== undefined) spec.tokenBudget = tokenBudget
   const tasks = toReadGoalTasks(record.tasks)
   if (tasks.length > 0) spec.tasks = tasks
+  if (typeof record.instructions === 'string' && record.instructions.trim()) {
+    spec.instructions = record.instructions.trim().slice(0, 16_000)
+  }
   return spec
 }
 

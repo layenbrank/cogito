@@ -6,7 +6,21 @@
  * - `apps/studio`：历史走主进程 IPC（Drizzle），模型走 MessagePort（agent 运行时：
  *   个人模型用自带 Key，组织模型用登录令牌，链路与工具/审批完全一致）
  * - `apps/extension`：暂未接入本包
+ *
+ * 事件相关类型（消息 parts 粒度）的唯一源在 `@cogito/agent-protocol/events`；
+ * 本文件保留 `Chat*` 别名以兼容既有消费者（extension / studio 不改源码）。
  */
+import type {
+  AgentEvent,
+  ApprovalOption,
+  ApprovalOptionKind,
+  Command,
+  ElicitationSchema,
+  PlanEntry,
+  SchemaField,
+  SessionMode,
+  Usage
+} from '@cogito/agent-protocol/events'
 
 /** 会话（线程）元数据 */
 interface ChatThread {
@@ -96,57 +110,27 @@ interface ChatRunInput {
   host?: Record<string, unknown>
 }
 
-interface ChatUsage {
-  inputTokens?: number
-  outputTokens?: number
-  totalTokens?: number
-}
+type ChatUsage = Usage
 
 /** 审批选项类别：与 assistant-ui 的 `ToolApprovalOptionKind` 同义（两边都要能用） */
-type ChatApprovalOptionKind = 'allow-once' | 'allow-always' | 'reject-once' | 'reject-always'
+type ChatApprovalOptionKind = ApprovalOptionKind
 
 /** 一次审批能给出的决定。`id` 是宿主给的不透明标识（ACP 即 `optionId`） */
-interface ChatApprovalOption {
-  id: string
-  kind: ChatApprovalOptionKind
-  label?: string
-}
+type ChatApprovalOption = ApprovalOption
 
 /** 计划条目（ACP `plan` 更新带来的整份计划；缺省字段表示未标注） */
-interface ChatPlanEntry {
-  content: string
-  status?: 'pending' | 'in_progress' | 'completed'
-  priority?: 'high' | 'medium' | 'low'
-}
+type ChatPlanEntry = PlanEntry
 
 /** 权限模式：goose 原生 4 档（不是 studio 的 `ask|auto|readonly`） */
-type ChatMode = 'auto' | 'approve' | 'smart_approve' | 'chat'
+type ChatMode = SessionMode
 
 /** 可选项名单（斜杠命令 / agent mention）：端口只传名字与说明，怎么触发由 app 定 */
-interface ChatCommand {
-  name: string
-  description?: string
-}
+type ChatCommand = Command
 
 /** 追问表单字段：JSON Schema 的一个子集，够渲染输入控件即可 */
-interface ChatSchemaField {
-  name: string
-  type: 'string' | 'number' | 'integer' | 'boolean' | 'enum'
-  required?: boolean
-  default?: unknown
-  description?: string
-  enumValues?: readonly { value: string; label?: string }[]
-  minimum?: number
-  maximum?: number
-  minLength?: number
-  maxLength?: number
-}
+type ChatSchemaField = SchemaField
 
-interface ChatElicitationSchema {
-  title?: string
-  description?: string
-  fields: readonly ChatSchemaField[]
-}
+type ChatElicitationSchema = ElicitationSchema
 
 /** 追问回执（UI → 宿主）：`action: 'cancel'` 时不带 `content` */
 interface ChatElicitationResponse {
@@ -156,101 +140,8 @@ interface ChatElicitationResponse {
   content?: Record<string, unknown>
 }
 
-/**
- * 模型流事件（纯数据，跨进程/跨网络都用这一套）。
- * `blockID` 用于把同一段文本（或同一段推理）的增量归组。
- */
-type ChatStreamEvent =
-  | {
-      kind: 'text'
-      blockID: string
-      text: string
-      /**
-       * 覆盖语义：`text` 是这一块的**完整文本**，宿主应改写已有内容而不是接着追加。
-       *
-       * 只有「补历史」路径会给（goose `session/load` 重放的是每消息聚合文本）；
-       * 正常流式一律是增量。不区分的话，重放会让正文翻倍。
-       */
-      replace?: boolean
-    }
-  | { kind: 'reasoning'; blockID: string; text: string; replace?: boolean }
-  | { kind: 'tool-call'; toolCallId: string; toolName: string; input: unknown }
-  | {
-      kind: 'tool-approval-request'
-      toolCallId: string
-      toolName: string
-      input: unknown
-      /** 给用户看的一句话（工具自己给，缺失时由 UI 兜底） */
-      prompt?: string
-      /** 可选决定（ACP 的 `options`）；缺省时 UI 用允许 / 拒绝一对 */
-      options?: readonly ChatApprovalOption[]
-    }
-  | { kind: 'plan'; entries: readonly ChatPlanEntry[] }
-  | {
-      /**
-       * 结构化追问（ACP `elicitation/create` 的 form 模式）：UI 按 `schema` 渲染表单。
-       * 与审批一样是「停下来等人」：不回答（或超时）流程不会继续。
-       */
-      kind: 'elicitation-request'
-      elicitationId: string
-      schema: ChatElicitationSchema
-      prompt?: string
-    }
-  | { kind: 'mode-update'; mode: ChatMode }
-  | { kind: 'commands-update'; commands: readonly ChatCommand[] }
-  | {
-      kind: 'tool-result'
-      toolCallId: string
-      toolName: string
-      output: unknown
-      isError?: boolean
-    }
-  | {
-      /**
-       * 工具执行中的进度（ACP `tool_call_update` 的 `in_progress`）。
-       *
-       * `output` 是**到目前为止**的产出，可能还会再变；最终结果仍以 `tool-result` 为准。
-       * 它只该喂给正在看的界面（命令输出滚出来、浏览器读到一半的大纲），
-       * 不必持久化 —— 易失状态进了事件环只会把真正的终态挤出窗口。
-       */
-      kind: 'tool-progress'
-      toolCallId: string
-      toolName: string
-      output: unknown
-    }
-  | {
-      /**
-       * 回执没被受理：发起这次审批的那次运行已经不在等待它了。
-       *
-       * UI 该把这一项按失败收敛（而不是让它永远停在「待审批」），并提示用户重新发送。
-       */
-      kind: 'tool-approval-failed'
-      toolCallId: string
-      /** 给用户看的一句话（回执为什么不算数） */
-      message: string
-    }
-  | {
-      /**
-       * 用户刚刚拍板了这次审批（宿主在回执被受理后立刻推送）。
-       *
-       * 为什么单开一条事件：`tool-result` 要等工具真正跑完才来，而审批卡在
-       * 「已允许 · 执行中」这段时间里必须离开 `requires-action` —— 否则消息状态仍算
-       * 「等用户」：卡片停在待审批、后续流式内容也不进同一条消息。
-       */
-      kind: 'tool-approval-settled'
-      toolCallId: string
-      approved: boolean
-    }
-  | { kind: 'finish'; finishReason: string; usage: ChatUsage }
-  /**
-   * 取消 / 被新一轮取代。
-   *
-   * **已经烧掉的 token 照样要报**：用户中途点停也在花钱，漏掉它账面上就是「花了却没计」。
-   * 端口拿不到数字时省略（例如还没收到任何一步就被取消）。
-   */
-  | { kind: 'aborted'; usage?: ChatUsage }
-  /** 失败同样带用量（重试过的步骤也花过 token）；拿不到时省略 */
-  | { kind: 'error'; message: string; usage?: ChatUsage }
+/** 模型流事件（纯数据，跨进程/跨网络都用这一套）；唯一源见 `@cogito/agent-protocol/events` */
+type ChatStreamEvent = AgentEvent
 
 /** 工具审批回执（渲染进程 → 宿主）：由 UI 决定是否放行 */
 interface ChatToolApproval {

@@ -173,19 +173,15 @@ pub fn goose_permissions_read(app: tauri::AppHandle) -> AppResult<GoosePermissio
     Ok(crate::utils::goose_permissions::read(&app)?)
 }
 
-/// 重置手动审批偏好：备份后删掉 `permission.yaml`，并重启内层 goose 让新表生效。
+/// 重置手动审批偏好：由 agentd 写口备份并删掉 `permission.yaml`，并在需要时重启内层 goose。
 ///
-/// 重启不能省：`PermissionManager` 在进程内缓存整个表，删文件对已跑起来的进程无效。
-/// 封在这里而不是交给前端串两步，是为了让「删了必须重启」不可能被漏掉。
+/// Rust 不再直接读写该文件：goose 配置写操作唯一出口是 agentd，重置后由 agentd 重启内层
+/// goose（`PermissionManager` 缓存整张表，删文件对已跑起来的进程无效）并触发会话 hard-deny 重同步。
 ///
 /// 返回备份文件路径；原本没有该文件时返回 `None`（也不重启）。
 #[tauri::command(rename = "goose:permissions:reset")]
 pub async fn goose_permissions_reset(app: tauri::AppHandle) -> AppResult<Option<String>> {
-    let backup = crate::utils::goose_permissions::reset(&app)?;
-    if backup.is_some() {
-        agentd::restart_goose(&app).await?;
-    }
-    Ok(backup)
+    Ok(agentd::reset_goose_permissions(&app).await?)
 }
 
 #[tauri::command(rename = "secret:find")]

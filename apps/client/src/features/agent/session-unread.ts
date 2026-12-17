@@ -12,7 +12,7 @@
  * 没变就不该打一轮 IPC（也免得 `updatedAt` 被无谓地碰一下）。
  */
 
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 
 /**
  * 标记某个会话的已读 / 未读。会话还没落库（草稿）或值没变时是空操作。

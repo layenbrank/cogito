@@ -23,8 +23,8 @@ import pytest
 from httpx import AsyncClient, Response
 
 from compute import errors
-from compute.agent_runtime import memory, tools
-from compute.agent_runtime.router import STEP_PATH, TOOL_EXECUTION_PATH
+from compute.agent_step import memory, tools
+from compute.agent_step.router import STEP_PATH, TOOL_EXECUTION_PATH
 from support import (
     TENANT_ID,
     AgentStub,
@@ -417,3 +417,4 @@ async def test_a_bad_internal_token_is_unauthorized(
     # 401 发生在任何业务之前：没跑工具（连 cogito 都没碰），也没有落库。
     assert stub.paths == []
     assert await stored_notes(database) == []
+

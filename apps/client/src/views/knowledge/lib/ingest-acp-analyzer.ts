@@ -3,7 +3,7 @@
  * 经 runInlinePrompt；失败由调用方回退确定性分析。
  */
 import { runInlinePrompt } from '@/features/agent/inline-prompt'
-import { buildModelPort } from '@/features/agent/port/model'
+import { buildModelPort } from '@/features/agent/run/model'
 import type { IngestAnalysis, IngestAnalyzer } from '@/views/knowledge/lib/ingest-analyze.ts'
 import { parseFileBlocks } from '@/views/knowledge/lib/ingest-file-blocks.ts'
 import { fetchWikiProjectContext } from '@/views/knowledge/lib/wiki-context.ts'

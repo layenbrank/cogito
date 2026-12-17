@@ -24,6 +24,7 @@ interface GoalRecord {
   status: GoalStatus
   turnBudget: number | null
   tokenBudget: number | null
+  instructions: string | null
   turnsUsed: number
   tokensUsed: number
   terminationReason: string | null
@@ -77,7 +78,7 @@ function toReadTaskStatus(value: string): GoalTaskStatus {
     : 'pending'
 }
 
-function toGoalRecord(row: GoalRow): GoalRecord {
+function toGoalRecord(row: GoalRow, instructions: string | null = null): GoalRecord {
   return {
     threadID: row.thread_id,
     runID: row.run_id,
@@ -85,6 +86,7 @@ function toGoalRecord(row: GoalRow): GoalRecord {
     status: toReadStatus(row.status),
     turnBudget: row.turn_budget,
     tokenBudget: row.token_budget,
+    instructions,
     turnsUsed: Number(row.turns_used),
     tokensUsed: Number(row.tokens_used),
     terminationReason: row.termination_reason,
@@ -130,7 +132,11 @@ class GoalStore {
     if (!key) return { goal: null, tasks: [] }
     const row = this.db.get<GoalRow>('SELECT * FROM goal_runs WHERE thread_id = ?', key)
     if (!row) return { goal: null, tasks: [] }
-    const goal = toGoalRecord(row)
+    const meta = this.db.get<{ instructions: string | null }>(
+      'SELECT instructions FROM goal_run_meta WHERE thread_id = ?',
+      key
+    )
+    const goal = toGoalRecord(row, meta?.instructions ?? null)
     return { goal, tasks: this.readTasks(key, goal.runID) }
   }
 
@@ -177,6 +183,18 @@ class GoalStore {
         now,
         now
       )
+        this.db.run(
+          `INSERT INTO goal_run_meta (thread_id, run_id, instructions, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(thread_id) DO UPDATE SET
+             run_id = excluded.run_id,
+             instructions = excluded.instructions,
+             updated_at = excluded.updated_at`,
+          threadID,
+          runID,
+          input.spec.instructions ?? null,
+          now
+        )
         this.writeTasks(threadID, runID, input.spec.tasks ?? [], now)
       }.bind(this)
     )
@@ -331,6 +349,7 @@ class GoalStore {
       function (this: GoalStore) {
         this.db.run('DELETE FROM goal_tasks WHERE thread_id = ?', key)
         this.db.run('DELETE FROM goal_decision_keys WHERE thread_id = ?', key)
+        this.db.run('DELETE FROM goal_run_meta WHERE thread_id = ?', key)
         this.db.run('DELETE FROM goal_runs WHERE thread_id = ?', key)
       }.bind(this)
     )

@@ -30,6 +30,18 @@ impl AgentModule {
                     web::resource("/tasks/{id}").route(web::get().to(AgentController::to_read)),
                 )
                 .service(
+                    web::resource("/threads")
+                        .route(web::post().to(AgentController::to_write_thread)),
+                )
+                .service(
+                    web::resource("/threads/{id}")
+                        .route(web::get().to(AgentController::to_read_thread)),
+                )
+                .service(
+                    web::resource("/threads/{id}/gates/{gateID}")
+                        .route(web::post().to(AgentController::to_decide_thread)),
+                )
+                .service(
                     web::resource("/tasks/{id}/approvals/{approvalID}")
                         .route(web::post().to(AgentController::to_decide)),
                 ),

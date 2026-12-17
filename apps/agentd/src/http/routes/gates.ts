@@ -82,8 +82,9 @@ function mountGateRoutes(app: Express, deps: GateRouteDeps): void {
       action?: unknown
       content?: Record<string, unknown>
     }
-    // 只认三种 action：认不出的一律按 decline 处理（fail-closed，绝不放行）
-    const action = body.action === 'accept' || body.action === 'cancel' ? body.action : 'decline'
+    // 宿主侧统一映射：UI 的 cancel 与 ACP 的 decline 同义（不中止整轮，只是这张表不填）；
+    // 认不出的 action 一律 decline（fail-closed，绝不放行）。
+    const action = body.action === 'accept' ? 'accept' : 'decline'
     const decision: ElicitationDecision =
       action === 'accept' ? { action: 'accept', content: body.content ?? {} } : { action }
     const settled = elicitations.settleFor(

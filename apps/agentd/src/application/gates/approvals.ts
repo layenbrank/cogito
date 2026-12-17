@@ -22,6 +22,8 @@
  * - 进程退出时会把所有等待者拒掉，避免 HTTP 侧永远挂起。
  */
 
+import type { AgentEvent } from '@cogito/agent-protocol/events'
+
 import type { GateStore } from '@/infrastructure/db/gate-store'
 import type { PermissionChoice, PermissionDecision } from '@/goose/client'
 import { GateTable } from '@/application/gates/gate-table'
@@ -39,6 +41,8 @@ interface ApprovalRequest {
   toolCall: unknown
   options: PermissionChoice[]
   createdAt: number
+  /** 规范审批事件（宿主侧已转好；旧客户端缺省时自行映射） */
+  event?: AgentEvent
 }
 
 interface ApprovalEvent {
@@ -53,6 +57,7 @@ interface ApprovalAskInput {
   sessionId: string
   toolCall: unknown
   options: PermissionChoice[]
+  event?: AgentEvent
 }
 
 /**
@@ -77,7 +82,11 @@ class ApprovalHub {
         return choice
       },
       toStorePayload: function (request: ApprovalRequest): unknown {
-        return { toolCall: request.toolCall, options: request.options }
+        return {
+          toolCall: request.toolCall,
+          options: request.options,
+          ...(request.event ? { event: request.event } : {})
+        }
       },
       isAllowedChoice: function (request: ApprovalRequest, choice: string | null): boolean {
         if (choice === null) return true
@@ -110,7 +119,8 @@ class ApprovalHub {
           sessionId: input.sessionId,
           toolCall: input.toolCall,
           options: input.options,
-          createdAt: base.createdAt
+          createdAt: base.createdAt,
+          ...(input.event ? { event: input.event } : {})
         }
       })
       .then(function (choice) {

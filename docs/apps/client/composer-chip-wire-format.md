@@ -39,7 +39,7 @@ composer 的 chip 线格式从 assistant-ui 的 directive 换成了 Cursor 风�
 - 视图：`composer-input.aui.tsx`（两段式 chip：目录段可截断、末段完整）、`composer-chip-text.tsx`（历史消息里的 chip，支持注入 `resolveLabel` 查浏览器页标题）。
 - 键位：Backspace 走 `findAtomEndingAt`、Delete 走 `findAtomStartingAt`，命中 chip 整块删；Enter 不再做删除（历史上 Enter 误用了 Backspace 的逻辑，导致「@ 选完按回车 = 删 chip 且不发送」）。
 - 剪贴板：`copy` 额外写私有 MIME `application/x-cogito-composer`（atoms 的 JSON），`paste` 优先读它，读不到才退回 `parseDocument(plain)` —— 这样「复制到记事本再粘回」会退化成 `@path` 文本，仍能被识别。
-- 给模型的说明：`apps/client/src/features/agent/model/prompts.ts` 里的浏览器引用说明必须与线格式一致（`@browser-<uuid>`，去掉前导 `@` 就是 tab 参数）。
+- 给模型的说明：`apps/client/src/features/agent/context/prompts.ts` 里的浏览器引用说明必须与线格式一致（`@browser-<uuid>`，去掉前导 `@` 就是 tab 参数）。
 
 ## 发布说明要写的话
 

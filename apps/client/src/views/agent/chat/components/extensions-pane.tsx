@@ -13,19 +13,19 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
-import { findAcpHandle } from '@/features/agent/port/agentd-connection'
+import { findAcpHandle } from '@/features/agent/transport/agentd-connection'
 import {
   fetchConfigExtensions,
   fetchSessionExtensions,
   writeConfigExtensionEnabled
-} from '@/features/agent/acp/goose-extensions'
-import { findThreadAcpSessionID, waitGooseReady } from '@/features/agent/port/session'
+} from '@/features/agent/backends/local/goose-extensions'
+import { findThreadAcpSessionID, waitGooseReady } from '@/features/agent/session/port'
 import {
   findExtensionKey,
   findExtensionName,
   type ExtensionEntry
-} from '@/features/agent/model/extension'
-import { useAgentStore } from '@/features/agent/history'
+} from '@/features/agent/context/model/extension'
+import { useAgentStore } from '@/features/agent/session/history'
 
 import { ExtensionsView } from './extensions-view'
 

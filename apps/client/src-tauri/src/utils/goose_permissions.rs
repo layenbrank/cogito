@@ -1,4 +1,4 @@
-//! goose 的 `permission.yaml`：读出来给用户看，并提供「重置手动偏好」。
+//! goose 的 `permission.yaml`：**只读**出来给用户看（重置写口已收进 agentd API）。
 //!
 //! ## 为什么要碰这个文件
 //!
@@ -47,7 +47,6 @@
 
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
@@ -276,32 +275,6 @@ pub fn read(app: &tauri::AppHandle) -> Result<GoosePermissions, String> {
             smart_approve: PermissionBuckets::default(),
         }),
     }
-}
-
-/// 重置：备份后删掉 `permission.yaml`，goose 会按空表重建。
-///
-/// 返回备份文件的路径；文件本来就不存在时返回 `None`。
-///
-/// **调用方必须重启 goose**：`PermissionManager` 在进程内缓存 `permission_map`，
-/// 删文件不会影响已经跑起来的进程。
-pub fn reset(app: &tauri::AppHandle) -> Result<Option<String>, String> {
-    let path = permission_path(app)?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| format!("取时间戳失败: {error}"))?
-        .as_secs();
-    let backup = path.with_file_name(format!("{PERMISSION_FILE}.bak-{stamp}"));
-    fs::rename(&path, &backup).map_err(|error| {
-        format!(
-            "备份 {} → {} 失败: {error}",
-            path.to_string_lossy(),
-            backup.to_string_lossy()
-        )
-    })?;
-    Ok(Some(backup.to_string_lossy().into_owned()))
 }
 
 #[cfg(test)]

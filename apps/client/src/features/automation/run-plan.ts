@@ -4,7 +4,7 @@
  * 单独成文件是为了可单测：`runner.ts` 一上来就要 `@tauri-apps/api/event` 与 ACP 连接，
  * 在 vitest 里跑不起来；而「readonly 与 auto 分别怎么处理审批」恰恰是最该被测的分叉。
  */
-import { isThinkingLevel } from '@/features/agent/model/thinking-effort-map'
+import { isThinkingLevel } from '@/features/agent/context/model/thinking-effort-map'
 import { findAgentMode } from '@/features/agent/mode'
 import type { ThinkingLevel } from '@/features/persist'
 import type { ApprovalMode } from '@/features/agent/approval'

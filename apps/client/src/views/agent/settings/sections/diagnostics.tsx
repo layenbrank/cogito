@@ -12,24 +12,24 @@ import { writeTextFile } from '@tauri-apps/plugin-fs'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
-import { findAcpHandle } from '@/features/agent/port/agentd-connection'
+import { findAcpHandle } from '@/features/agent/transport/agentd-connection'
 import {
   fetchDiagnostics,
   type DiagnosticsLevel,
   type DiagnosticsReport,
   type DiagnosticsTextFile
-} from '@/features/agent/acp/goose-diagnostics'
-import { findThreadAcpSessionID, readGooseStatus, waitGooseReady } from '@/features/agent/port/session'
+} from '@/features/agent/backends/local/goose-diagnostics'
+import { findThreadAcpSessionID, readGooseStatus, waitGooseReady } from '@/features/agent/session/port'
 import {
   findSessionMcpStatus,
   readSessionToolSurface,
   type SessionMcpStatus,
   type SessionToolSurface
-} from '@/features/agent/acp/session-mcp'
+} from '@/features/agent/backends/local/session-mcp'
 import { GET_SECURITY_AUDIT, GET_SECURITY_COST } from '@/apis/security'
 import { describeAudit } from '@/shared/ipc/audit'
 import { describeCost } from '@/shared/ipc/cost'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 
 const LEVELS: Array<{ value: DiagnosticsLevel; label: string; hint: string }> = [
   { value: 'summary', label: '生成摘要', hint: '系统信息 + 扩展清单' },

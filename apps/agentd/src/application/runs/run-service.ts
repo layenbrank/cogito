@@ -20,7 +20,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { Command } from '@langchain/langgraph'
+import type { ApprovalPolicyContext } from '@cogito/agent-protocol/policy'
 
 import { validateCwd, validateMcpServers } from '@/domain/validation'
 import type { ValidationLimits } from '@/domain/validation'
@@ -46,8 +46,51 @@ interface CompiledGraphLike {
 
 type RunLogEvent = (name: string, fields?: Record<string, unknown>) => void
 
+interface TurnEngineInput {
+  threadID: string
+  runID?: string
+  cwd: string
+  mcpServers: readonly unknown[]
+  prompt: string
+  systemText: string
+  mode: string
+  policy: ApprovalPolicyContext | null
+  sessionID: string
+  mcpFingerprint: string
+}
+
+interface TurnEngineResult {
+  reply: string
+  sessionID: string
+  mcpFingerprint: string
+}
+
+interface TurnEnginePort {
+  run(input: TurnEngineInput): Promise<TurnEngineResult>
+}
+
+interface ThreadSessionStatePort {
+  read(threadID: string): {
+    sessionID: string
+    mcpFingerprint: string
+    mcpServers?: readonly unknown[]
+    cwd: string
+  } | null
+  write(state: {
+    threadID: string
+    sessionID: string
+    mcpFingerprint: string
+    mcpServers: readonly unknown[]
+    cwd: string
+  }): void
+}
+
 interface RunServiceDeps {
   graph: CompiledGraphLike
+  /** 单轮执行走无 LangGraph 的 TurnEngine；缺省时保留图路径（测试 / 旧装配） */
+  engine?: TurnEnginePort | null
+  /** 无 checkpoint 时跨轮复用 goose 会话的绑定存储 */
+  sessionState?: ThreadSessionStatePort | null
   graphName: string
   registry: RunRegistry
   events?: EventHub | null
@@ -129,14 +172,12 @@ class RunService {
     const deps = this.deps
     const record = (body ?? {}) as { input?: unknown; command?: unknown }
     if (record.command !== undefined) {
-      // resume 必须传 **Command 实例**：普通对象会被当成 input 更新，于是再次 interrupt。
-      //
-      // 这条分支在当前产品路径上是**预留**（图只有 goose 一个节点、前端从不发 `command`），
-      // 由 `checkpointer.test.ts` / `agent-server.sdk.test.ts` 覆盖，保证「哪天加了
-      // humanGate」时协议形状是对的。改动这里请同步那两个测试。
+      // 单轮执行不接受 LangGraph resume 指令：interrupt/resume 只属于外层 workflow 接口。
       return {
-        ok: true,
-        payload: new Command(record.command as never)
+        ok: false,
+        status: 400,
+        code: 'command_unsupported',
+        message: '单轮运行不接受 command；工作流恢复请走 workflow 接口'
       }
     }
     const input = record.input
@@ -226,6 +267,8 @@ class RunService {
     const graph = deps.graph
     const remembered = deps.sessions?.find(threadID)
     if (remembered) return remembered
+    const stored = deps.sessionState?.read(threadID)
+    if (stored?.sessionID) return stored.sessionID
     if (!graph.getState) return null
     try {
       const state = (await graph.getState({ configurable: { thread_id: threadID } })) as
@@ -278,14 +321,6 @@ class RunService {
     let status: 'success' | 'error' = 'success'
     let message: string | undefined
     try {
-      const streamable = await graph.stream(payload, {
-        // `run_id` 只用于事件归属：`session/update` 按 sessionId 广播，不打标时
-        // 上一轮的尾巴会在新一轮的订阅里冒充新内容。
-        configurable: { thread_id: threadID, run_id: runID },
-        streamMode: ['values', 'updates']
-      })
-      // 只用 `AsyncIterable` 形态（不假设它是 generator），图换成别的实现也能跑
-      const iterator = streamable[Symbol.asyncIterator]()
       const aborted = new Promise<never>(function (_resolve, reject) {
         controller.signal.addEventListener(
           'abort',
@@ -295,11 +330,67 @@ class RunService {
           { once: true }
         )
       })
-      for (;;) {
-        const next = await Promise.race([iterator.next(), aborted])
-        if (next.done) break
-        const parsed = toReadChunk(next.value)
-        onChunk?.(parsed.mode, parsed.value)
+      if (deps.engine) {
+        const record = (payload ?? {}) as Record<string, unknown>
+        const nested =
+          typeof record.input === 'object' && record.input !== null
+            ? (record.input as Record<string, unknown>)
+            : record
+        const stored = deps.sessionState?.read(threadID) ?? null
+        const cwd =
+          typeof nested.cwd === 'string' && nested.cwd.trim()
+            ? nested.cwd
+            : (stored?.cwd ?? process.cwd())
+        const mcpServers = Array.isArray(nested.mcpServers)
+          ? nested.mcpServers
+          : (stored?.mcpServers ?? [])
+        const result = await Promise.race([
+          deps.engine.run({
+            threadID,
+            runID,
+            cwd,
+            mcpServers,
+            prompt: typeof nested.prompt === 'string' ? nested.prompt : '',
+            systemText: typeof nested.systemText === 'string' ? nested.systemText : '',
+            mode: typeof nested.mode === 'string' ? nested.mode : '',
+            policy:
+              nested.policy === null || typeof nested.policy === 'object'
+                ? (nested.policy as ApprovalPolicyContext | null)
+                : null,
+            sessionID: stored?.sessionID ?? '',
+            mcpFingerprint: stored?.mcpFingerprint ?? ''
+          }),
+          aborted
+        ])
+        deps.sessionState?.write({
+          threadID,
+          sessionID: result.sessionID,
+          mcpFingerprint: result.mcpFingerprint,
+          mcpServers,
+          cwd
+        })
+        onChunk?.('values', {
+          threadID,
+          cwd,
+          reply: result.reply,
+          sessionID: result.sessionID,
+          mcpFingerprint: result.mcpFingerprint
+        })
+      } else {
+        const streamable = await graph.stream(payload, {
+          // `run_id` 只用于事件归属：`session/update` 按 sessionId 广播，不打标时
+          // 上一轮的尾巴会在新一轮的订阅里冒充新内容。
+          configurable: { thread_id: threadID, run_id: runID },
+          streamMode: ['values', 'updates']
+        })
+        // 只用 `AsyncIterable` 形态（不假设它是 generator），图换成别的实现也能跑
+        const iterator = streamable[Symbol.asyncIterator]()
+        for (;;) {
+          const next = await Promise.race([iterator.next(), aborted])
+          if (next.done) break
+          const parsed = toReadChunk(next.value)
+          onChunk?.(parsed.mode, parsed.value)
+        }
       }
     } catch (error) {
       status = 'error'
@@ -365,4 +456,11 @@ class RunService {
 }
 
 export { RunService }
-export type { CompiledGraphLike, RunLogEvent, RunOutcome, RunServiceDeps }
+export type {
+  CompiledGraphLike,
+  RunLogEvent,
+  RunOutcome,
+  RunServiceDeps,
+  ThreadSessionStatePort,
+  TurnEnginePort
+}

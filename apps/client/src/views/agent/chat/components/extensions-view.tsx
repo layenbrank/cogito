@@ -22,7 +22,7 @@ import {
   findExtensionName,
   type ExtensionEntry,
   type GooseExtension
-} from '@/features/agent/model/extension'
+} from '@/features/agent/context/model/extension'
 
 import { AsideEmpty, AsideHead } from './aside-section'
 

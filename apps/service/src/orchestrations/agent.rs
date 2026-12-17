@@ -56,11 +56,17 @@ pub const AGENT_REMEMBER: &str = "agent.remember";
 /// 而不是因为「订阅还没绑上」丢掉。两条通道不能互换，名字也不是同义词。
 pub const APPROVAL_QUEUE: &str = "agent.approval";
 
-/// custom status 里审批段的标记。
-///
-/// 位置在进度串之后，`step:{step}/{max} tools:{n} approval:{json}`：前缀格式不变，
-/// 既有读 `steps_from_progress` 的代码（台账、等待者）逐字节不需要改。
+/// 旧版本 custom status 的审批段标记（仅用于兼容读取已持久化的旧实例）。
 const APPROVAL_MARKER: &str = " approval:";
+
+/// custom status 的规范形状：进度与待审批 gate 分开字段，避免把 JSON 拼进字符串前缀。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CustomStatus {
+    progress: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approval: Option<PendingApproval>,
+}
 
 /// 审批等待上限的缺省值（秒）。
 ///
@@ -205,22 +211,30 @@ pub struct ApprovalDecisionEvent {
 /// 给的原文，可能碰巧含有同样的字样——按第一个切就永远是标记本身。
 #[must_use]
 pub fn pending_approval(status: &str) -> Option<PendingApproval> {
+    if let Ok(parsed) = serde_json::from_str::<CustomStatus>(status) {
+        return parsed.approval;
+    }
+    // 兼容旧实例：`step:x/y tools:n approval:{json}`。
     let (_, raw) = status.split_once(APPROVAL_MARKER)?;
     serde_json::from_str(raw).ok()
 }
 
-/// 带待审批项的进度串。
+fn encode_status(progress: String, approval: Option<PendingApproval>) -> Result<String, String> {
+    encode(&CustomStatus { progress, approval })
+}
+
+fn status_progress(step: i32, max_steps: i32, tools: usize) -> Result<String, String> {
+    encode_status(progress(step, max_steps, tools), None)
+}
+
+/// 带待审批项的结构化状态。
 fn status_with_approval(
     step: i32,
     max_steps: i32,
     tools: usize,
     pending: &PendingApproval,
 ) -> Result<String, String> {
-    Ok(format!(
-        "{}{APPROVAL_MARKER}{}",
-        progress(step, max_steps, tools),
-        encode(pending)?
-    ))
+    encode_status(progress(step, max_steps, tools), Some(pending.clone()))
 }
 
 /// 一步活动的输入：契约请求体的外面套一层**不进下游请求体**的元信息。
@@ -355,7 +369,7 @@ async fn agent_run(ctx: OrchestrationContext, input: String) -> Result<String, S
             remaining_steps: Some(remaining),
         };
         // 进度进 custom status：运维与接入方都能从这里看出「走到第几轮了」。
-        ctx.set_custom_status(progress(steps, max_steps, tools.len()));
+        ctx.set_custom_status(status_progress(steps, max_steps, tools.len())?);
 
         let activity = AgentStepActivity {
             step: steps,
@@ -505,7 +519,7 @@ async fn approve_and_execute(
     let verdict = wait_for_decision(ctx, &approval_id, deadline).await?;
 
     // 决定落定，待办立刻消失：之后的执行结果会写回同一步的普通进度串。
-    ctx.set_custom_status(progress(step, max_steps, tools.len()));
+    ctx.set_custom_status(status_progress(step, max_steps, tools.len())?);
 
     let result = match &verdict {
         Verdict::Approved => {
@@ -817,6 +831,13 @@ pub fn progress(step: i32, max_steps: i32, tools: usize) -> String {
 /// 失败时台账要能写出「失败在第几轮」，而编排失败时只有 custom status 这条现成的信息。
 /// 认不出来就返回 `None`（写不出轮次，不编造一个数）。
 pub fn steps_from_progress(status: &str) -> Option<i32> {
+    if let Ok(parsed) = serde_json::from_str::<CustomStatus>(status) {
+        return parse_progress_steps(&parsed.progress);
+    }
+    parse_progress_steps(status)
+}
+
+fn parse_progress_steps(status: &str) -> Option<i32> {
     let rest = status.strip_prefix("step:")?;
     let (step, _) = rest.split_once('/')?;
 
@@ -1169,7 +1190,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_approval_round_trips_inside_the_progress_string() {
+    fn pending_approval_round_trips_in_structured_status() {
         let pending = PendingApproval {
             approval_id: "task-1:2:0".into(),
             step: 2,
@@ -1178,16 +1199,20 @@ mod tests {
             expires_at: 1_700_000_000_000,
         };
         let status = status_with_approval(2, 6, 2, &pending).expect("encode");
-
-        // 进度前缀逐字节不变：既有读 `steps_from_progress` 的代码一个字都不用改。
-        assert!(status.starts_with("step:2/6 tools:2"), "{status}");
+        let parsed: serde_json::Value = serde_json::from_str(&status).expect("json status");
+        assert_eq!(parsed["progress"], "step:2/6 tools:2");
         assert_eq!(steps_from_progress(&status), Some(2));
-        assert_eq!(pending_approval(&status), Some(pending));
+        assert_eq!(pending_approval(&status), Some(pending.clone()));
 
-        // 没有审批段的普通进度串读不出待审批项。
+        // 没有审批段的状态读不出待审批项。
+        assert_eq!(pending_approval(&status_progress(2, 6, 2).expect("progress")), None);
         assert_eq!(pending_approval(&progress(2, 6, 2)), None);
         assert_eq!(pending_approval("chunked:33"), None);
-        assert_eq!(pending_approval("step:1/1 tools:0 approval:{"), None);
+
+        // 旧格式仍可读（重放历史实例）。
+        let legacy = format!("step:2/6 tools:2 approval:{}", encode(&pending).expect("json"));
+        assert_eq!(pending_approval(&legacy), Some(pending));
+        assert_eq!(steps_from_progress(&legacy), Some(2));
     }
 
     #[test]

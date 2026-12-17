@@ -71,12 +71,35 @@ function readConfigurable(config: unknown): { threadID: string; checkpointNs: st
   return { threadID, checkpointNs, checkpointID }
 }
 
+interface SqliteSaverOptions {
+  /** 不落盘的状态通道：属于本次调用或完整转录，只活在图执行期间。 */
+  dropChannels?: readonly string[]
+}
+
+/** 从 checkpoint 副本里移除易失通道；没有命中时原样返回。 */
+function sanitizeCheckpoint(checkpoint: Checkpoint, dropChannels: readonly string[]): Checkpoint {
+  if (dropChannels.length === 0) return checkpoint
+  const values = checkpoint.channel_values as Record<string, unknown> | undefined
+  if (!values || typeof values !== 'object') return checkpoint
+  const next = { ...values }
+  let changed = false
+  for (const channel of dropChannels) {
+    if (channel in next) {
+      delete next[channel]
+      changed = true
+    }
+  }
+  return changed ? { ...checkpoint, channel_values: next } : checkpoint
+}
+
 class SqliteSaver extends BaseCheckpointSaver {
   private readonly db: AgentdDb
+  private readonly dropChannels: readonly string[]
 
-  constructor(db: AgentdDb, serde?: SerializerProtocol) {
+  constructor(db: AgentdDb, serde?: SerializerProtocol, options?: SqliteSaverOptions) {
     super(serde)
     this.db = db
+    this.dropChannels = options?.dropChannels ?? []
   }
 
   async getTuple(config: unknown): Promise<CheckpointTuple | undefined> {
@@ -165,7 +188,8 @@ class SqliteSaver extends BaseCheckpointSaver {
   ): Promise<RunnableConfig> {
     const { threadID, checkpointNs } = readConfigurable(config)
     if (!threadID) throw new Error('checkpoint 缺少 thread_id')
-    const [type, checkpointBytes] = await this.serde.dumpsTyped(checkpoint)
+    const stored = sanitizeCheckpoint(checkpoint, this.dropChannels)
+    const [type, checkpointBytes] = await this.serde.dumpsTyped(stored)
     const [, metadataBytes] = await this.serde.dumpsTyped(metadata)
     const parent = readConfigurable(config).checkpointID
 
@@ -301,4 +325,5 @@ class SqliteSaver extends BaseCheckpointSaver {
   }
 }
 
-export { SqliteSaver }
+export { sanitizeCheckpoint, SqliteSaver }
+export type { SqliteSaverOptions }

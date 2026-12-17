@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { compareSessions } from './session-order.ts'
 import styles from './session-search.module.scss'
-import { useAgentStore, type Session, type Workspace } from '@/features/agent/history'
+import { useAgentStore, type Session, type Workspace } from '@/features/agent/session/history'
 import { isListedSession } from '@/features/agent/session-list'
 
 interface SessionSearchHit {

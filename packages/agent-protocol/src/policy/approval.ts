@@ -1,11 +1,12 @@
 /**
  * 审批规则：**这是全仓唯一允许判定「这个工具要不要人批」的代码位置**。
  *
- * 前端（审批卡片 / 设置页）与 agentd（把 `session/request_permission` 映射成
- * LangGraph `interrupt`）都必须走这里，否则两份规则一定会漂移。
+ * 前端（审批卡片 / 设置页）与 agentd（权限闸门求值）都必须走这里，否则两份规则一定会漂移。
+ * 回合内工具审批由 ACP await + gate 票据承载（不用 LangGraph `interrupt`，那样会丢 await）；
+ * LangGraph `interrupt()` 只用于跨轮人工闸门（计划批准等）。
  *
  * 档位本身（`agent.json` 的 per-thread 记录）留在客户端；本模块只吃「档位 + 工具名」，
- * 不碰存储、不碰 UI。
+ * 不碰存储、不碰 UI。业务判定入口见 `./decision.ts` 的 `decideApproval`。
  */
 
 import lock from './agent-tools.lock.json' with { type: 'json' }

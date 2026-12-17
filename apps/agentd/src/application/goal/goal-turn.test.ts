@@ -11,17 +11,15 @@ function toHarness(options: { reply?: unknown; failWith?: string } = {}) {
   const executed: unknown[] = []
   const turn = new GoalTurn({
     registry,
-    execute: async function (lease, payload) {
+    execute: async function (lease, payload, onChunk) {
       executed.push(payload)
+      if ('reply' in options) onChunk?.('values', { reply: options.reply })
       // 模拟 `runService.execute` 的收尾：释放自己的租约
       registry.release(lease.threadID, lease.runID)
       if (options.failWith) {
         return { runID: lease.runID, status: 'error', message: options.failWith }
       }
       return { runID: lease.runID, status: 'success' }
-    },
-    readValues: async function () {
-      return 'reply' in options ? { reply: options.reply } : {}
     },
     newRunID: function () {
       return 'goal-run-1'
@@ -43,7 +41,10 @@ describe('new GoalTurn', function () {
 
     expect(result).toEqual({ status: 'success' })
     expect(executed[0]).toEqual({
-        input: { threadID: 't1', prompt: '继续', systemText: '规则', mode: 'approve' }
+      threadID: 't1',
+      prompt: '继续',
+      systemText: '规则',
+      mode: 'approve'
     })
   })
 
@@ -75,9 +76,15 @@ describe('new GoalTurn', function () {
     expect(result).toEqual({ status: 'error', message: 'provider 503' })
   })
 
-  it('readLastReply 只认字符串 reply', async function () {
-    expect(await toHarness({ reply: '上一轮正文' }).turn.readLastReply('t1')).toBe('上一轮正文')
-    expect(await toHarness({ reply: 42 }).turn.readLastReply('t1')).toBe('')
+  it('readLastReply 只认本轮流里的字符串 reply', async function () {
+    const withReply = toHarness({ reply: '上一轮正文' })
+    await withReply.turn.run({ threadID: 't1', runID: 'goal-1', prompt: 'a', systemText: '' })
+    expect(await withReply.turn.readLastReply('t1')).toBe('上一轮正文')
+
+    const nonString = toHarness({ reply: 42 })
+    await nonString.turn.run({ threadID: 't1', runID: 'goal-1', prompt: 'a', systemText: '' })
+    expect(await nonString.turn.readLastReply('t1')).toBe('')
+
     expect(await toHarness().turn.readLastReply('t1')).toBe('')
   })
 
@@ -91,9 +98,6 @@ describe('new GoalTurn', function () {
         seen.push(lease.runID)
         registry.release(lease.threadID, lease.runID)
         return { runID: lease.runID, status: 'success' as const }
-      },
-      readValues: async function () {
-        return {}
       },
       newRunID: function () {
         counter += 1

@@ -5,8 +5,8 @@
  * Qoder 用「最大回合数」解决这个问题 —— 给足预算、跑满为止、收尾统一交代。
  * 这里复刻同样的语义：
  *
- * - 一轮结束 → 若模型报告 `GOAL_CONTINUE` 且预算未尽 → 自动发下一轮；
- * - `GOAL_DONE` / 预算用尽 / 用户中止 → 停；
+ * - 目标推进由 agentd 的 goal loop 驱动；本模块只维护本地镜像投影与审批/模式恢复；
+ * - 本地投影随 agentd 的 `goal` 快照更新，不再解析模型文本标记；
  * - 状态按**线程**存，且**落库到 `agent_goal`**（见 `plan-store`）：刷新/重启后
  *   轮次、进度、审批恢复档都还在，不再是模块级 Map 里的易失状态。
  *
@@ -18,7 +18,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 import type { GoalStatus as AgentdGoalStatus } from '@cogito/agent-protocol/goal'
 
 import { findApprovalPolicy, readApprovalModeFor, writeApprovalModeFor } from '@/features/agent/approval'
-import { findRunSnapshot } from '@/features/agent/acp/run-state'
+import { findRunSnapshot } from '@/features/agent/run/run-state'
 import { readAgentMode, readAgentModeFor, writeAgentModeFor } from '@/features/agent/mode'
 import type { GoalRecord, GoalStatus } from '@/features/agent/plan'
 import {
@@ -30,7 +30,7 @@ import {
   subscribePlanStore
 } from '@/features/agent/plan'
 import type { AgentMode, ApprovalMode } from '@/features/persist'
-import { createGoalRegistry } from '@/features/agent/runtime'
+import { createGoalRegistry } from '@/features/agent/run'
 
 /** 最大轮数（含首轮）：够长任务收敛，又不至于无限烧 token */
 const DEFAULT_BUDGET = 6
@@ -210,64 +210,6 @@ function readGoalGeneration(threadID: string): number {
   return goalRegistry.readGeneration(threadID.trim())
 }
 
-/** 推进原因：只有 `continue` 会开下一轮，其余一律收敛到终态 */
-type GoalAdvanceReason =
-  | 'continue'
-  | 'done'
-  | 'aborted'
-  | 'no-signal'
-  | 'interjection'
-  | 'typing'
-  | 'plan-stale'
-  | 'context-missing'
-
-type GoalAdvanceOutcome =
-  | { kind: 'dispatch'; prompt: string; run: GoalRun }
-  | { kind: 'done' }
-  | { kind: 'paused' }
-  | { kind: 'exhausted' }
-  | { kind: 'ignored' }
-
-/**
- * **唯一**的推进入口：一轮结束时由 composer 侧或后台侧调进来。
- *
- * 幂等 / 单飞靠租约：拿到活租约的调用方才有权推进，并顺手把租约清掉；
- * 第二次调用（同一轮的另一条结束回调、切线程后的迟到回调、崩溃重启后的旧回调）
- * 看到的是「没有活租约」，直接返回 `ignored`，不会重复扣预算。
- */
-function advanceGoal(
-  threadID: string,
-  reason: GoalAdvanceReason,
-  generation = readGoalGeneration(threadID)
-): GoalAdvanceOutcome {
-  const id = threadID.trim()
-  if (!id) return { kind: 'ignored' }
-  const record = readGoal(id)
-  if (!record || record.status !== 'running') return { kind: 'ignored' }
-  if (generation !== readGoalGeneration(id)) return { kind: 'ignored' }
-  if (!isTurnLeaseLive(record)) return { kind: 'ignored' }
-
-  goalRegistry.writeGeneration(id, generation + 1)
-  saveGoal({ sessionID: id, leaseRunID: null, leaseUntil: null })
-
-  if (reason === 'done') {
-    finishGoalRun(id, 'done')
-    return { kind: 'done' }
-  }
-  if (reason !== 'continue') {
-    finishGoalRun(id, 'paused')
-    return { kind: 'paused' }
-  }
-  if (!advanceGoalRun(id)) return { kind: 'exhausted' }
-  const next = readGoalRun(id)
-  if (!next) return { kind: 'ignored' }
-  const prompt = buildContinuePrompt(next)
-  rememberGoalPrompt(id, prompt)
-  // 新一轮的租约**由真正开跑的一方**建（`port/model` 与 `goal-continue.startGoalTurn`），
-  // 不在这里建：这里建等于「刚消费完就立刻续上」，同一轮的第二个结束回调又会被当成合法推进。
-  return { kind: 'dispatch', prompt, run: next }
-}
-
 /**
  * 启动自愈：`running` 却没有活租约的行 → `interrupted`，并还原审批档与模式。
  *
@@ -298,16 +240,6 @@ function recoverInterruptedGoals(records: readonly GoalRecord[], now = Date.now(
 
 bindGoalRecovery(recoverInterruptedGoals)
 
-/**
- * 本轮归属 prompt：热路径用内存，同时落库到 `expectedPrompt`，刷新后仍可判插话 / Resume。
- */
-function rememberGoalPrompt(threadID: string, prompt: string): void {
-  const id = threadID.trim()
-  const text = prompt.trim()
-  goalRegistry.setPrompt(id, text)
-  saveGoal({ sessionID: id, expectedPrompt: text })
-}
-
 function forgetGoalPrompt(threadID: string): void {
   const id = threadID.trim()
   goalRegistry.forgetPrompt(id)
@@ -335,7 +267,7 @@ function readGoalPrompt(threadID: string): string | null {
  */
 /** 偏好落盘后推 goose；无 session 时静默（下次 ensure 会跟上） */
 function pushThreadApproval(threadID: string, mode: ApprovalMode): void {
-  void import('@/features/agent/acp/sync-thread-approval')
+  void import('@/features/agent/backends/local/sync-thread-approval')
     .then(function (mod) {
       return mod.syncApprovalForThread(threadID, mode)
     })
@@ -595,37 +527,6 @@ function applyGoalSnapshot(threadID: string, snapshot: { goal: AgentdGoalMirror 
 }
 
 /**
- * 记一轮完成，返回是否还有预算继续。
- *
- * 首轮由「开始执行」直接发出，不经过这里 —— 所以本轮结束时先自增再判断。
- * 用尽时直接写 `exhausted` 并恢复审批；调用方不得再 `stopGoalRun` 覆盖。
- */
-function advanceGoalRun(threadID: string): boolean {
-  const id = threadID.trim()
-  const record = readGoal(id)
-  if (!record || record.status !== 'running') return false
-  const used = record.used + 1
-  const exhausted = used >= record.budget
-  if (exhausted) {
-    saveGoal({ sessionID: id, used, status: 'exhausted' })
-    restoreGoalApproval(id, record.approvalBefore)
-    forgetGoalPrompt(id)
-    return false
-  }
-  saveGoal({ sessionID: id, used, status: 'running' })
-  return true
-}
-
-/** 模型收尾标记：全部达成 / 仍需继续 */
-// 段落级严格匹配：标记必须**独占一行**（允许行首标题 / 列表符号与行尾句号）。
-// 旧写法只要求行首，于是正文里引一句「请输出 GOAL_CONTINUE 或 GOAL_DONE」就会误触发，
-// 把还在推进的目标直接判成收尾。
-const GOAL_DONE =
-  /(^|\n)[ \t]*(?:#{1,6}[ \t]*|[-*+][ \t]*)?_*GOAL_DONE_*[ \t]*[。.!！]?[ \t]*(?=\n|$)/
-const GOAL_CONTINUE =
-  /(^|\n)[ \t]*(?:#{1,6}[ \t]*|[-*+][ \t]*)?_*GOAL_CONTINUE_*[ \t]*[。.!！]?[ \t]*(?=\n|$)/
-
-/**
  * 「达成 n/m」：只认带「达成/完成」前缀或「n/m 项」后缀的写法，
  * 避开正文里 `1/6 轮` 这类轮次数字误判。
  */
@@ -659,44 +560,6 @@ function setGoalProgress(threadID: string, progress: GoalProgress | null): void 
     progressDone: progress.done,
     progressTotal: progress.total
   })
-}
-
-/**
- * 归一化后再匹配：模型常把收尾标记写成 `**GOAL_DONE**`、`` `GOAL_DONE` ``、
- * 「GOAL_DONE。」或小写 —— 旧实现只认行首裸写，会把「已完成」误报成「已停」。
- */
-/**
- * 摘掉 ``` / ~~~ 围栏块。
- *
- * 围栏里独占一行的 `GOAL_DONE` 多半是**在引用收尾约定**（把规则抄一遍），而归一化
- * 又会把反引号削掉 —— 不先摘掉围栏，它和正文结论看起来一模一样。
- * 围栏数量为奇数（模型少写一个 ```）时不动原文：宁可维持旧行为，也不能因为围栏
- * 没闭合就把真正的收尾标记一起吞掉。
- */
-function stripFencedBlocks(text: string): string {
-  const lines = text.split('\n')
-  const fences = lines.filter(function (line) {
-    return /^\s*(?:```|~~~)/.test(line)
-  }).length
-  if (fences % 2 !== 0) return text
-  const kept: string[] = []
-  let fenced = false
-  for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
-      fenced = !fenced
-      continue
-    }
-    if (!fenced) kept.push(line)
-  }
-  return kept.join('\n')
-}
-
-function findGoalSignal(text: string): 'done' | 'continue' | null {
-  // 顺序要紧：先摘围栏，再归一化（归一化会削掉反引号，之后就分不出围栏了）。
-  const normalized = stripFencedBlocks(text).replace(/[`*~"']/g, '').toUpperCase()
-  if (GOAL_DONE.test(normalized)) return 'done'
-  if (GOAL_CONTINUE.test(normalized)) return 'continue'
-  return null
 }
 
 function findLastAssistant(messages: readonly ThreadMessage[]): ThreadMessage | null {
@@ -744,27 +607,10 @@ function isAbortedRun(message: ThreadMessage): boolean {
   return message.status?.type === 'incomplete'
 }
 
-/** 续跑指令：把轮次与终态再点一遍，别指望模型从长上下文里自己捞 */
-function buildContinuePrompt(run: GoalRun): string {
-  return [
-    `继续推进目标（第 ${run.used + 1}/${run.budget} 轮）。`,
-    `目标：${run.objective}`,
-    '先对照验收标准自评当前状态，然后直接补齐未达成项 —— 不要询问用户，能自己决定的就自己定并记账。',
-    // 目标模式无人值守，而 `.env` / 密钥类文件的二次确认必须由人给：
-    // 写不进去时反复重试只会烧预算，所以明确要求「跳过并记账」。
-    '受保护文件（.env / 密钥 / 证书）写不进去时不要反复重试：跳过这一步，在汇报里写明「需要用户确认」并继续其余工作。',
-    '本轮结束按约定汇报（本轮做了什么 + 达成 n/m），并单独输出 GOAL_DONE 或 GOAL_CONTINUE。'
-  ].join('\n')
-}
-
 export {
-  advanceGoal,
-  advanceGoalRun,
   applyGoalSnapshot,
   beginGoalTurn,
-  buildContinuePrompt,
   DEFAULT_BUDGET,
-  findGoalSignal,
   findLastAssistant,
   findLastUserText,
   finishGoalRun,
@@ -782,7 +628,6 @@ export {
   recoverInterruptedGoals,
   renewGoalTurn,
   readNextGoalBudget,
-  rememberGoalPrompt,
   subscribeGoalBudget,
   writeNextGoalBudget,
   setGoalProgress,
@@ -793,8 +638,6 @@ export {
   useGoalRun
 }
 export type {
-  GoalAdvanceOutcome,
-  GoalAdvanceReason,
   GoalFinishStatus,
   GoalObjective,
   GoalProgress,

@@ -183,7 +183,7 @@ class CogitoClient:
         `messages` / `tools` 都按 OpenAI 线格式**原样透传**：cogito 的网关不做语义改写
         （它只做受众校验、非流式强制与计量），所以这里能收到的 `choices[0].message`
         与厂商给的形状一致，工具调用轮次的形状校验交给
-        `compute.agent_runtime.dialogue`。
+        `compute.agent_step.dialogue`。
 
         `model` 与 `embeddings` 一样只是**自检**：cogito 用令牌作用域里的模型覆盖请求体，
         传错了会在 cogito 侧 400，而不是悄悄换成另一个模型。
@@ -392,3 +392,4 @@ def _retry_after(response: httpx.Response) -> int | None:
         return max(0, int(raw))
     except ValueError:
         return None
+

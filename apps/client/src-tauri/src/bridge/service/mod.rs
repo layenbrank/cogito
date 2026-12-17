@@ -3,6 +3,10 @@
 //! 不写 SQL。`agent_goal` 的查询在 `repository`。宿主工具的执行在 `tools`。
 
 pub(crate) mod tools;
+pub(crate) mod tools_browser;
+pub(crate) mod tools_terminal;
+pub(crate) mod tools_state;
+pub(crate) mod tools_agents;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

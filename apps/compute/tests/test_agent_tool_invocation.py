@@ -23,7 +23,7 @@ from typing import Any
 from httpx import AsyncClient, Response
 
 from compute import errors
-from compute.agent_runtime.router import TOOL_INVOCATION_PATH
+from compute.agent_step.router import TOOL_INVOCATION_PATH
 from support import (
     TENANT_ID,
     AgentStub,
@@ -202,3 +202,4 @@ async def test_replay_returns_the_same_result(
     assert first.status_code == 200
     assert second.status_code == 200
     assert tool_result(second) == tool_result(first)
+

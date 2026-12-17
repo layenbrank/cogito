@@ -40,7 +40,7 @@ import { useRef } from 'react'
 
 import styles from './sidebar.module.scss'
 import type { SidebarSession } from './use-sidebar-branches.ts'
-import { UNGROUPED_WORKSPACE } from '@/features/agent/model/workspace'
+import { UNGROUPED_WORKSPACE } from '@/features/agent/workspace/appearance'
 
 interface SessionRowBranch {
   id: string

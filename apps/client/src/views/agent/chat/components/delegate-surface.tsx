@@ -24,12 +24,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@cogito/design/componen
 import { useState } from 'react'
 
 import {
-  isApprovalPrompting,
+  isSnapshotApprovalPrompting,
   parseToolArguments,
-  RUN,
   type DelegationPhase
-} from '@/features/agent/model/delegate'
-import { useDelegation } from '@/features/agent/model/use-delegation'
+} from '@/features/agent/backends/cloud/delegate'
+import { useDelegation } from '@/features/agent/backends/cloud/use-delegation'
 import { SHELL_CONTROL } from '@/features/window-shell/metrics'
 
 const PHASE_LABELS: Record<DelegationPhase, string> = {
@@ -57,7 +56,7 @@ function DelegateSurface() {
   const [objective, updateObjective] = useState('')
   const [maxStepsText, updateMaxStepsText] = useState('')
   const [toolsText, updateToolsText] = useState('')
-  const { task, phase, decided, error, submit, decide, reset } = useDelegation()
+  const { snapshot, phase, decided, error, submit, decide, reset } = useDelegation()
 
   const hasActiveTask = phase === 'submitted' || phase === 'running' || phase === 'awaiting_approval'
 
@@ -90,7 +89,7 @@ function DelegateSurface() {
       )
     }
 
-    if (!task) {
+    if (!snapshot) {
       return (
         <div className="grid gap-3">
           <div className="grid gap-1.5">
@@ -134,41 +133,49 @@ function DelegateSurface() {
     }
 
     // 有待审批、且这条没决定过 → 审批卡；否则按 running 展示进度。
-    const prompting = isApprovalPrompting(task, decided)
-    if (prompting && task.pendingApproval) {
-      const pending = task.pendingApproval
+    const prompting = isSnapshotApprovalPrompting(snapshot, decided)
+    const gate = prompting
+      ? snapshot.gates.find(function (item) {
+          return item.status === 'pending' && !decided.has(item.gateID)
+        })
+      : undefined
+    if (gate) {
       return (
         <div className="grid gap-3">
           <div className="grid gap-1">
             <Badge variant="secondary" className="w-fit">
-              第 {pending.step} 轮 · 工具 {pending.tool}
+              第 {gate.step ?? 0} 轮 · 工具 {gate.tool ?? '未知'}
             </Badge>
             <p className="text-sm">
-              模型想在服务端执行一次「{pending.tool}」，需要你批准才会真的执行：
+              模型想在服务端执行一次「{gate.tool ?? '未知'}」，需要你批准才会真的执行：
             </p>
           </div>
           <pre className="max-h-48 overflow-auto rounded-md border bg-muted p-3 text-xs">
-            {JSON.stringify(parseToolArguments(pending.arguments), null, 2)}
+            {JSON.stringify(parseToolArguments(gate.arguments ?? ''), null, 2)}
           </pre>
-          <p className="text-xs text-muted-foreground">
-            逾期时间：{new Date(pending.expiresAt).toLocaleString()}
-          </p>
+          {gate.expiresAt ? (
+            <p className="text-xs text-muted-foreground">
+              逾期时间：{new Date(gate.expiresAt).toLocaleString()}
+            </p>
+          ) : null}
         </div>
       )
     }
 
     if (phase === 'settled') {
-      const result = task.result as { answer?: string } | null
-      const answer = result?.answer
+      const answer = snapshot.result?.answer
+      const succeeded = snapshot.turn.status === 'succeeded'
       return (
         <div className="grid gap-3">
-          <Badge variant={task.status === RUN.SUCCEEDED ? 'success' : 'destructive'} className="w-fit">
-            {task.status === RUN.SUCCEEDED ? '成功' : '失败'}
+          <Badge variant={succeeded ? 'success' : 'destructive'} className="w-fit">
+            {succeeded ? '成功' : '失败'}
           </Badge>
           {answer ? (
             <div className="max-h-64 overflow-auto whitespace-pre-wrap text-sm">{answer}</div>
           ) : null}
-          {task.error ? <p className="text-sm text-destructive">{task.error}</p> : null}
+          {snapshot.turn.error ? (
+            <p className="text-sm text-destructive">{snapshot.turn.error}</p>
+          ) : null}
         </div>
       )
     }
@@ -179,16 +186,19 @@ function DelegateSurface() {
           运行中
         </Badge>
         <p className="text-sm text-muted-foreground">
-          {task.progress ?? `step:${task.steps}/${task.maxSteps}`}
+          {snapshot.turn.progress ??
+            `step:${snapshot.turn.steps ?? 0}/${snapshot.turn.maxSteps ?? 0}`}
         </p>
-        <p className="max-h-32 overflow-auto whitespace-pre-wrap text-sm">{task.objective}</p>
+        <p className="max-h-32 overflow-auto whitespace-pre-wrap text-sm">
+          {snapshot.thread.objective}
+        </p>
       </div>
     )
   }
 
   function renderFooter() {
     if (phase === 'submitted') return null
-    if (!task || phase === 'idle') {
+    if (!snapshot || phase === 'idle') {
       return (
         <DialogFooter>
           <Button
@@ -220,21 +230,22 @@ function DelegateSurface() {
       )
     }
     if (phase === 'awaiting_approval') {
-      const pending = task.pendingApproval
-      const prompting = pending && isApprovalPrompting(task, decided)
-      if (prompting && pending) {
+      const gate = snapshot?.gates.find(function (item) {
+        return item.status === 'pending' && !decided.has(item.gateID)
+      })
+      if (gate) {
         return (
           <DialogFooter>
             <Button
               variant="outline"
               onClick={function () {
-                void decide(pending.approvalID, { decision: 'REJECTED' })
+                void decide(gate.gateID, { decision: 'REJECTED' })
               }}>
               驳回
             </Button>
             <Button
               onClick={function () {
-                void decide(pending.approvalID, { decision: 'APPROVED' })
+                void decide(gate.gateID, { decision: 'APPROVED' })
               }}>
               批准执行
             </Button>
@@ -291,10 +302,12 @@ function DelegateSurface() {
           </DialogDescription>
         </DialogHeader>
 
-        {task ? (
+        {snapshot ? (
           <div className="flex items-center gap-2">
             <Badge variant="outline">{PHASE_LABELS[phase]}</Badge>
-            <span className="truncate text-xs text-muted-foreground">{task.objective}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {snapshot.thread.objective}
+            </span>
           </div>
         ) : null}
         {error ? <p className="text-sm text-destructive">{error}</p> : null}

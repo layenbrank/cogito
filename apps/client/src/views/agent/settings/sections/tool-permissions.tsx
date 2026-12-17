@@ -41,15 +41,15 @@ import { Spinner } from '@cogito/design/components/spinner'
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
-import { findAcpHandle } from '@/features/agent/port/agentd-connection'
+import { findAcpHandle } from '@/features/agent/transport/agentd-connection'
 import { findHardDenyLevel } from '@/features/agent/approval'
 import {
   fetchSessionTools,
   writeToolPermissions,
   type SessionTool,
   type ToolPermissionLevel
-} from '@/features/agent/acp/goose-providers'
-import { findThreadAcpSessionID, waitGooseReady } from '@/features/agent/port/session'
+} from '@/features/agent/backends/local/goose-providers'
+import { findThreadAcpSessionID, waitGooseReady } from '@/features/agent/session/port'
 import { findToolRisk, RISK_META } from '@/features/agent/tool-risk'
 import { DELETE_GOOSE_PERMISSIONS, GET_GOOSE_PERMISSIONS } from '@/apis/security'
 import {
@@ -57,7 +57,7 @@ import {
   listUserEntries,
   type GoosePermissions
 } from '@/shared/ipc/goose-permissions'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 
 const PERMISSION_OPTIONS: Array<{ value: ToolPermissionLevel; label: string }> = [
   { value: 'always_allow', label: '总是允许' },

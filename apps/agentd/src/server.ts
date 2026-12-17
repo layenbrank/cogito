@@ -41,6 +41,8 @@ interface ServerDeps {
   onShutdown: () => void
   /** 重启内层 goose（`/admin/goose/restart`）；未托管 goose 时不挂该路由 */
   restartGoose?: () => Promise<void>
+  /** 备份并删除 permission.yaml（`/goose/permissions/reset`）；未托管 goose 时不挂该路由 */
+  resetGoosePermissions?: () => Promise<{ backup: string | null }>
   /** 计数器快照（`GET /metrics`）；为 null 时不挂该路由 */
   metrics?: () => unknown
   /** 管理面之后挂 Agent Protocol 路由（skeinRouter 等） */
@@ -153,6 +155,20 @@ function httpApp(deps: ServerDeps): Express {
             ok: false,
             error: error instanceof Error ? error.message : String(error)
           })
+        }
+      )
+    })
+  }
+
+  if (deps.resetGoosePermissions) {
+    const resetGoosePermissions = deps.resetGoosePermissions
+    app.post('/goose/permissions/reset', function (_req: Request, res: Response) {
+      resetGoosePermissions().then(
+        function (result) {
+          res.json(result)
+        },
+        function (error: unknown) {
+          sendError(res, 'goose_request_failed', error instanceof Error ? error.message : String(error))
         }
       )
     })

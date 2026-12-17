@@ -71,6 +71,24 @@ describe('parseRunFrame', function () {
     ).toMatchObject({ kind: 'elicitation_settled', seq: 10 })
   })
 
+  it('event 帧带出规范 AgentEvent（ACP 已在宿主侧转换）', function () {
+    const frame = parseRunFrame({
+      event: 'run',
+      data: {
+        seq: 4,
+        runID: 'run-4',
+        kind: 'event',
+        payload: { kind: 'text', blockID: 'text:m1', text: '你好' }
+      }
+    })
+    expect(frame).toEqual({
+      kind: 'event',
+      seq: 4,
+      runID: 'run-4',
+      event: { kind: 'text', blockID: 'text:m1', text: '你好' }
+    })
+  })
+
   it('update 帧带出 seq 与 SessionUpdate', function () {
     const frame = parseRunFrame({
       event: 'run',

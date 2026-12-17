@@ -249,7 +249,7 @@ pub async fn browser_agent_read(
     limit: Option<usize>,
     max_chars: Option<usize>,
 ) -> Result<serde_json::Value, String> {
-    // 与 agent 工具走**同一条**路径（agentd 里的 Playwright）：两套实现会给出不同结果，
+    // 与 agent 工具走**同一条**路径（browser-worker 里的 Playwright）：两套实现会给出不同结果，
     // 自检说「能读」而工具读不到是最难查的那类问题。
     let arguments = serde_json::json!({
         "mode": mode.unwrap_or_else(|| "outline".to_string()),

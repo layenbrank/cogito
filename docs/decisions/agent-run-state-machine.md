@@ -17,8 +17,8 @@
 
 「订阅事件 → POST runs → 读 SSE → 去重 → 处理审批 → 等 settled」这段逻辑有两份实现：
 
-- `apps/client/src/features/agent/port/session.ts` 的 `runThreadPrompt`（约 1200 行，含后台泵、恢复、计划、目标）；
-- `apps/extension/src/features/agent/port/model.ts` 的 `buildBridgeModelPort().run`。
+- `apps/client/src/features/agent/session/port.ts` 的 `runThreadPrompt`（约 1200 行，含后台泵、恢复、计划、目标）；
+- `apps/extension/src/features/agent/run/model.ts` 的 `buildBridgeModelPort().run`。
 
 两者已经出现实质分歧：
 

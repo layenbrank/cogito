@@ -60,6 +60,14 @@ const MIGRATIONS: readonly Migration[] = [
         updated_at TEXT NOT NULL
       );
       -- 事件日志：补发与游标都靠它；(thread_id, epoch, seq) 是唯一真相
+      CREATE TABLE IF NOT EXISTS thread_session_state (
+        thread_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        mcp_fingerprint TEXT NOT NULL,
+        mcp_servers TEXT NOT NULL DEFAULT '[]',
+        cwd TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS run_events (
         thread_id  TEXT    NOT NULL,
         epoch      TEXT    NOT NULL,
@@ -130,6 +138,13 @@ const MIGRATIONS: readonly Migration[] = [
         tokens_used INTEGER NOT NULL DEFAULT 0,
         termination_reason TEXT,
         created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      -- 目标附加说明（属于目标配置，不写进规则表列；表缺失会触发启动自愈重建）
+      CREATE TABLE IF NOT EXISTS goal_run_meta (
+        thread_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        instructions TEXT,
         updated_at INTEGER NOT NULL
       );
       -- planner 产出的任务 DAG；deferred 是一等终态（Copilot/Codex 同款语义）

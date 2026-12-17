@@ -11,7 +11,7 @@
 import { ApprovalCard } from '@cogito/design/assistant/approval-card'
 import { useEffect, useSyncExternalStore } from 'react'
 
-import { chatModelPort } from '@/features/agent/port/instance'
+import { chatModelPort } from '@/features/agent/session/instance'
 import {
   listSubagentApprovals,
   settleSubagentApproval,
@@ -21,7 +21,7 @@ import {
 import { isShellTool, toAgentToolLabel } from '@/features/agent/tool-labels'
 import { summarize } from '@/features/agent/present/tool-card-format'
 import { toShellCommand } from '@/features/agent/present/tool-output'
-import { useAgentStore } from '@/features/agent/history'
+import { useAgentStore } from '@/features/agent/session/history'
 import { isSubagentSession } from '@/features/agent/session-list'
 import { useSessionThreadID } from '@/views/agent/chat/components/use-session-thread-id'
 

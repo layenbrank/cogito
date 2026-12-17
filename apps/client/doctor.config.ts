@@ -35,8 +35,8 @@ export default defineConfig({
         // - code/lib/fs：深度遍历要在达到条数上限时立刻停止，改并行会破坏 limit 语义
         // - background-turn：事件流按序消费是语义本身（`await` 等新事件），不是可并行的独立工作
         files: [
-          'src/features/agent/model/agent-loop.ts',
-          'src/features/agent/acp/background-turn.ts',
+          'src/features/agent/context/model/agent-loop.ts',
+          'src/features/agent/run/background-turn.ts',
           'src/databases/morph.ts',
           'src/stores/morph.ts',
           'src/features/agent/attachment.ts',

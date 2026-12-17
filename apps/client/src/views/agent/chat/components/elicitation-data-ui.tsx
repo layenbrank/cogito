@@ -19,7 +19,7 @@ import { Switch } from '@cogito/design/components/switch'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
-import { chatModelPort } from '@/features/agent/port/instance'
+import { chatModelPort } from '@/features/agent/session/instance'
 
 interface ChatElicitationPartData {
   elicitationId: string

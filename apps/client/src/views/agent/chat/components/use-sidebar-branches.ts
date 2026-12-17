@@ -8,12 +8,12 @@ import {
   findIndexedThreadItem,
   type ThreadItemSnapshot
 } from './thread-items.ts'
-import { useRunningThreads } from '@/features/agent/acp/run-state'
-import { UNGROUPED_WORKSPACE } from '@/features/agent/model/workspace'
-import { DRAFT_THREAD_PREFIX } from '@/features/agent/port/session-key'
+import { useRunningThreads } from '@/features/agent/run/run-state'
+import { UNGROUPED_WORKSPACE } from '@/features/agent/workspace/appearance'
+import { DRAFT_THREAD_PREFIX } from '@/features/agent/session/session-key'
 import { isSubagentSession } from '@/features/agent/session-list'
 import { markSessionUnread } from '@/features/agent/session-unread'
-import { useAgentStore, type Session } from '@/features/agent/history'
+import { useAgentStore, type Session } from '@/features/agent/session/history'
 
 /**
  * 侧栏会话条目：标识 / 草稿 / 归属来自 assistant-ui 的线程列表（`threadIds` + `threadItems`），

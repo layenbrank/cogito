@@ -15,7 +15,7 @@ const MIN_TOKEN_LENGTH = 16
 interface AgentdConfig {
   port: number
   token: string
-  /** `agentd.db` 的绝对路径（聊天历史不在这里，只有 run/checkpoint 元数据） */
+  /** `agentd.db` 的绝对路径（UI 聊天历史在客户端 SQLite；这里存运行事件、闸门票据、任务/目标与工作流 checkpoint） */
   dbPath: string
   /** goose 的配置根（`<appData>/goose`）；未配置时表示「暂不托管 goose」 */
   goosePathRoot: string | null

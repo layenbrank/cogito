@@ -6,7 +6,7 @@
  */
 import type { ChatModelPort } from '@cogito/chat/ports'
 
-import { buildModelPort } from '@/features/agent/port/model'
+import { buildModelPort } from '@/features/agent/run/model'
 
 import type { DockScope } from './types'
 

@@ -5,7 +5,7 @@
  * 但用户一开口就在问这个库；说明书（purpose / schema / overview）必须已经在提示里。
  * 读取器按需取当前库，不缓存根路径 —— 切库后下一轮自动换新。
  */
-import { registerWikiContextSource } from '@/features/agent/model/prompts'
+import { registerWikiContextSource } from '@/features/agent/context/prompts'
 import { useSpacesStore } from '@/stores/spaces'
 import {
   fetchWikiProjectContext,
