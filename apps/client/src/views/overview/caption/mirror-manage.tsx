@@ -34,6 +34,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 
 import { requestMirrorSwitch } from '@/features/controller/mirror-switch'
+import { parseMirrorBackground } from '@/features/magnetic-tiles/wallpaper/mirror'
 import { useMirrorStore } from '@/stores/mirror.ts'
 import {
   MIRROR_COLOR_PRESETS,
@@ -160,6 +161,14 @@ function MirrorAppearance(props: { mirror: Mirror; onCommit: (change: MirrorChan
   const icon = findMirrorIcon(props.mirror.mark)
   const accent = findAccent(props.mirror.background)
 
+  // 背景色与壁纸共用 background 对象：只改 color，不能把 image 一起覆盖掉
+  function commitColor(color: string) {
+    const next: Mirror.Background = { ...(parseMirrorBackground(props.mirror.background) ?? {}) }
+    if (color) next.color = color
+    else delete next.color
+    props.onCommit({ background: Object.keys(next).length ? next : { color: '' } })
+  }
+
   return (
     <div className={styles.mirrorMarkInline}>
       <p className={styles.mirrorMarkInlineTitle}>外观 · {props.mirror.title}</p>
@@ -184,7 +193,7 @@ function MirrorAppearance(props: { mirror: Mirror; onCommit: (change: MirrorChan
           )}
           onClick={function () {
             if (!accent) return
-            props.onCommit({ background: { color: '' } })
+            commitColor('')
           }}
         />
         {MIRROR_COLOR_PRESETS.map(function (preset) {
@@ -204,7 +213,7 @@ function MirrorAppearance(props: { mirror: Mirror; onCommit: (change: MirrorChan
               style={{ backgroundColor: preset.value }}
               onClick={function () {
                 if (isOn) return
-                props.onCommit({ background: { color: preset.value } })
+                commitColor(preset.value)
               }}
             />
           )

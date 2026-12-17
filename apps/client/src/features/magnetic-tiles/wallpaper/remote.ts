@@ -263,12 +263,17 @@ async function fetchSettledFrames(
     })
   )
   const frames: WallpaperFrame[] = []
+  let failed = 0
   for (const result of settled) {
     if (result.status === 'rejected') {
+      failed += 1
       console.warn(`[wallpaper] ${label}读取失败`, result.reason)
       continue
     }
     frames.push(...parse(result.value))
+  }
+  if (settled.length > 0 && failed === settled.length) {
+    throw new Error(`${label}全部请求失败`)
   }
   return frames
 }
@@ -309,6 +314,22 @@ function findCachedWallpaperShelf(source: WallpaperSource) {
   return shelfCache.get(source)
 }
 
+/** 按图片域名判断图源；未知来源返回 null，由调用方决定兜底。 */
+function findWallpaperSourceByUrl(url: string | null | undefined): WallpaperSource | null {
+  const trimmed = url?.trim() ?? ''
+  if (!trimmed) return null
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase()
+    if (host === 'bing.com' || host.endsWith('.bing.com')) return 'bing'
+    if (host === 'nasa.gov' || host.endsWith('.nasa.gov')) return 'nasa'
+    if (host === 'wikimedia.org' || host.endsWith('.wikimedia.org')) return 'commons'
+  } catch (error) {
+    console.debug('[wallpaper] 壁纸地址无法解析', url, error)
+    return null
+  }
+  return null
+}
+
 async function fetchWallpaperShelf(source: WallpaperSource) {
   const cached = shelfCache.get(source)
   if (cached) return cached
@@ -317,9 +338,16 @@ async function fetchWallpaperShelf(source: WallpaperSource) {
   return frames
 }
 
+function clearWallpaperShelfCache(source?: WallpaperSource) {
+  if (source) shelfCache.delete(source)
+  else shelfCache.clear()
+}
+
 export {
+  clearWallpaperShelfCache,
   fetchWallpaperShelf,
   findCachedWallpaperShelf,
+  findWallpaperSourceByUrl,
   parseBingArchive,
   parseCommonsCatalog,
   parseNasaCatalog

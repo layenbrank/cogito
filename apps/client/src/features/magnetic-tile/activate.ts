@@ -27,9 +27,7 @@ function findTileWindowUrl(tile: Tile) {
   if (tile.component === 'wallpaper') {
     const params = new URLSearchParams()
     const url = tile.url?.trim()
-    const title = tile.title?.trim()
     if (url) params.set('url', url)
-    if (title) params.set('title', title)
     const query = params.toString()
     return query ? `${route}?${query}` : route
   }

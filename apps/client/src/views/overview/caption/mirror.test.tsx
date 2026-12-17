@@ -189,6 +189,43 @@ describe('MirrorSwitcher', function () {
     // 这一条要开管理对话框（弹层 + 图标网格 + 列表），默认 5s 在整包并发时不够用
   }, 15_000)
 
+  it('管理镜像：换背景色时保留已设置的壁纸', async function () {
+    const withWallpaper: Mirror = {
+      ...MIRRORS[0],
+      background: {
+        image: 'https://example.com/a.jpg',
+        size: 'cover',
+        position: 'center'
+      }
+    }
+    seed([withWallpaper, MIRRORS[1]])
+    const toUpdateMirror = vi.fn(function () {
+      return Promise.resolve()
+    })
+    useMirrorStore.setState({ toUpdateMirror })
+
+    render(<MirrorSwitcher />)
+    fireEvent.click(screen.getByRole('button', { name: /镜像：工作台/ }))
+    fireEvent.click(screen.getByRole('button', { name: '管理镜像' }))
+    fireEvent.click(await screen.findByRole('option', { name: '群青' }))
+
+    await waitFor(function () {
+      expect(toUpdateMirror).toHaveBeenCalledWith([
+        {
+          key: 'm1',
+          change: {
+            background: {
+              image: 'https://example.com/a.jpg',
+              size: 'cover',
+              position: 'center',
+              color: '#A8BEF8'
+            }
+          }
+        }
+      ])
+    })
+  }, 15_000)
+
   it('管理镜像：删除先二次确认，确认后按 id 删除', async function () {
     seed(MIRRORS)
     const toRemoveMirror = vi.fn(function () {

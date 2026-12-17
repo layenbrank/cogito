@@ -1,6 +1,21 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { parseBingArchive, parseCommonsCatalog, parseNasaCatalog } from './remote'
+const httpGet = vi.hoisted(function () {
+  return vi.fn()
+})
+
+vi.mock('@/utils/http/http', function () {
+  return { http: { get: httpGet } }
+})
+
+import {
+  clearWallpaperShelfCache,
+  fetchWallpaperShelf,
+  findWallpaperSourceByUrl,
+  parseBingArchive,
+  parseCommonsCatalog,
+  parseNasaCatalog
+} from './remote'
 
 describe('wallpaper remote catalogs', function () {
   it('keeps NASA photos that are wide enough and skips portraits', function () {
@@ -98,4 +113,32 @@ describe('wallpaper remote catalogs', function () {
     expect(frames[0]?.src).toBe('https://www.bing.com/th?id=OHR.AlpineLake_ZH-CN1_1920x1080.jpg')
     expect(frames[0]?.title).toBe('高山湖')
   })
+
+  it('routes a saved wallpaper url back to its source', function () {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(function () {})
+    expect(findWallpaperSourceByUrl('https://upload.wikimedia.org/a.jpg')).toBe('commons')
+    expect(findWallpaperSourceByUrl('https://images-assets.nasa.gov/image/a.jpg')).toBe('nasa')
+    expect(findWallpaperSourceByUrl('https://www.bing.com/th?id=a')).toBe('bing')
+    expect(findWallpaperSourceByUrl('https://example.com/a.jpg')).toBeNull()
+    expect(findWallpaperSourceByUrl('not-url')).toBeNull()
+    expect(findWallpaperSourceByUrl(null)).toBeNull()
+    debug.mockRestore()
+  })
+
+  it(
+    'rejects when every upstream request fails, but keeps a genuinely empty shelf',
+    async function () {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(function () {})
+      clearWallpaperShelfCache()
+
+      httpGet.mockRejectedValue(new Error('offline'))
+      await expect(fetchWallpaperShelf('bing')).rejects.toThrow('全部请求失败')
+
+      httpGet.mockResolvedValue({ images: [] })
+      await expect(fetchWallpaperShelf('bing')).resolves.toEqual([])
+
+      warn.mockRestore()
+    },
+    15_000
+  )
 })

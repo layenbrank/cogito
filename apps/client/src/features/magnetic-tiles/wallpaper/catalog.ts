@@ -61,19 +61,29 @@ function parseWallpaperFrame(url: string | null | undefined, title: string): Wal
   return WALLPAPER_FRAMES[0]
 }
 
-/** 磁贴 url 指向库中某张时，把它排到画册最前 */
+/**
+ * 磁贴 url 指向库中某张时，把它排到画册最前；
+ * 在线图源（维基 / 必应 / NASA 检索）不在离线目录里，也补成第一格，避免画册看不见当前壁纸。
+ */
 function orderWallpaperLibrary(url: string | null | undefined): readonly WallpaperFrame[] {
   const trimmed = url?.trim() ?? ''
+  if (!trimmed) return WALLPAPER_FRAMES
   const index = WALLPAPER_FRAMES.findIndex(function (frame) {
     return frame.src === trimmed
   })
-  if (index <= 0) return WALLPAPER_FRAMES
-  const picked = WALLPAPER_FRAMES[index]
-  return [
-    picked,
-    ...WALLPAPER_FRAMES.slice(0, index),
-    ...WALLPAPER_FRAMES.slice(index + 1)
-  ]
+  if (index === 0) return WALLPAPER_FRAMES
+  if (index > 0) {
+    const picked = WALLPAPER_FRAMES[index]
+    return [
+      picked,
+      ...WALLPAPER_FRAMES.slice(0, index),
+      ...WALLPAPER_FRAMES.slice(index + 1)
+    ]
+  }
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    return [parseWallpaperFrame(trimmed, '当前壁纸'), ...WALLPAPER_FRAMES]
+  }
+  return WALLPAPER_FRAMES
 }
 
 export { WALLPAPER_FRAMES, orderWallpaperLibrary, parseWallpaperFrame }

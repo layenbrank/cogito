@@ -42,4 +42,20 @@ describe('wallpaper library marker', function () {
     expect(featured.closest('.h-\\[70\\.7\\%\\]')).toBeTruthy()
     expect(screen.getByText('+2')).toBeVisible()
   })
+
+  it('shows the applied online wallpaper first even when it is not in the offline catalog', function () {
+    const remote = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Lake.jpg'
+    render(
+      <Marker
+        size={1}
+        shape="square"
+        direction="horizontal"
+        title="壁纸库"
+        url={remote}
+      />
+    )
+
+    const applied = screen.getByRole('img', { name: '当前壁纸' })
+    expect(applied).toHaveAttribute('src', remote)
+  })
 })

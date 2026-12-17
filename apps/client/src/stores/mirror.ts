@@ -149,7 +149,19 @@ const mirrorSlice: SliceCreator<MirrorSlice> = function (setters, getters) {
     },
 
     toUpdateMirrors(mirrors) {
-      setters({ mirrors }, false, 'toUpdateMirrors')
+      setters(
+        function (state) {
+          state.mirrors = mirrors
+          const activeID = state.active.mirror?.id
+          if (!activeID) return
+          const next = mirrors.find(function (mirror) {
+            return mirror.id === activeID
+          })
+          if (next) state.active.mirror = next
+        },
+        false,
+        'toUpdateMirrors'
+      )
     },
 
     async toInitialize() {
